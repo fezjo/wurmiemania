@@ -753,7 +753,7 @@ impl App {
             draw_texture_ex(
                 &sprite.texture,
                 0.0,
-                -18.0,
+                -10.0,
                 WHITE,
                 macroquad::prelude::DrawTextureParams {
                     dest_size: Some(Vec2::new(128.0, 128.0)),
