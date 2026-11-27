@@ -1,0 +1,38 @@
+[package]
+name = "wurmiemania"
+version = "0.1.0"
+edition = "2021"
+description = "Rust scaffolding port of WurmieMania (2005 Delphi/GLScene worm deathmatch)"
+license = "freeware"
+publish = false
+
+[[bin]]
+name = "wurmiemania"
+path = "src/main.rs"
+
+[[bin]]
+name = "prepare_assets"
+path = "src/bin/prepare_assets.rs"
+
+[dependencies]
+anyhow = "1.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+macroquad = "0.4"
+rand = "0.8"
+libc = "0.2"
+ron = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+
+# Audio is optional: the game must compile and run on machines without a
+# working audio device / ALSA at build time. Enable with `--features audio`.
+rodio = { version = "0.20", optional = true, default-features = false, features = [
+    "symphonia-mp3",
+] }
+
+[features]
+default = []
+audio = ["dep:rodio"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -1,0 +1,19 @@
+//! WurmieMania Rust port — shared library.
+//!
+//! This crate intentionally keeps game *rules* out of the infrastructure
+//! modules for now. See `analysis/specs/` for the game-logic specifications
+//! that will be implemented on top of this scaffold.
+
+pub mod app;
+pub mod assets;
+pub mod audio;
+pub mod bmp;
+pub mod config;
+pub mod dat;
+pub mod font;
+pub mod input;
+pub mod keymap;
+pub mod playfield;
+pub mod render;
+pub mod sim;
+pub mod ui;

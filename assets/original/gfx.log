@@ -1,0 +1,23 @@
+
+7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06
+ 64-bit locale=en_IE.UTF-8 Threads:16 OPEN_MAX:524288, ASM
+
+Scanning the drive for archives:
+1 file, 736404 bytes (720 KiB)
+
+Extracting archive: pak/gfx.pak
+--
+Path = pak/gfx.pak
+Type = Rar
+Physical Size = 736404
+Characteristics = BlockEncryption
+Solid = -
+Blocks = 307
+Multivolume = -
+Volumes = 1
+
+Everything is Ok
+
+Files: 307
+Size:       2280464
+Compressed: 736404

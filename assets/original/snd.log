@@ -1,0 +1,23 @@
+
+7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06
+ 64-bit locale=en_IE.UTF-8 Threads:16 OPEN_MAX:524288, ASM
+
+Scanning the drive for archives:
+1 file, 789836 bytes (772 KiB)
+
+Extracting archive: pak/snd.pak
+--
+Path = pak/snd.pak
+Type = Rar
+Physical Size = 789836
+Characteristics = BlockEncryption
+Solid = -
+Blocks = 42
+Multivolume = -
+Volumes = 1
+
+Everything is Ok
+
+Files: 42
+Size:       898565
+Compressed: 789836

@@ -1,0 +1,23 @@
+
+7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06
+ 64-bit locale=en_IE.UTF-8 Threads:16 OPEN_MAX:524288, ASM
+
+Scanning the drive for archives:
+1 file, 3012 bytes (3 KiB)
+
+Extracting archive: pak/dat.pak
+--
+Path = pak/dat.pak
+Type = Rar
+Physical Size = 3012
+Characteristics = BlockEncryption
+Solid = -
+Blocks = 5
+Multivolume = -
+Volumes = 1
+
+Everything is Ok
+
+Files: 5
+Size:       8830
+Compressed: 3012

@@ -1,0 +1,463 @@
+//! Original 164-byte `wurmiemania.cfg` settings format.
+//!
+//! The format has no header or checksum: 12 player records of 12 bytes each,
+//! followed by global settings. Every field is raw and the original game saves
+//! the whole 164-byte image after each setup change.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+
+pub const MAX_PLAYERS: usize = 12;
+pub const PLAYER_RECORD_SIZE: usize = 12;
+pub const CFG_SIZE: usize = 164;
+pub const GLOBAL_OFFSET: usize = MAX_PLAYERS * PLAYER_RECORD_SIZE;
+
+pub const GAME_COUNT_OPTIONS: [u32; 6] = [3, 10, 21, 50, 100, 1000];
+pub const SPEED_OPTIONS: [u32; 10] = [30, 40, 50, 60, 70, 80, 90, 100, 120, 150];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PlayerKind {
+    Empty = 0,
+    Off = 1,
+    Human = 2,
+    CpuIq0 = 3,
+    CpuIq10 = 4,
+}
+
+impl PlayerKind {
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::Empty,
+            1 => Self::Off,
+            2 => Self::Human,
+            3 => Self::CpuIq0,
+            4 => Self::CpuIq10,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Empty | Self::Off => "off",
+            Self::Human => "human",
+            Self::CpuIq0 => "cpuiq0",
+            Self::CpuIq10 => "cpuiq10",
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        !matches!(self, Self::Empty | Self::Off)
+    }
+
+    pub fn is_cpu(self) -> bool {
+        matches!(self, Self::CpuIq0 | Self::CpuIq10)
+    }
+
+    /// Cycle order used by the original player-type modal.
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Off => Self::Human,
+            Self::Human => Self::CpuIq0,
+            Self::CpuIq0 => Self::CpuIq10,
+            Self::CpuIq10 => Self::Off,
+            Self::Empty => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Job {
+    None = 0,
+    Traveller = 1,
+    Speeder = 2,
+    Stopper = 3,
+    Warper = 4,
+    Reverser = 5,
+    Killer = 6,
+    LaserShooter = 7,
+    Multiplier = 8,
+    VirusInfester = 9,
+    Repeller = 10,
+    RocketLauncher = 11,
+    AtomicBomber = 12,
+    Reproducer = 13,
+    Erector = 14,
+    Teleporter = 15,
+    Shooter = 16,
+    Infernal = 17,
+    Thicker = 18,
+    Pauser = 19,
+    VirusController = 20,
+    Random = 0xff,
+}
+
+impl Job {
+    pub fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Traveller,
+            2 => Self::Speeder,
+            3 => Self::Stopper,
+            4 => Self::Warper,
+            5 => Self::Reverser,
+            6 => Self::Killer,
+            7 => Self::LaserShooter,
+            8 => Self::Multiplier,
+            9 => Self::VirusInfester,
+            10 => Self::Repeller,
+            11 => Self::RocketLauncher,
+            12 => Self::AtomicBomber,
+            13 => Self::Reproducer,
+            14 => Self::Erector,
+            15 => Self::Teleporter,
+            16 => Self::Shooter,
+            17 => Self::Infernal,
+            18 => Self::Thicker,
+            19 => Self::Pauser,
+            20 => Self::VirusController,
+            0xff => Self::Random,
+            _ => Self::None,
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "empty",
+            Self::Traveller => "traveller",
+            Self::Speeder => "speeder",
+            Self::Stopper => "stopper",
+            Self::Warper => "warper",
+            Self::Reverser => "reverser",
+            Self::Killer => "killer",
+            Self::LaserShooter => "laser_shooter",
+            Self::Multiplier => "multiplier",
+            Self::VirusInfester => "virus_infester",
+            Self::Repeller => "repeller",
+            Self::RocketLauncher => "rocket_launcher",
+            Self::AtomicBomber => "atomic_bomber",
+            Self::Reproducer => "reproducer",
+            Self::Erector => "erector",
+            Self::Teleporter => "teleporter",
+            Self::Shooter => "shooter",
+            Self::Infernal => "w_infernal",
+            Self::Thicker => "w_thicker",
+            Self::Pauser => "pauser",
+            Self::VirusController => "virus_controller",
+            Self::Random => "random",
+        }
+    }
+
+    /// Job-menu order in the original popup. `Random` is offered last.
+    pub const MENU_ORDER: [Job; 21] = [
+        Job::Traveller,
+        Job::Speeder,
+        Job::Stopper,
+        Job::Warper,
+        Job::Reverser,
+        Job::Killer,
+        Job::LaserShooter,
+        Job::Multiplier,
+        Job::VirusInfester,
+        Job::Repeller,
+        Job::RocketLauncher,
+        Job::AtomicBomber,
+        Job::Reproducer,
+        Job::Erector,
+        Job::Teleporter,
+        Job::Shooter,
+        Job::Infernal,
+        Job::Thicker,
+        Job::Pauser,
+        Job::VirusController,
+        Job::Random,
+    ];
+}
+
+/// Exact 12-byte player record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerSetup {
+    pub kind: PlayerKind,
+    /// 1..20, or `0xff` for random.
+    pub job: u8,
+    pub reserved: [u8; 6],
+    pub key_left: u8,
+    pub key_right: u8,
+    pub key_fire: u8,
+    pub team: u8,
+}
+
+impl PlayerSetup {
+    pub const fn new(kind: PlayerKind, job: u8, left: u8, right: u8, fire: u8, team: u8) -> Self {
+        Self {
+            kind,
+            job,
+            reserved: [0; 6],
+            key_left: left,
+            key_right: right,
+            key_fire: fire,
+            team,
+        }
+    }
+
+    pub fn job(&self) -> Job {
+        Job::from_code(self.job)
+    }
+
+    fn decode(record: &[u8]) -> Self {
+        Self {
+            kind: PlayerKind::from_u8(record[0]),
+            job: record[1],
+            reserved: [record[2], record[3], record[4], record[5], record[6], record[7]],
+            key_left: record[8],
+            key_right: record[9],
+            key_fire: record[10],
+            team: record[11],
+        }
+    }
+
+    fn encode(self, out: &mut [u8]) {
+        out[0] = self.kind as u8;
+        out[1] = self.job;
+        out[2..8].copy_from_slice(&self.reserved);
+        out[8] = self.key_left;
+        out[9] = self.key_right;
+        out[10] = self.key_fire;
+        out[11] = self.team;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub players: [PlayerSetup; MAX_PLAYERS],
+    pub bonuses: bool,
+    pub constant_speed: bool,
+    pub start_position: u8,
+    pub show_game_number: bool,
+    pub show_game_time: bool,
+    pub show_real_time: bool,
+    pub show_score: bool,
+    pub show_positions: bool,
+    pub game_count_index: u8,
+    pub constant_speed_index: u8,
+    pub from_speed_index: u8,
+    pub to_speed_index: u8,
+    pub sounds: bool,
+    pub background_effect: bool,
+    pub speech: bool,
+    pub music: bool,
+    pub stereo_swap: bool,
+    pub padding: [u8; 3],
+}
+
+impl Default for Settings {
+    /// The exact shipped `wurmiemania.cfg`.
+    fn default() -> Self {
+        let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 37, 39, 40, 2); MAX_PLAYERS];
+        players[0] = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 40, 1);
+        players[1] = PlayerSetup::new(PlayerKind::Human, 6, 81, 90, 65, 1);
+        players[2] = PlayerSetup::new(PlayerKind::Off, 0xff, 37, 39, 40, 2);
+        players[3] = PlayerSetup::new(PlayerKind::Off, 6, 81, 69, 87, 2);
+        players[4] = PlayerSetup::new(PlayerKind::Off, 6, 33, 36, 35, 2);
+        players[5] = PlayerSetup::new(PlayerKind::Off, 6, 55, 36, 96, 2);
+        players[6] = PlayerSetup::new(PlayerKind::Off, 6, 65, 66, 67, 2);
+        players[7] = PlayerSetup::new(PlayerKind::Off, 6, 27, 47, 40, 2);
+        players[8] = PlayerSetup::new(PlayerKind::Off, 6, 68, 76, 40, 2);
+        players[9] = PlayerSetup::new(PlayerKind::Off, 6, 33, 36, 35, 2);
+        players[10] = PlayerSetup::new(PlayerKind::Off, 6, 81, 90, 65, 2);
+        players[11] = PlayerSetup::new(PlayerKind::Off, 6, 32, 51, 40, 2);
+
+        Self {
+            players,
+            bonuses: true,
+            constant_speed: true,
+            start_position: 3,
+            show_game_number: true,
+            show_game_time: true,
+            show_real_time: true,
+            show_score: true,
+            show_positions: true,
+            game_count_index: 3,
+            constant_speed_index: 2,
+            from_speed_index: 4,
+            to_speed_index: 2,
+            sounds: true,
+            background_effect: true,
+            speech: true,
+            music: true,
+            stereo_swap: false,
+            padding: [0x20, 0x20, 0x20],
+        }
+    }
+}
+
+impl Settings {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != CFG_SIZE {
+            bail!("wurmiemania.cfg must be {CFG_SIZE} bytes, got {}", bytes.len());
+        }
+        let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 0, 0, 0, 1); MAX_PLAYERS];
+        for (index, player) in players.iter_mut().enumerate() {
+            let start = index * PLAYER_RECORD_SIZE;
+            *player = PlayerSetup::decode(&bytes[start..start + PLAYER_RECORD_SIZE]);
+        }
+        let g = &bytes[GLOBAL_OFFSET..];
+        Ok(Self {
+            players,
+            bonuses: g[0] != 0,
+            constant_speed: g[1] != 0,
+            start_position: g[2],
+            show_game_number: g[3] != 0,
+            show_game_time: g[4] != 0,
+            show_real_time: g[5] != 0,
+            show_score: g[6] != 0,
+            show_positions: g[7] != 0,
+            game_count_index: g[8].min(5),
+            constant_speed_index: g[9].min(9),
+            from_speed_index: g[10].min(9),
+            to_speed_index: g[11].min(9),
+            sounds: g[12] != 0,
+            background_effect: g[13] != 0,
+            speech: g[14] != 0,
+            music: g[15] != 0,
+            stereo_swap: g[16] != 0,
+            padding: [g[17], g[18], g[19]],
+        })
+    }
+
+    pub fn encode(&self) -> [u8; CFG_SIZE] {
+        let mut out = [0u8; CFG_SIZE];
+        for (index, player) in self.players.iter().enumerate() {
+            let start = index * PLAYER_RECORD_SIZE;
+            player.encode(&mut out[start..start + PLAYER_RECORD_SIZE]);
+        }
+        let g = &mut out[GLOBAL_OFFSET..];
+        g[0] = self.bonuses as u8;
+        g[1] = self.constant_speed as u8;
+        g[2] = self.start_position;
+        g[3] = self.show_game_number as u8;
+        g[4] = self.show_game_time as u8;
+        g[5] = self.show_real_time as u8;
+        g[6] = self.show_score as u8;
+        g[7] = self.show_positions as u8;
+        g[8] = self.game_count_index;
+        g[9] = self.constant_speed_index;
+        g[10] = self.from_speed_index;
+        g[11] = self.to_speed_index;
+        g[12] = self.sounds as u8;
+        g[13] = self.background_effect as u8;
+        g[14] = self.speech as u8;
+        g[15] = self.music as u8;
+        g[16] = self.stereo_swap as u8;
+        g[17..20].copy_from_slice(&self.padding);
+        out
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        Self::decode(&bytes)
+    }
+
+    pub fn load_or_default(path: &Path) -> Self {
+        Self::load(path).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).ok();
+        }
+        fs::write(path, self.encode()).with_context(|| format!("writing {}", path.display()))
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.players.iter().filter(|p| p.kind.is_active()).count()
+    }
+
+    pub fn active_team_count(&self) -> usize {
+        let mut teams = [false; 5];
+        for p in &self.players {
+            if p.kind.is_active() && (1..=4).contains(&p.team) {
+                teams[p.team as usize] = true;
+            }
+        }
+        teams.iter().filter(|&&present| present).count()
+    }
+
+    pub fn game_count(&self) -> u32 {
+        GAME_COUNT_OPTIONS[self.game_count_index.min(5) as usize]
+    }
+
+    pub fn constant_speed(&self) -> u32 {
+        SPEED_OPTIONS[self.constant_speed_index.min(9) as usize]
+    }
+
+    pub fn from_speed(&self) -> u32 {
+        SPEED_OPTIONS[self.from_speed_index.min(9) as usize]
+    }
+
+    pub fn to_speed(&self) -> u32 {
+        SPEED_OPTIONS[self.to_speed_index.min(9) as usize]
+    }
+}
+
+/// Default writable config location for the port. Kept separate from the
+/// read-only extracted distribution under `assets/original`.
+pub fn user_config_path() -> PathBuf {
+    std::env::var_os("WURMIEMANIA_CFG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("wurmiemania.cfg"))
+}
+
+/// Read the user's saved config, falling back to the shipped one.
+pub fn load_user_or_shipped() -> Settings {
+    let user = user_config_path();
+    if user.is_file() {
+        if let Ok(settings) = Settings::load(&user) {
+            return settings;
+        }
+    }
+    Settings::load(&crate::config::original_root().join("wurmiemania.cfg"))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_cfg_round_trips() {
+        let path = crate::config::original_root().join("wurmiemania.cfg");
+        if !path.is_file() {
+            eprintln!("shipped cfg missing at {}; skipping", path.display());
+            return;
+        }
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.players[0].kind, PlayerKind::Human);
+        assert_eq!(settings.players[0].team, 1);
+        assert_eq!(settings.players[1].key_left, 81);
+        assert_eq!(settings.players[1].key_right, 90);
+        assert_eq!(settings.players[1].key_fire, 65);
+        assert_eq!(settings.players[2].job, 0xff);
+        assert_eq!(settings.background_effect, true);
+        assert_eq!(settings.music, true);
+        assert_eq!(settings.stereo_swap, false);
+        assert_eq!(settings.game_count(), 50);
+        assert_eq!(settings.constant_speed(), 50);
+        assert_eq!(settings.from_speed(), 70);
+        assert_eq!(settings.to_speed(), 50);
+        assert_eq!(settings.encode().to_vec(), std::fs::read(&path).unwrap());
+    }
+
+    #[test]
+    fn active_and_team_counts() {
+        let settings = Settings::default();
+        assert_eq!(settings.active_count(), 2);
+        assert_eq!(settings.active_team_count(), 1);
+    }
+}

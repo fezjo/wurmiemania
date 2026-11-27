@@ -1,0 +1,133 @@
+object Form1: TForm1
+  Left = 231
+  Top = 173
+  AutoScroll = False
+  Caption = 'WurmieMania'
+  ClientHeight = 401
+  ClientWidth = 630
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -11
+  Font.Name = 'MS Sans Serif'
+  Font.Style = []
+  Icon.Data = <bin 3262 bytes>
+  OldCreateOrder = False
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  PixelsPerInch = 96
+  TextHeight = 13
+  object GLSceneViewer1: TGLSceneViewer
+    Left = 0
+    Top = 0
+    Width = 617
+    Height = 433
+    Camera = GLCamera1
+    BeforeRender = GLSceneViewer1BeforeRender
+    PostRender = GLSceneViewer1PostRender
+    Buffer.BackgroundColor = clBlack
+    FieldOfView = -2.608858418361326e-171
+    OnClick = GLSceneViewer1Click
+    OnMouseMove = GLSceneViewer1MouseMove
+  end
+  object GLFullScreenViewer1: TGLFullScreenViewer
+    Camera = GLCamera1
+    Width = 640
+    Height = 480
+    RefreshRate = 0
+    Left = 72
+    Top = 120
+  end
+  object GLScene1: TGLScene
+    ObjectsSorting = osNone
+    Left = 40
+    Top = 120
+    object DummyCube1: TGLDummyCube
+      CubeSize = -0.0
+      EdgeColor.Color = <bin 16 bytes>
+    end
+    object GLCamera1: TGLCamera
+      DepthOfView = -6.80564733841877e+38
+      FocalLength = -3.1861838222649046e-58
+      TargetObject = DummyCube1
+      Position.Coordinates = <bin 16 bytes>
+      Up.Coordinates = <bin 16 bytes>
+      Left = 416
+      Top = 296
+    end
+  end
+  object GLCadencer1: TGLCadencer
+    Scene = GLScene1
+    OnProgress = GLCadencer1Progress
+    Left = 104
+    Top = 120
+  end
+  object DXInput1: TDXInput
+    ActiveOnly = True
+    Joystick.BindInputStates = True
+    Joystick.Effects.Effects = <bin 163 bytes>
+    Joystick.Enabled = True
+    Joystick.ForceFeedback = False
+    Joystick.AutoCenter = True
+    Joystick.DeadZoneX = 50
+    Joystick.DeadZoneY = 50
+    Joystick.DeadZoneZ = 50
+    Joystick.ID = 0
+    Joystick.RangeX = 1000
+    Joystick.RangeY = 1000
+    Joystick.RangeZ = 1000
+    Keyboard.BindInputStates = True
+    Keyboard.Effects.Effects = <bin 163 bytes>
+    Keyboard.Enabled = True
+    Keyboard.ForceFeedback = False
+    Keyboard.Assigns = <bin 432 bytes>
+    Mouse.BindInputStates = False
+    Mouse.Effects.Effects = <bin 163 bytes>
+    Mouse.Enabled = False
+    Mouse.ForceFeedback = False
+    UseDirectInput = True
+    Left = 624
+  end
+  object GLML1: TGLMaterialLibrary
+    Left = 40
+    Top = 152
+  end
+  object glmllogo: TGLMaterialLibrary
+    Left = 72
+    Top = 152
+  end
+  object glmlmania: TGLMaterialLibrary
+    Left = 104
+    Top = 152
+  end
+  object glmlshots: TGLMaterialLibrary
+    Left = 136
+    Top = 152
+  end
+  object GLMLatomic: TGLMaterialLibrary
+    Left = 168
+    Top = 152
+  end
+  object GLMLrocket: TGLMaterialLibrary
+    Left = 200
+    Top = 152
+  end
+  object GLMLmenu: TGLMaterialLibrary
+    Left = 232
+    Top = 152
+  end
+  object GLMLMyst: TGLMaterialLibrary
+    Left = 264
+    Top = 152
+  end
+  object GLMLtele: TGLMaterialLibrary
+    Left = 296
+    Top = 152
+  end
+  object GLMLloading: TGLMaterialLibrary
+    Left = 328
+    Top = 152
+  end
+end
+
+consumed 6276 of 6276

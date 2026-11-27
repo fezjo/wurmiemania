@@ -1,0 +1,303 @@
+//! Bitmap "font" loader for the original `items/*_sa.bmp` textures.
+//!
+//! Findings (see `ASSETS.md` for the full write-up):
+//!
+//! * There is no single packed atlas in the distribution.
+//! * Each `*_sa.bmp` file is one pre-rendered text image with a real alpha
+//!   channel (32-bpp items) or an opaque RGB image (pictures/swatches).
+//! * Single-character files (`a_sa`, `b_sa`, ..., `0_sa`, `9_sa`) contain the
+//!   **uppercase** glyph for that letter. The file name is lowercase, the pixel
+//!   content is `A`..`Z`. This loader maps `a` -> `'A'` accordingly and
+//!   uppercases composed text.
+//! * Multi-character files (`press_a_key_sa`, `main_menu_sa`, ...) are
+//!   pre-rendered labels, not atlases. They are indexed by their stem without
+//!   the `_sa` suffix (`press_a_key_sa.bmp` -> `press_a_key`).
+//! * The single-character glyph textures are padded: the visible ink is
+//!   top-aligned around y=1 in a 32-pixel-high canvas, and the canvas width is
+//!   rounded up to a multiple of 16. The manifest stores the tight alpha
+//!   bounding box; advances are estimated from that box because the original
+//!   per-glyph advance table was not shipped.
+
+use std::collections::HashMap;
+
+use anyhow::{bail, Result};
+use macroquad::prelude::Color;
+use macroquad::prelude::{
+    draw_text_ex, measure_text, DrawTextureParams, FilterMode, Rect, TextParams, Texture2D, Vec2,
+};
+
+use crate::assets::{texture_from_entry, AssetManifest, Sprite};
+use crate::config;
+
+const SPACE_ADVANCE: f32 = 9.0;
+const LINE_HEIGHT: f32 = 32.0;
+
+struct Glyph {
+    sprite: Sprite,
+    meta: crate::assets::GlyphMeta,
+}
+
+/// Loaded glyph set plus the pre-rendered UI labels.
+pub struct Font {
+    glyphs: HashMap<char, Glyph>,
+    labels: HashMap<String, Sprite>,
+}
+
+impl Font {
+    /// Load all glyphs and labels from the prepared item PNGs.
+    pub fn load(manifest: &AssetManifest) -> Result<Self> {
+        if !config::assets_prepared() {
+            bail!("assets are not prepared; run `cargo run --bin prepare_assets` from game/");
+        }
+        let root = config::assets_root();
+        let mut glyphs = HashMap::new();
+        let mut labels = HashMap::new();
+
+        for entry in &manifest.entries {
+            if entry.category != "items" {
+                continue;
+            }
+            if let Some(meta) = &entry.glyph {
+                let sprite = texture_from_entry(&root, entry)?;
+                sprite.set_filter(FilterMode::Linear);
+                // Also expose single-character glyphs as labels, so UI code
+                // can address them by stem (`1`, `a`, ...) just like the
+                // original `menu_items.dat` does.
+                let stem = entry
+                    .name
+                    .strip_suffix("_sa")
+                    .unwrap_or(&entry.name)
+                    .to_string();
+                labels.insert(stem, sprite.clone());
+                glyphs.insert(
+                    meta.ch,
+                    Glyph {
+                        sprite,
+                        meta: meta.clone(),
+                    },
+                );
+            } else if entry.label || entry.name.ends_with("_sa") {
+                let sprite = texture_from_entry(&root, entry)?;
+                sprite.set_filter(FilterMode::Linear);
+                // Index labels without the `_sa` suffix: `press_a_key_sa`
+                // becomes `press_a_key`.
+                let label_name = entry
+                    .name
+                    .strip_suffix("_sa")
+                    .unwrap_or(&entry.name)
+                    .to_string();
+                labels.insert(label_name, sprite);
+            }
+        }
+
+        if glyphs.is_empty() {
+            bail!("no glyph textures found in the asset manifest");
+        }
+
+        Ok(Self { glyphs, labels })
+    }
+
+    pub fn glyph_count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    pub fn label_count(&self) -> usize {
+        self.labels.len()
+    }
+
+    pub fn has_glyph(&self, ch: char) -> bool {
+        self.glyphs.contains_key(&ch.to_ascii_uppercase())
+    }
+
+    /// Draw uppercase-composed text. `y` is the top of the 32-pixel line box.
+    /// Returns the advance width in logical pixels.
+    pub fn draw_text(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) -> f32 {
+        let start_x = x;
+        let mut pen = x;
+        let mut line_y = y;
+
+        for raw in text.chars() {
+            if raw == '\n' {
+                pen = start_x;
+                line_y += LINE_HEIGHT * scale;
+                continue;
+            }
+            if raw == ' ' {
+                pen += SPACE_ADVANCE * scale;
+                continue;
+            }
+
+            let ch = raw.to_ascii_uppercase();
+            if let Some(glyph) = self.glyphs.get(&ch) {
+                let meta = &glyph.meta;
+                // All original text textures are top-aligned: the visible ink
+                // starts near y=1 in a 32-high canvas. Keep that offset so
+                // 16-high punctuation lines up with the letters.
+                let y_offset = meta.y as f32;
+                let dest = Vec2::new(pen, line_y + y_offset * scale);
+                let dest_size = Vec2::new(meta.w as f32 * scale, meta.h as f32 * scale);
+                macroquad::prelude::draw_texture_ex(
+                    &glyph.sprite.texture,
+                    dest.x,
+                    dest.y,
+                    color,
+                    DrawTextureParams {
+                        dest_size: Some(dest_size),
+                        source: Some(Rect::new(
+                            meta.x as f32,
+                            meta.y as f32,
+                            meta.w as f32,
+                            meta.h as f32,
+                        )),
+                        ..Default::default()
+                    },
+                );
+                pen += meta.advance * scale;
+            } else {
+                // Missing glyphs (lowercase-only punctuation, accented
+                // characters, ...) fall back to macroquad's default font.
+                let size = 18.0 * scale;
+                let dims = draw_text_ex(
+                    raw.to_string(),
+                    pen,
+                    line_y + 26.0 * scale,
+                    TextParams {
+                        font_size: size as u16,
+                        color,
+                        ..Default::default()
+                    },
+                );
+                pen += dims.width;
+            }
+        }
+
+        pen - x
+    }
+
+    pub fn measure_text(&self, text: &str, scale: f32) -> f32 {
+        let mut width = 0.0_f32;
+        for raw in text.chars() {
+            if raw == ' ' {
+                width += SPACE_ADVANCE * scale;
+            } else if let Some(glyph) = self.glyphs.get(&raw.to_ascii_uppercase()) {
+                width += glyph.meta.advance * scale;
+            } else {
+                let dims = measure_text(&raw.to_string(), None, 18, 1.0);
+                width += dims.width * scale;
+            }
+        }
+        width
+    }
+
+    pub fn label(&self, name: &str) -> Option<&Texture2D> {
+        self.labels.get(name).map(|sprite| &sprite.texture)
+    }
+
+    /// Draw a pre-rendered label by its stem without `_sa`, for example
+    /// `press_a_key` for `press_a_key_sa.bmp`.
+    pub fn draw_label(&self, name: &str, x: f32, y: f32, scale: f32, color: Color) -> bool {
+        if let Some(sprite) = self.labels.get(name) {
+            macroquad::prelude::draw_texture_ex(
+                &sprite.texture,
+                x,
+                y,
+                color,
+                DrawTextureParams {
+                    dest_size: Some(Vec2::new(
+                        sprite.width as f32 * scale,
+                        sprite.height as f32 * scale,
+                    )),
+                    ..Default::default()
+                },
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Draw a label at an explicit logical size. The original menu system
+    /// stores these natural sizes in `menu_items.dat`, so callers should use
+    /// that table rather than the padded BMP canvas dimensions.
+    pub fn draw_label_sized(
+        &self,
+        name: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: Color,
+    ) -> bool {
+        if let Some(sprite) = self.labels.get(name) {
+            macroquad::prelude::draw_texture_ex(
+                &sprite.texture,
+                x,
+                y,
+                color,
+                DrawTextureParams {
+                    dest_size: Some(Vec2::new(width, height)),
+                    ..Default::default()
+                },
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn label_present(&self, name: &str) -> bool {
+        self.labels.contains_key(name)
+    }
+}
+
+/// Map an item file stem to the character it represents.
+///
+/// Single lowercase letters represent uppercase glyphs (`a_sa` is `A`).
+/// A handful of punctuation glyphs use Slovak names taken from `keys.dat`.
+pub fn glyph_char_for_stem(stem: &str) -> Option<char> {
+    let base = stem.strip_suffix("_sa").unwrap_or(stem);
+    let mut chars = base.chars();
+    if let (Some(first), None) = (chars.next(), chars.next()) {
+        if first.is_ascii_lowercase() {
+            return Some(first.to_ascii_uppercase());
+        }
+        if first.is_ascii_digit() {
+            return Some(first);
+        }
+    }
+
+    match base {
+        "bodka" => Some('.'),
+        "ciarka" => Some(','),
+        "bodkociarka" => Some(';'),
+        "dvojbodka" => Some(':'),
+        "apostrof" => Some('\''),
+        "rovnasa" => Some('='),
+        "zatvorkaleft" => Some('['),
+        "zatvorkaright" => Some(']'),
+        "lomnitko" => Some('/'),
+        "lomnitkoopacne" => Some('\\'),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_letters_to_uppercase_glyphs() {
+        assert_eq!(glyph_char_for_stem("a_sa"), Some('A'));
+        assert_eq!(glyph_char_for_stem("z_sa"), Some('Z'));
+        assert_eq!(glyph_char_for_stem("0_sa"), Some('0'));
+    }
+
+    #[test]
+    fn maps_named_punctuation() {
+        assert_eq!(glyph_char_for_stem("bodka_sa"), Some('.'));
+        assert_eq!(glyph_char_for_stem("bodkociarka_sa"), Some(';'));
+        assert_eq!(glyph_char_for_stem("lomnitko_sa"), Some('/'));
+        assert_eq!(glyph_char_for_stem("press_a_key_sa"), None);
+        assert_eq!(glyph_char_for_stem("0c_sa"), None);
+    }
+}

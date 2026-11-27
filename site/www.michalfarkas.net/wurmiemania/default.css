@@ -1,0 +1,56 @@
+BODY {
+	font-family: Arial;
+	background-color: #000000;
+	padding: 24px;
+}
+
+H1 {
+	font-weight: bold;
+	font-size: 18.0pt;
+	color: #00ffff;
+}
+
+H2 {
+	font-weight: bold;
+	font-size: 16.0pt;
+	color: #00ffff;
+}
+
+H3 {
+	font-weight: bold;
+	font-size: 14.0pt;
+	color: #00ffff;
+}
+
+P {
+	margin-top: 0pt;
+	margin-bottom: 0pt;
+	color: #ffffff;
+	font-size: 11pt;
+	font-family: Arial, sans-serif;
+}
+
+OL,
+UL {
+	color: #ffffff;
+	margin-top: 0px;
+	margin-bottom: 0px;
+}
+
+A:visited {
+	color: #4040ff;
+	text-decoration: none;
+}
+
+A:link {
+	color: #4040ff;
+	text-decoration: none;
+}
+
+A:hover {
+	color: #6060ff;
+	text-decoration: none;
+	background-color: #000040;
+}
+
+

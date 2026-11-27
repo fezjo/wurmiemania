@@ -1,0 +1,17 @@
+// 0082cce8 FUN_0082cce8 size=96
+
+void FUN_0082cce8(void)
+
+{
+  DAT_008c591c = GetModuleHandleA("USER32.DLL");
+  DAT_008c58f8 = &LAB_0082c6f4;
+  DAT_008c58fc = &LAB_0082c80c;
+  DAT_008c5900 = FUN_0082c77c;
+  DAT_008c5904 = &LAB_0082c8a4;
+  DAT_008c5908 = &LAB_0082c93c;
+  DAT_008c590c = &LAB_0082ca10;
+  DAT_008c5910 = &LAB_0082cae4;
+  DAT_008c5914 = &LAB_0082cbb8;
+  return;
+}
+
