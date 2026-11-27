@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use macroquad::prelude::{
-    clear_background, draw_rectangle, draw_rectangle_lines, get_frame_time, is_mouse_button_pressed,
-    mouse_position, screen_height, screen_width, Color, MouseButton, Rect, Vec2, BLACK, WHITE,
+    clear_background, draw_rectangle, draw_rectangle_lines, draw_texture_ex, get_frame_time,
+    is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color, MouseButton, Rect,
+    Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
@@ -17,6 +18,7 @@ use crate::config;
 use crate::dat::DatBundle;
 use crate::font::Font;
 use crate::keymap;
+use crate::music::MusicEngine;
 use crate::render::GameView;
 use crate::sim::settings::{self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase};
@@ -43,12 +45,14 @@ pub struct App {
     sizes: LabelSizes,
     data: DatBundle,
     audio: AudioEngine,
+    music: MusicEngine,
 
     settings: Settings,
     game: Game,
     view: GameView,
     menu: MainMenu,
     setup: SetupScreen,
+    modal: Option<ui::Modal>,
 
     screen: Screen,
     snap: InputSnapshot,
@@ -61,10 +65,8 @@ pub struct App {
     warning_timer: f64,
     rebind: Option<(usize, KeySlot)>,
     last_countdown: Option<u8>,
+    last_phase: Phase,
     last_ready: [bool; 12],
-    logo_entry: Option<AssetEntry>,
-    death_entry: Option<AssetEntry>,
-    about_entry: Option<AssetEntry>,
 }
 
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
@@ -93,28 +95,32 @@ impl App {
             .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
             .unwrap_or(true);
         let audio = AudioEngine::try_new(audio_requested);
+        let music = MusicEngine::try_new(audio_requested);
 
         let mut assets = assets;
-        let logo_entry = assets.manifest().find("gfx", "wurmiemania").cloned();
-        let death_entry = assets.manifest().find("gfx", "rip").cloned();
-        let about_entry = assets.manifest().find("items", "about_pic_sa").cloned();
-        for entry in [&logo_entry, &death_entry, &about_entry].into_iter().flatten() {
-            if let Err(err) = assets.ensure_loaded(entry) {
+        // The gameplay layer references sprites by original material name.
+        // 307 small textures are cheap enough to keep resident, and this avoids
+        // frame-time hitches when a bonus or projectile first appears.
+        let gfx_entries: Vec<AssetEntry> = assets.manifest().gfx_entries().cloned().collect();
+        for entry in gfx_entries {
+            if let Err(err) = assets.ensure_loaded(&entry) {
                 eprintln!("could not load {}: {err:#}", entry.name);
             }
         }
 
-        Ok(Self {
+        let mut app = Self {
             assets,
             font,
             sizes,
             data,
             audio,
+            music,
             settings,
             game,
             view,
             menu: MainMenu::new(),
             setup: SetupScreen::new(),
+            modal: None,
             screen: Screen::MainMenu,
             snap: InputSnapshot::default(),
             mouse_x: 0.0,
@@ -125,11 +131,13 @@ impl App {
             warning_timer: 0.0,
             rebind: None,
             last_countdown: None,
+            last_phase: Phase::MainMenu,
             last_ready: [false; 12],
-            logo_entry,
-            death_entry,
-            about_entry,
-        })
+        };
+        if settings.music {
+            app.play_music("dlz-i1rm.xm", true);
+        }
+        Ok(app)
     }
 
     pub fn should_quit(&self) -> bool {
@@ -156,6 +164,7 @@ impl App {
                 if self.clicked || self.snap.key_pressed(27) {
                     self.screen = Screen::MainMenu;
                     self.sound("menuclick.mp3");
+                    self.play_music("dlz-i1rm.xm", true);
                 }
             }
             Screen::Match => self.tick_match(dt),
@@ -166,6 +175,7 @@ impl App {
             self.screen = Screen::MainMenu;
             self.game.phase = Phase::MainMenu;
             self.sound("menuclick.mp3");
+            self.play_music("dlz-i1rm.xm", true);
         }
 
         if self.screen == Screen::Match {
@@ -190,6 +200,7 @@ impl App {
                     self.game.start_match(MatchMode::Deathmatch);
                     self.screen = Screen::Match;
                     self.last_countdown = None;
+                    self.start_match_music();
                 }
             }
             Some(MenuAction::TeamDeathmatch) => {
@@ -203,6 +214,7 @@ impl App {
                     self.game.start_match(MatchMode::TeamDeathmatch);
                     self.screen = Screen::Match;
                     self.last_countdown = None;
+                    self.start_match_music();
                 }
             }
             Some(MenuAction::Setup) => {
@@ -224,6 +236,38 @@ impl App {
 
     fn tick_setup(&mut self) {
         self.setup.hover(self.mouse_x, self.mouse_y);
+
+        if let Some(modal) = self.modal {
+            if self.snap.key_pressed(27) {
+                self.modal = None;
+                return;
+            }
+            if self.clicked {
+                if let Some(choice) = ui::modal_hit(&modal, self.mouse_x, self.mouse_y) {
+                    if !choice.is_cancel() {
+                        choice.apply(&mut self.settings);
+                        self.save_settings();
+                        self.sound("menuclick.mp3");
+                    }
+                    self.modal = None;
+                    return;
+                }
+            }
+            if let Some((player, slot)) = modal.key_slot() {
+                if let Some(vk) = keymap::first_pressed(&self.snap) {
+                    match slot {
+                        ui::KeySlot::Left => self.settings.players[player].key_left = vk,
+                        ui::KeySlot::Right => self.settings.players[player].key_right = vk,
+                        ui::KeySlot::Fire => self.settings.players[player].key_fire = vk,
+                    }
+                    self.modal = None;
+                    self.save_settings();
+                    self.sound("key.mp3");
+                }
+                return;
+            }
+            return;
+        }
 
         if let Some((player, slot)) = self.rebind {
             if self.snap.key_pressed(27) {
@@ -256,12 +300,17 @@ impl App {
         let Some(hit) = self.setup.click() else {
             return;
         };
+        if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
+            self.modal = Some(modal);
+            return;
+        }
         let mut changed = true;
         match hit {
             SetupHit::Back => {
                 self.save_settings();
                 self.screen = Screen::MainMenu;
                 self.sound("menuclick.mp3");
+                self.play_music("dlz-i1rm.xm", true);
                 return;
             }
             SetupHit::AllActive => {
@@ -353,6 +402,11 @@ impl App {
             SetupHit::Music => {
                 self.settings.music = !self.settings.music;
                 self.toggle_sound(self.settings.music);
+                if self.settings.music {
+                    self.play_music("dlz-i1rm.xm", true);
+                } else {
+                    self.music.stop();
+                }
             }
             SetupHit::Stereo => {
                 self.settings.stereo_swap = !self.settings.stereo_swap;
@@ -395,6 +449,22 @@ impl App {
         }
 
         self.game.update(dt, &self.snap);
+        if self.game.phase != self.last_phase {
+            match self.game.phase {
+                Phase::RoundOver => self.play_music("antipa38.mod", false),
+                Phase::MatchOver => {
+                    self.music.stop();
+                    self.speech("s_winner.mp3");
+                }
+                Phase::MainMenu => self.play_music("dlz-i1rm.xm", true),
+                _ => {}
+            }
+            self.last_phase = self.game.phase;
+        }
+
+        for sound in std::mem::take(&mut self.game.pending_sounds) {
+            self.sound(sound);
+        }
 
         for i in 0..12 {
             if self.game.ready[i] && !self.last_ready[i] {
@@ -411,6 +481,7 @@ impl App {
                 self.screen = Screen::MainMenu;
                 self.game.phase = Phase::MainMenu;
                 self.sound("menuclick.mp3");
+                self.play_music("dlz-i1rm.xm", true);
             } else if hit_rect(350.0, 370.0, 118.0, 18.0, self.mouse_x, self.mouse_y)
                 || hit_rect(380.0, 390.0, 118.0, 18.0, self.mouse_x, self.mouse_y)
             {
@@ -431,11 +502,6 @@ impl App {
                     MARQUEE,
                     self.warning,
                 );
-                if let Some(sprite) = &self.logo_entry {
-                    if let Some(sprite) = self.assets.get(sprite) {
-                        let _ = sprite;
-                    }
-                }
             }
             Screen::Setup => {
                 self.setup.draw(
@@ -445,6 +511,9 @@ impl App {
                     &self.assets,
                     |vk| keymap::key_name(vk, &self.data.keys),
                 );
+                if let Some(modal) = &self.modal {
+                    ui::draw_modal(modal, &self.font, &self.sizes, &self.settings);
+                }
                 if let Some((i, slot)) = self.rebind {
                     let text = match slot {
                         KeySlot::Left => "LEFT KEY",
@@ -465,9 +534,129 @@ impl App {
             }
             Screen::Match => {
                 self.view.draw(&self.game);
+                self.draw_entities();
+                self.draw_bonuses();
                 self.draw_hud();
             }
         }
+    }
+
+    fn draw_entities(&self) {
+        let px = config::PLAYFIELD_X;
+        let py = config::PLAYFIELD_Y;
+        let draw = |name: &str, x: f64, y: f64, w: f32, h: f32| {
+            if let Some(sprite) = self.gfx(name) {
+                draw_texture_ex(
+                    &sprite.texture,
+                    px + x as f32 - w * 0.5,
+                    py + y as f32 - h * 0.5,
+                    WHITE,
+                    macroquad::prelude::DrawTextureParams {
+                        dest_size: Some(Vec2::new(w, h)),
+                        ..Default::default()
+                    },
+                );
+            }
+        };
+
+        for f in &self.game.entities.killer_fireballs {
+            let s = f.size() as f32;
+            draw(f.material(), f.x, f.y, s, s);
+        }
+        for f in &self.game.entities.fireballs {
+            let s = f.size() as f32;
+            draw(f.material(), f.x, f.y, s, s);
+        }
+        for b in &self.game.entities.bullets {
+            let s = b.size() as f32;
+            draw(b.material(), b.x, b.y, s, s);
+        }
+        for laser in &self.game.entities.lasers {
+            for (i, beam) in laser.beams.iter().enumerate() {
+                let s = laser.thickness() as f32;
+                draw(crate::sim::entities::Laser::material(i), beam.x, beam.y, s, s);
+            }
+        }
+        for r in &self.game.entities.rockets {
+            let s = r.sprite_size() as f32;
+            draw(&r.material(), r.x, r.y, s, s);
+        }
+        for a in &self.game.entities.atomics {
+            let w = a.sprite_width() as f32;
+            let h = a.sprite_height() as f32;
+            draw(&a.material(), a.x, a.y + a.sprite_dy, w, h);
+        }
+        for b in &self.game.entities.bombs {
+            let s = b.sprite_size() as f32;
+            draw(b.material(), b.x, b.y, s, s);
+        }
+        for d in &self.game.entities.diggers {
+            let s = d.sprite_size() as f32;
+            draw(d.material(), d.x, d.y, s, s);
+        }
+        for x in &self.game.entities.xonixes {
+            let s = x.sprite_size() as f32;
+            draw(x.material(), x.x, x.y, s, s);
+        }
+        for v in &self.game.entities.viruses {
+            let s = v.sprite_size() as f32;
+            draw(&v.material(), v.x, v.y, s, s);
+        }
+        for r in &self.game.entities.rips {
+            if r.visible {
+                draw(r.material(), r.x, r.y, r.width as f32, r.height as f32);
+            }
+        }
+    }
+
+    fn draw_bonuses(&self) {
+        use crate::sim::bonus::BonusPhase;
+        for slot in &self.game.bonus.slots {
+            let x = config::PLAYFIELD_X + slot.x as f32;
+            let y = config::PLAYFIELD_Y + slot.y as f32;
+            if matches!(slot.phase, BonusPhase::Beam | BonusPhase::BeamWithIcon) {
+                if let Some(sprite) = self.gfx(&slot.beam_asset()) {
+                    draw_texture_ex(
+                        &sprite.texture,
+                        x - 48.0,
+                        y - 180.0,
+                        WHITE,
+                        macroquad::prelude::DrawTextureParams {
+                            dest_size: Some(Vec2::new(96.0, 192.0)),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            let icon_visible = matches!(
+                slot.phase,
+                BonusPhase::BeamWithIcon
+                    | BonusPhase::Visible
+                    | BonusPhase::Blinking0
+                    | BonusPhase::Blinking2
+                    | BonusPhase::Blinking4
+                    | BonusPhase::Final
+            );
+            if icon_visible {
+                if let Some(sprite) = self.gfx(slot.icon_material()) {
+                    draw_texture_ex(
+                        &sprite.texture,
+                        x - 8.0,
+                        y - 8.0,
+                        WHITE,
+                        macroquad::prelude::DrawTextureParams {
+                            dest_size: Some(Vec2::new(16.0, 16.0)),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn gfx(&self, name: &str) -> Option<&crate::assets::Sprite> {
+        let entry = self.assets.find("gfx", name)?;
+        self.assets.get(entry)
     }
 
     fn draw_hud(&self) {
@@ -476,27 +665,41 @@ impl App {
         let game = &self.game;
         let s = 0.8;
 
+        // Small logo in the HUD corner, as in the original.
+        if let Some(sprite) = self.gfx("wurmiemania") {
+            draw_texture_ex(
+                &sprite.texture,
+                0.0,
+                -18.0,
+                WHITE,
+                macroquad::prelude::DrawTextureParams {
+                    dest_size: Some(Vec2::new(128.0, 128.0)),
+                    ..Default::default()
+                },
+            );
+        }
+
         if game.settings.show_game_number {
             ui::label(font, sizes, "game_number", 128.0, 4.0, s, WHITE);
-            draw_number(font, sizes, game.remaining_games as i64, 260.0, 20.0, 12.0);
+            draw_number(font, sizes, game.remaining_games as i64, 260.0, 4.0, 12.0);
         }
         if game.settings.show_game_time {
             ui::label(font, sizes, "game_time", 340.0, 4.0, s, WHITE);
-            draw_number(font, sizes, game.game_time as i64, 450.0, 20.0, 12.0);
+            draw_number(font, sizes, game.game_time as i64, 450.0, 4.0, 12.0);
         }
         if game.settings.show_real_time {
             ui::label(font, sizes, "real_time", 496.0, 4.0, s, WHITE);
-            let now = time_of_day();
-            let text = format!("{:02}:{:02}", now.0, now.1);
-            let mut x = 596.0;
-            for ch in text.chars() {
-                if ch == ':' {
-                    ui::label(font, sizes, "dvojbodka", 611.0, 20.0, 1.0, WHITE);
-                } else {
-                    ui::label(font, sizes, &ch.to_string(), x, 20.0, 1.0, WHITE);
-                    x += 12.0;
-                }
+            let (hh, mm) = time_of_day();
+            let digits = [
+                (590.0, (hh / 10) % 10),
+                (602.0, hh % 10),
+                (620.0, (mm / 10) % 10),
+                (630.0, mm % 10),
+            ];
+            for (x, digit) in digits {
+                ui::label(font, sizes, &digit.to_string(), x, 4.0, 0.8, WHITE);
             }
+            ui::label(font, sizes, "dvojbodka", 612.0, 4.0, 0.8, WHITE);
         }
         if game.settings.show_score {
             ui::label(font, sizes, "score", 128.0, 22.0, s, WHITE);
@@ -506,13 +709,13 @@ impl App {
         // Countdown / round messages.
         match game.phase {
             Phase::Countdown { index } => {
-                let name = match index {
-                    0 => "3",
-                    1 => "2",
-                    2 => "1",
-                    _ => "go",
+                let (name, x) = match index {
+                    0 => ("3", 287.0),
+                    1 => ("2", 287.0),
+                    2 => ("1", 287.0),
+                    _ => ("go", 247.0),
                 };
-                ui::label(font, sizes, name, 287.0, 223.0, 2.0, WHITE);
+                ui::label(font, sizes, name, x, 223.0, 2.0, WHITE);
             }
             Phase::RoundOver => {
                 self.draw_round_over();
@@ -533,21 +736,25 @@ impl App {
             order.sort_by_key(|&i| std::cmp::Reverse(game.scores[i]));
             for (rank, &player) in order.iter().enumerate() {
                 let x = 190.0 + 37.0 * rank as f32;
-                ui::label(
+                let color = Color::new(
+                    game.worms[player].color[0] as f32 / 255.0,
+                    game.worms[player].color[1] as f32 / 255.0,
+                    game.worms[player].color[2] as f32 / 255.0,
+                    1.0,
+                );
+                draw_rectangle(x, 26.0, 12.0, 12.0, color);
+                draw_rectangle_lines(x, 26.0, 12.0, 12.0, 1.0, WHITE);
+                let text = game.scores[player].to_string();
+                let right = x + 5.0 + 8.0 * (text.len() as f32 - 1.0);
+                draw_number_scaled(
                     &self.font,
                     &self.sizes,
-                    &(player + 1).to_string(),
-                    x,
-                    28.0,
-                    1.0,
-                    Color::new(
-                        game.worms[player].color[0] as f32 / 255.0,
-                        game.worms[player].color[1] as f32 / 255.0,
-                        game.worms[player].color[2] as f32 / 255.0,
-                        1.0,
-                    ),
+                    game.scores[player] as i64,
+                    right,
+                    46.0,
+                    8.0,
+                    1.5,
                 );
-                draw_number(&self.font, &self.sizes, game.scores[player] as i64, x + 5.0, 48.0, 16.0);
             }
         } else {
             for team in 1..=4u8 {
@@ -566,13 +773,14 @@ impl App {
                     1.0,
                     WHITE,
                 );
-                draw_number(
+                draw_number_scaled(
                     &self.font,
                     &self.sizes,
                     game.team_scores[idx] as i64,
-                    x - 12.0,
+                    x + 32.0,
                     48.0,
-                    16.0,
+                    8.0,
+                    1.5,
                 );
             }
         }
@@ -669,6 +877,23 @@ impl App {
         }
     }
 
+    fn play_music(&mut self, file: &str, loop_play: bool) {
+        if !self.settings.music {
+            return;
+        }
+        let path = config::original_root().join("music").join(file);
+        self.music.play(&path, loop_play);
+    }
+
+    fn start_match_music(&mut self) {
+        if self.data.music.is_empty() {
+            return;
+        }
+        let index = (macroquad::prelude::get_time() * 100.0) as usize % self.data.music.len();
+        let file = self.data.music[index].file.clone();
+        self.play_music(&file, true);
+    }
+
     fn sound(&mut self, file: &str) {
         if self.settings.sounds {
             self.audio
@@ -726,10 +951,22 @@ fn time_of_day() -> (u32, u32) {
 }
 
 fn draw_number(font: &Font, sizes: &LabelSizes, value: i64, right_x: f32, y: f32, step: f32) {
+    draw_number_scaled(font, sizes, value, right_x, y, step, 1.0);
+}
+
+fn draw_number_scaled(
+    font: &Font,
+    sizes: &LabelSizes,
+    value: i64,
+    right_x: f32,
+    y: f32,
+    step: f32,
+    scale: f32,
+) {
     let text = value.to_string();
     let mut x = right_x - step * (text.len() as f32 - 1.0);
     for ch in text.chars() {
-        ui::label(font, sizes, &ch.to_string(), x, y, 1.0, WHITE);
+        ui::label(font, sizes, &ch.to_string(), x, y, scale, WHITE);
         x += step;
     }
 }

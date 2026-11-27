@@ -13,6 +13,7 @@ pub mod dat;
 pub mod font;
 pub mod input;
 pub mod keymap;
+pub mod music;
 pub mod playfield;
 pub mod render;
 pub mod sim;

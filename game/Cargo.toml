@@ -28,10 +28,14 @@ serde = { version = "1.0", features = ["derive"] }
 rodio = { version = "0.20", optional = true, default-features = false, features = [
     "symphonia-mp3",
 ] }
+openmpt = { version = "0.3", optional = true }
 
 [features]
 default = []
 audio = ["dep:rodio"]
+openmpt = ["dep:openmpt"]
+# MP3 effects + tracker music via libopenmpt.
+music = ["dep:openmpt", "audio"]
 
 [profile.release]
 opt-level = 3

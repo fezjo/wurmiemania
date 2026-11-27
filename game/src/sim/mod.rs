@@ -5,13 +5,18 @@
 //! the simulation.
 
 pub mod ai;
+pub mod bonus;
+pub mod entities;
 pub mod grid;
 pub mod jobs;
 pub mod rng;
 pub mod settings;
 pub mod worm;
 
+use crate::sim::bonus::{BonusEvent, BonusSystem};
+use crate::sim::entities::{Entities, EntityContext};
 use crate::sim::grid::{Grid, WORM_COLORS};
+use crate::sim::jobs::JobEvent;
 use crate::sim::rng::DelphiRng;
 use crate::sim::settings::{PlayerKind, Settings};
 use crate::sim::worm::Worm;
@@ -106,6 +111,9 @@ pub struct Game {
     pub settings: Settings,
     pub grid: Grid,
     pub worms: [Worm; MAX_PLAYERS],
+    pub entities: Entities,
+    pub bonus: BonusSystem,
+    pub pending_sounds: Vec<&'static str>,
     pub rng: DelphiRng,
     pub phase: Phase,
     pub mode: MatchMode,
@@ -119,6 +127,9 @@ pub struct Game {
     pub round_start_time: f64,
     pub last_result: Option<RoundResult>,
     pub ready: [bool; MAX_PLAYERS],
+    /// Visual death markers: (player, x, y, age seconds).
+    pub deaths: Vec<(usize, f64, f64, f64)>,
+    pub deaths_total: u64,
     pub logs: Vec<String>,
     /// 0..1 for the original “Positions: Surprise” countdown.
     pub worms_visible: bool,
@@ -139,6 +150,9 @@ impl Game {
             settings,
             grid: Grid::new(),
             worms,
+            entities: Entities::new(),
+            bonus: BonusSystem::new(),
+            pending_sounds: Vec::new(),
             rng: DelphiRng::from_time(),
             phase: Phase::MainMenu,
             mode: MatchMode::Deathmatch,
@@ -152,6 +166,8 @@ impl Game {
             round_start_time: 0.0,
             last_result: None,
             ready: [false; MAX_PLAYERS],
+            deaths: Vec::new(),
+            deaths_total: 0,
             logs: Vec::new(),
             worms_visible: true,
             ai_enabled: true,
@@ -214,6 +230,12 @@ impl Game {
         self.grid.clear();
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
+        self.deaths.clear();
+        self.entities.reset();
+        self.bonus.reset();
+        self.bonus
+            .set_team_mode(matches!(self.mode, MatchMode::TeamDeathmatch));
+        self.pending_sounds.clear();
 
         // Resolve random jobs and reset all worms.
         for i in 0..MAX_PLAYERS {
@@ -389,6 +411,25 @@ impl Game {
             self.speed = from + (to - from) * t;
         }
 
+        for death in &mut self.deaths {
+            death.3 += dt;
+        }
+        self.deaths.retain(|death| death.3 < 1.0);
+        let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
+        let others_snapshot = self.worms.clone();
+        let bonus_boxes: Vec<ai::BonusBox> = self
+            .bonus
+            .slots
+            .iter()
+            .filter(|slot| slot.phase.is_pickable())
+            .map(|slot| ai::BonusBox {
+                x: slot.x,
+                y: slot.y,
+                kind: slot.kind.code(),
+                state: slot.phase.code(),
+            })
+            .collect();
+
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -400,19 +441,39 @@ impl Game {
                 w.right = input.key(setup.key_right);
                 w.fire = input.key(setup.key_fire);
             } else if self.ai_enabled {
-                // Minimal CPU placeholder; the full AI controller is added by
-                // `ai::update_cpu` in a later pass.
-                ai::update_cpu(w, &self.grid, dt, &mut self.rng);
+                ai::update_cpu_with(
+                    w,
+                    &self.grid,
+                    &others_snapshot,
+                    &self.settings,
+                    &bonus_boxes,
+                    matches!(self.mode, MatchMode::TeamDeathmatch),
+                    self.game_time,
+                    dt,
+                    &mut self.rng,
+                );
             } else {
                 w.left = false;
                 w.right = false;
                 w.fire = false;
             }
             w.speed = self.speed;
-            w.update(&mut self.grid, dt);
+            if w.update(&mut self.grid, dt) {
+                new_deaths.push((i, w.x, w.y));
+            }
+        }
+        for (index, x, y) in new_deaths {
+            if let Some(worm) = self.worms.get(index) {
+                self.entities.spawn_rip(index, x, y, worm.heading);
+            }
+            self.deaths.push((index, x, y, 0.0));
+            self.deaths_total += 1;
+            self.pending_sounds.push("death.mp3");
         }
 
-        jobs::update(self, dt);
+        self.update_effects(dt);
+        let job_events = jobs::update(self, dt);
+        self.handle_job_events(job_events);
 
         // Remove stopped-pause flags after the owning worm releases fire.
         let alive = self.alive_indices();
@@ -426,6 +487,75 @@ impl Game {
         };
         if remaining < needed {
             self.finish_round();
+        }
+    }
+
+    fn update_effects(&mut self, dt: f64) {
+        self.bonus.set_speed(self.speed);
+        let events = self.bonus.update(
+            &mut self.worms,
+            &mut self.grid,
+            &self.settings,
+            &mut self.rng,
+            self.game_time,
+            dt,
+        );
+        for event in events {
+            match event {
+                BonusEvent::Spawn { sound, .. } | BonusEvent::Pickup { sound, .. } => {
+                    self.pending_sounds.push(sound);
+                }
+                BonusEvent::Fireball {
+                    owner,
+                    x,
+                    y,
+                    dx,
+                    dy,
+                } => {
+                    self.entities
+                        .spawn_bonus_fireball(owner, x, y, dx, dy);
+                }
+                BonusEvent::Bomb { x, y, .. } => {
+                    self.entities.spawn_bomb(x, y);
+                }
+                BonusEvent::Digger { owner, x, y } => {
+                    self.entities.spawn_digger_at(owner, x, y);
+                }
+                BonusEvent::Xonix { x, y } => {
+                    self.entities.spawn_xonix_at(x, y);
+                }
+            }
+        }
+
+        let mut ctx = EntityContext {
+            grid: &mut self.grid,
+            worms: &mut self.worms,
+            rng: &mut self.rng,
+            now: self.game_time,
+        };
+        self.entities.update(&mut ctx, dt);
+        for sound in self.entities.take_sounds() {
+            self.pending_sounds.push(sound.name);
+        }
+    }
+
+    fn handle_job_events(&mut self, events: Vec<JobEvent>) {
+        for event in events {
+            match event {
+                // jobs.rs already spawns projectiles/entities through
+                // `game.entities`; consume the remaining presentation events
+                // here. Only job-inflicted kills need a death marker/sound.
+                JobEvent::WormKilled { victim, .. } => {
+                    if let Some(worm) = self.worms.get(victim) {
+                        let (x, y, heading) = (worm.x, worm.y, worm.heading);
+                        self.entities.spawn_rip(victim, x, y, heading);
+                        self.deaths.push((victim, x, y, 0.0));
+                        self.deaths_total += 1;
+                        self.pending_sounds.push("death.mp3");
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -467,6 +597,10 @@ impl Game {
         };
 
         self.last_result = Some(result);
+        // CPU players are ready immediately; humans must press fire.
+        for i in self.active_indices() {
+            self.ready[i] = self.settings.players[i].kind.is_cpu();
+        }
         self.remaining_games = self.remaining_games.saturating_sub(1);
         self.phase = if self.remaining_games == 0 {
             Phase::MatchOver
@@ -510,6 +644,30 @@ mod tests {
         assert!(game.worms[0].alive);
         assert!(game.worms[1].alive);
         assert_eq!(game.remaining_games, 50);
+    }
+
+    #[test]
+    fn team_match_awards_team_round_win() {
+        let mut settings = Settings::default();
+        settings.players[1].team = 2;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::TeamDeathmatch);
+        assert_eq!(game.alive_team_count(), 2);
+        game.worms[0].die();
+        game.finish_round();
+        assert_eq!(game.team_scores[1], 1);
+        assert!(matches!(game.phase, Phase::RoundOver));
+    }
+
+    #[test]
+    fn final_round_enters_match_over() {
+        let settings = Settings::default();
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.remaining_games = 1;
+        game.worms[0].die();
+        game.finish_round();
+        assert_eq!(game.phase, Phase::MatchOver);
     }
 
     #[test]

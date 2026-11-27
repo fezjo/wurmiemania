@@ -12,7 +12,7 @@ use macroquad::prelude::{
 
 use crate::config;
 use crate::sim::grid::{tcolor_rgb, EMPTY, GRID_H, GRID_W};
-use crate::sim::{Game, Phase};
+use crate::sim::Game;
 
 const BACKGROUND: [u8; 4] = [4, 6, 10, 255];
 const GRID: [u8; 4] = [9, 12, 21, 255];
@@ -154,8 +154,6 @@ impl GameView {
             draw_circle(x + 1.5, y - 1.5, 0.45, macroquad::prelude::BLACK);
         }
 
-        // Simple countdown / round messages are drawn by the app HUD layer.
-        let _ = Phase::Playing;
     }
 }
 

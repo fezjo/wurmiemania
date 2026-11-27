@@ -1,0 +1,43 @@
+# WurmieMania Rust port — backlog
+
+## Completed
+- [x] Main menu / About / Setup with original label textures.
+- [x] Setup modal pickers, cfg load/save, key rebinding UI.
+- [x] 608×408 raster playfield and exact worm movement/trail brushes.
+- [x] All 20 jobs and the 81-mana model.
+- [x] All 11 bonuses, beams/icons and pickup effects.
+- [x] Projectile/entity simulation and sprite rendering.
+- [x] IQ0 / IQ10 controllers.
+- [x] Deathmatch + team deathmatch, countdown, round/match flow.
+- [x] HUD labels, timer, real time, scoreboard.
+- [x] MP3 effects and libopenmpt tracker music (`--features music`).
+- [x] Site mirror, manual extraction, reverse-engineering specs.
+- [x] 89 unit tests passing; default and `music` feature builds check.
+
+## Final verification pass
+- [ ] Play a full multi-round match with two humans on a real display.
+- [ ] Validate every setup modal once against the original.
+- [ ] Validate bonus beam/icon against the original footage.
+- [ ] Verify team mode and match-over screens.
+- [ ] Add a small deterministic replay/regression test.
+
+## Post-completion AI tasks (start only after final verification)
+
+The current IQ10 controller follows the original plan-search AI, but in
+practice it often traps or kills itself. These bots are a deliberate
+improvement over the original, added only after parity work is done.
+
+- [ ] **IQ Survival** — a bot that reliably survives when left alone.
+  - Goal: never self-collides or hits a wall on an empty/open map.
+  - Required: look-ahead collision simulation, safe fallback/turn-around when
+    all plans are bad, and an explicit "survive N seconds" test harness.
+- [ ] **IQ Aggressive** — survival plus opportunistic attacks.
+  - Goal: survives, pursues nearby enemies, and uses its job at sensible
+    ranges without suiciding.
+  - Required: target selection, safe firing cones, retreat when boxed in.
+- [ ] **IQ Beginner-Beater** — a bot that can beat casual/new players.
+  - Goal: win against beginner-level humans with a mix of enclosure, trail
+    denial, and job use.
+  - Required: space control, cutoff/encirclement behavior, and bonus priority.
+- [ ] Add a reproducible bot benchmark: headless matches between bot levels and
+  a "survival alone on empty map" test that must never self-die.

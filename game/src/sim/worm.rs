@@ -17,6 +17,142 @@ pub const MANA_FLOOR: f64 = 1.0;
 pub const TURN_RATE_DEG_PER_S: f64 = 400.0;
 pub const HEAD_PROBE_DISTANCE: f64 = 3.0;
 
+/// Number of plan slots in the original `TCerv` object (`+0xfe0` / `+0x10e0`).
+pub const PLAN_MAX_ENTRIES: usize = 16;
+
+/// One IQ10 plan action. `dir`: 0 = straight, 1 = left, 2 = right.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanEntry {
+    pub dir: u8,
+    pub duration: f64,
+}
+
+impl PlanEntry {
+    pub const STRAIGHT: Self = Self {
+        dir: 0,
+        duration: 0.0,
+    };
+}
+
+impl Default for PlanEntry {
+    fn default() -> Self {
+        Self::STRAIGHT
+    }
+}
+
+/// CPU-controller state, corresponding to `TCerv +0xf40..+0x11e8`.
+///
+/// Kept as a single sub-struct so the gameplay fields of [`Worm`] stay
+/// unchanged. All timers are absolute scene times (seconds) like the original;
+/// `clock` is the per-worm scene clock used by the compatibility
+/// [`crate::sim::ai::update_cpu`] entry point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CpuAi {
+    /// Per-worm scene time accumulated from `dt` by the simple entry point.
+    pub clock: f64,
+    /// IQ0 initial timers have been seeded.
+    pub initialized: bool,
+
+    // Virtual CPU keys (+0xf40..+0xf45).
+    pub left: bool,
+    pub right: bool,
+    pub fire: bool,
+    pub prev_left: bool,
+    pub prev_right: bool,
+    pub prev_fire: bool,
+
+    // IQ0 timers (+0xf48/+0xf50, +0xf58/+0xf60, +0xf68/+0xf69).
+    pub turn_start: f64,
+    pub turn_dur: f64,
+    pub fire_start: f64,
+    pub fire_dur: f64,
+    pub turn_phase: bool,
+    pub fire_phase: bool,
+
+    // Shared job latch/timer (+0xf6a, +0xf70/+0xf78).
+    pub job_latch: bool,
+    pub job_timer_start: f64,
+    pub job_timer_dur: f64,
+
+    // Per-job latches (+0xf81..+0xf84) and the rocket toggle (+0xfa0).
+    pub latch81: bool,
+    pub latch82: bool,
+    pub latch83: bool,
+    pub latch84: bool,
+    pub rocket_latch: bool,
+
+    // Repeller pulse sequence (+0xf88, +0xf90/+0xf98).
+    pub repeller_count: i32,
+    pub repeller_start: f64,
+    pub repeller_dur: f64,
+
+    // Atomic bomber (+0xfa1, +0xfa8/+0xfb0).
+    pub atomic_cooldown: bool,
+    pub atomic_start: f64,
+    pub atomic_dur: f64,
+
+    // Erector / teleporter (+0xfb8, +0xfc0/+0xfc8).
+    pub erector_cooldown: bool,
+    pub erector_start: f64,
+    pub erector_dur: f64,
+
+    // IQ10 plan state (+0xfd0, +0xfd8, +0xfe0, +0x10e0..+0x11e8).
+    pub plan_state: u8,
+    pub busy_start: f64,
+    pub best_plan: [PlanEntry; PLAN_MAX_ENTRIES],
+    pub best_count: u8,
+    pub plan: [PlanEntry; PLAN_MAX_ENTRIES],
+    pub plan_count: u8,
+    pub plan_cursor: u8,
+    pub plan_start: f64,
+}
+
+impl Default for CpuAi {
+    fn default() -> Self {
+        Self {
+            clock: 0.0,
+            initialized: false,
+            left: false,
+            right: false,
+            fire: false,
+            prev_left: false,
+            prev_right: false,
+            prev_fire: false,
+            turn_start: 0.0,
+            turn_dur: 0.0,
+            fire_start: 0.0,
+            fire_dur: 0.0,
+            turn_phase: false,
+            fire_phase: false,
+            job_latch: false,
+            job_timer_start: 0.0,
+            job_timer_dur: 0.0,
+            latch81: false,
+            latch82: false,
+            latch83: false,
+            latch84: false,
+            rocket_latch: false,
+            repeller_count: 0,
+            repeller_start: 0.0,
+            repeller_dur: 0.0,
+            atomic_cooldown: false,
+            atomic_start: 0.0,
+            atomic_dur: 0.0,
+            erector_cooldown: false,
+            erector_start: 0.0,
+            erector_dur: 0.0,
+            plan_state: 0,
+            busy_start: 0.0,
+            best_plan: [PlanEntry::STRAIGHT; PLAN_MAX_ENTRIES],
+            best_count: 0,
+            plan: [PlanEntry::STRAIGHT; PLAN_MAX_ENTRIES],
+            plan_count: 0,
+            plan_cursor: 0,
+            plan_start: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Worm {
     pub index: usize,
@@ -80,11 +216,8 @@ pub struct Worm {
     pub left_prev: bool,
     pub right_prev: bool,
 
-    /// Minimal CPU steering timers (IQ0-style; IQ10 upgrades this).
-    pub ai_turn_timer: f64,
-    pub ai_fire_timer: f64,
-    pub ai_turn_phase: bool,
-    pub ai_fire_phase: bool,
+    /// CPU controller state (IQ0 timers, IQ10 plan, job overlay).
+    pub ai: CpuAi,
 
     /// Remaining trail points for visual body segments (newest first).
     pub visual_trail: Vec<(i32, i32)>,
@@ -141,10 +274,7 @@ impl Worm {
             fire_prev: false,
             left_prev: false,
             right_prev: false,
-            ai_turn_timer: 0.0,
-            ai_fire_timer: 0.0,
-            ai_turn_phase: false,
-            ai_fire_phase: false,
+            ai: CpuAi::default(),
             visual_trail: Vec::with_capacity(65),
         }
     }
@@ -165,8 +295,7 @@ impl Worm {
         self.paused_by = None;
         self.speed_multiplier = 1.0;
         self.speed_bonus_active = false;
-        self.ai_turn_timer = 0.0;
-        self.ai_fire_timer = 0.0;
+        self.ai = CpuAi::default();
         self.cell_x = x.round_ties_even() as i32;
         self.cell_y = y.round_ties_even() as i32;
         self.visual_trail.clear();
@@ -318,8 +447,7 @@ impl Worm {
 
     #[inline]
     fn in_own_head_brush(&self, cx: i32, cy: i32) -> bool {
-        (cx == self.cell_x || cx == self.cell_x - 1)
-            && (cy == self.cell_y || cy == self.cell_y - 1)
+        (cx == self.cell_x || cx == self.cell_x - 1) && (cy == self.cell_y || cy == self.cell_y - 1)
     }
 
     fn paint_trail(&mut self, grid: &mut Grid) {

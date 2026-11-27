@@ -1,0 +1,86 @@
+# WurmieMania — Rust port
+
+A Rust reimplementation of **WurmieMania v1.6** (Michael Farkas, 2005), the
+freeware 2D worm deathmatch game built with Delphi and GLScene.
+
+The port uses the original freeware assets (menu labels, sprites, sounds and
+tracker music) and reproduces the original 640×480 frame, menu/setup layout,
+608×408 raster playfield, jobs, bonuses, AI and round flow.
+
+## Build and run
+
+```bash
+cd game
+
+# First time only: convert the extracted BMPs and build the asset manifest.
+cargo run --bin prepare_assets
+
+# Default build: window, gameplay, menus, silent audio.
+cargo run --release --bin wurmiemania
+
+# MP3 sound effects
+cargo run --release --features audio --bin wurmiemania
+
+# MP3 effects + tracker music through libopenmpt
+cargo run --release --features music --bin wurmiemania
+```
+
+On Linux, the audio features need ALSA development libraries and a working
+output device. `libopenmpt` is used for `.xm`/`.mod` music. If audio
+initialization fails the game runs silently; it never panics.
+
+The default window is 1280×960 and letterboxes the fixed 640×480 frame. All
+gameplay coordinates match the original.
+
+## Controls
+
+Menus and setup are mouse-driven, like the original. Default player keys come
+from the shipped `wurmiemania.cfg`:
+
+| Player | Left | Right | Fire |
+|---|---|---|---|
+| 1 | Left arrow | Right arrow | Down arrow |
+| 2 | Q | Z | A |
+| 3+ | configured in Setup | | |
+
+Setup supports rebinding by clicking the Left/Right/Fire cell for a player.
+Click the header “Active”/“Job” cells to apply a value to every player.
+
+## What is implemented
+
+- Original 640×480 frame, playfield `(16,40)` size `608×408`, scanline grid.
+- Exact raster worm movement: 400°/s turn rate, 2×2 trail brush, 5-probe
+  collision, traveller ghosting, warper wrap, reverser anchor swap.
+- Mana model from the original: initial **81**, floor 1, subtract-before-check.
+- All 20 jobs: traveller, speeder, stopper, warper, reverser, killer, laser,
+  multiplier, virus infester, repeller, rocket, atomic bomber, reproducer,
+  erector, teleporter, shooter, infernal, thicker, pauser, virus controller.
+- All 11 bonuses with beam/icon spawn lifecycle, pickup boxes, mana/speed
+  effects, fireballs, bombs, diggers, xonix, anti-rocket and anti-virus.
+- Projectile/entity simulation: killer fireballs, lasers, rockets (homing +
+  explosion), atomic bombs, shooter volleys, 64-slot viruses, bombs, diggers,
+  xonix walls and death sprites.
+- Deathmatch and team deathmatch, round wins, remaining-games counter,
+  countdown 3/2/1/GO, round-over and match-over screens.
+- Main menu, About, full Setup screen with modal pickers and cfg persistence.
+- Original bitmap label font and all menu textures.
+- MP3 sound effects and tracker music (optional features).
+- CPU IQ0 (pure random) and IQ10 (221-plan simulation/selection) controllers.
+
+Known simplifications: worm heads are drawn procedurally instead of the
+original 3D GLScene model; multiplier/reproducer branch agents are
+event-level only; some original visual quirks are approximated. See
+`TASKS.md` for post-parity work, including stronger AI bots.
+
+## Layout
+
+- `game/` — Rust crate, prepared assets and manifest.
+- `assets/original/` — extracted original `dat`, `gfx`, `items`, `music`, `snd`.
+- `site/` — mirrored WurmieMania website.
+- `docs/manual_html/` — extracted CHM manual.
+- `analysis/specs/` — reverse-engineering specifications (worm update, global
+  effects, UI/state machine, AI/data tables).
+- `analysis/decomp/` — Ghidra decompilation used for the port.
+
+The original game is freeware and its assets remain the work of their original
+authors. Do not sell the game or its assets.
