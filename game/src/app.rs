@@ -48,6 +48,7 @@ pub struct App {
     music: MusicEngine,
 
     settings: Settings,
+    config_path: std::path::PathBuf,
     game: Game,
     view: GameView,
     menu: MainMenu,
@@ -72,7 +73,7 @@ pub struct App {
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
 
 impl App {
-    pub fn new() -> Result<Self> {
+    pub fn new(config_path: Option<std::path::PathBuf>) -> Result<Self> {
         if !config::assets_prepared() {
             anyhow::bail!(
                 "assets/manifest.ron not found under {}; run `cargo run --bin prepare_assets` from game/",
@@ -87,7 +88,8 @@ impl App {
         let data = DatBundle::load(&config::original_root().join("dat"))
             .context("loading DAT files")?;
 
-        let settings = settings::load_user_or_shipped();
+        let config_path = config_path.unwrap_or_else(settings::user_config_path);
+        let settings = settings::load_user_or_shipped_with(Some(&config_path));
         let game = Game::new(settings);
         let view = GameView::new();
 
@@ -96,6 +98,8 @@ impl App {
             .unwrap_or(true);
         let audio = AudioEngine::try_new(audio_requested);
         let music = MusicEngine::try_new(audio_requested);
+        eprintln!("audio: {}", audio.status());
+        eprintln!("music: {}", music.status());
 
         let mut assets = assets;
         // The gameplay layer references sprites by original material name.
@@ -116,6 +120,7 @@ impl App {
             audio,
             music,
             settings,
+            config_path,
             game,
             view,
             menu: MainMenu::new(),
@@ -534,6 +539,7 @@ impl App {
             }
             Screen::Match => {
                 self.view.draw(&self.game);
+                self.draw_mana_bars();
                 self.draw_entities();
                 self.draw_bonuses();
                 self.draw_hud();
@@ -541,88 +547,165 @@ impl App {
         }
     }
 
+    fn draw_mana_bars(&self) {
+        // Original layout: one 7x83 outer bar per player, first six on the
+        // left edge (x=4), last six on the right edge (x=628), stacked every
+        // 90 px, fill length proportional to mana/81.
+        let mut left_slot = 0;
+        let mut right_slot = 0;
+        for worm in &self.game.worms {
+            if !worm.active || !worm.alive {
+                continue;
+            }
+            let (x, slot) = if worm.index < 6 {
+                let slot = left_slot;
+                left_slot += 1;
+                (4.0, slot)
+            } else {
+                let slot = right_slot;
+                right_slot += 1;
+                (628.0, slot)
+            };
+            let y = 64.0 + 90.0 * slot as f32;
+            draw_rectangle(x, y, 7.0, 83.0, BLACK);
+            draw_rectangle_lines(x, y, 7.0, 83.0, 1.0, WHITE);
+            let frac = (worm.mana / 81.0).clamp(0.0, 1.0) as f32;
+            let fill_h = 81.0 * frac;
+            let color = Color::new(
+                worm.color[0] as f32 / 255.0,
+                worm.color[1] as f32 / 255.0,
+                worm.color[2] as f32 / 255.0,
+                1.0,
+            );
+            draw_rectangle(x + 2.0, y + 1.0, 4.0, fill_h, color);
+        }
+    }
+
     fn draw_entities(&self) {
-        let px = config::PLAYFIELD_X;
-        let py = config::PLAYFIELD_Y;
-        let draw = |name: &str, x: f64, y: f64, w: f32, h: f32| {
+        let draw = |name: &str, x: f64, y: f64, w: f32, h: f32, rot: f32| {
             if let Some(sprite) = self.gfx(name) {
                 draw_texture_ex(
                     &sprite.texture,
-                    px + x as f32 - w * 0.5,
-                    py + y as f32 - h * 0.5,
+                    config::screen_x(x) - w * 0.5,
+                    config::screen_y(y) - h * 0.5,
                     WHITE,
                     macroquad::prelude::DrawTextureParams {
                         dest_size: Some(Vec2::new(w, h)),
+                        rotation: rot,
+                        ..Default::default()
+                    },
+                );
+            }
+        };
+        let native = |name: &str, x: f64, y: f64, rot: f32| {
+            if let Some(sprite) = self.gfx(name) {
+                draw_texture_ex(
+                    &sprite.texture,
+                    config::screen_x(x) - sprite.width as f32 * 0.5,
+                    config::screen_y(y) - sprite.height as f32 * 0.5,
+                    WHITE,
+                    macroquad::prelude::DrawTextureParams {
+                        dest_size: Some(Vec2::new(sprite.width as f32, sprite.height as f32)),
+                        rotation: rot,
                         ..Default::default()
                     },
                 );
             }
         };
 
+        // Killer fireball / bonus fireball: 16 px originals.
         for f in &self.game.entities.killer_fireballs {
-            let s = f.size() as f32;
-            draw(f.material(), f.x, f.y, s, s);
+            draw(f.material(), f.x, f.y, 16.0, 16.0, 0.0);
         }
         for f in &self.game.entities.fireballs {
-            let s = f.size() as f32;
-            draw(f.material(), f.x, f.y, s, s);
+            draw(f.material(), f.x, f.y, 16.0, 16.0, 0.0);
         }
+        // Shooter shots were made smaller in the original history.
         for b in &self.game.entities.bullets {
-            let s = b.size() as f32;
-            draw(b.material(), b.x, b.y, s, s);
+            draw(b.material(), b.x, b.y, 8.0, 8.0, b.angle.to_radians() as f32);
         }
         for laser in &self.game.entities.lasers {
             for (i, beam) in laser.beams.iter().enumerate() {
-                let s = laser.thickness() as f32;
-                draw(crate::sim::entities::Laser::material(i), beam.x, beam.y, s, s);
+                let rot = if i < 2 { 0.0 } else { std::f32::consts::FRAC_PI_2 };
+                draw(
+                    crate::sim::entities::Laser::material(i),
+                    beam.x,
+                    beam.y,
+                    16.0,
+                    16.0,
+                    rot,
+                );
             }
         }
+        // Rocket flight art is the 16x16 rocket1..3; rotate along its heading.
+        // Explosion frames are 3-digit textures and are drawn at 24x24.
         for r in &self.game.entities.rockets {
-            let s = r.sprite_size() as f32;
-            draw(&r.material(), r.x, r.y, s, s);
+            let mat = r.material();
+            if r.exploding {
+                draw(&mat, r.x, r.y, 24.0, 24.0, 0.0);
+            } else {
+                let rot = (r.aim_y - r.y).atan2(r.aim_x - r.x) as f32;
+                draw(&mat, r.x, r.y, 16.0, 16.0, rot);
+            }
         }
         for a in &self.game.entities.atomics {
-            let w = a.sprite_width() as f32;
-            let h = a.sprite_height() as f32;
-            draw(&a.material(), a.x, a.y + a.sprite_dy, w, h);
+            if a.detonated() {
+                native(&a.material(), a.x, a.y + a.sprite_dy, 0.0);
+            } else if ((a.timer * 10.0) as i32) % 2 == 0 {
+                draw("target", a.x, a.y, 48.0, 48.0, 0.0);
+            }
         }
         for b in &self.game.entities.bombs {
-            let s = b.sprite_size() as f32;
-            draw(b.material(), b.x, b.y, s, s);
+            let mat = b.material();
+            if mat.starts_with("x_bomb") || mat.starts_with("s_bomb") {
+                native(mat, b.x, b.y, 0.0);
+            } else {
+                draw(mat, b.x, b.y, 16.0, 16.0, 0.0);
+            }
         }
         for d in &self.game.entities.diggers {
-            let s = d.sprite_size() as f32;
-            draw(d.material(), d.x, d.y, s, s);
+            native(d.material(), d.x, d.y, 0.0);
         }
         for x in &self.game.entities.xonixes {
-            let s = x.sprite_size() as f32;
-            draw(x.material(), x.x, x.y, s, s);
+            native(x.material(), x.x, x.y, 0.0);
         }
         for v in &self.game.entities.viruses {
-            let s = v.sprite_size() as f32;
-            draw(&v.material(), v.x, v.y, s, s);
+            native(&v.material(), v.x, v.y, 0.0);
         }
         for r in &self.game.entities.rips {
             if r.visible {
-                draw(r.material(), r.x, r.y, r.width as f32, r.height as f32);
+                native(r.material(), r.x, r.y, 0.0);
             }
+        }
+        for (x, y, age) in &self.game.teleport_fx {
+            let t = (*age / 0.5).clamp(0.0, 1.0) as f32;
+            let alpha = 1.0 - t;
+            let radius = 6.0 + t * 48.0;
+            let color = Color::new(0.4, 0.9, 1.0, alpha);
+            macroquad::prelude::draw_circle_lines(
+                config::screen_x(*x),
+                config::screen_y(*y),
+                radius,
+                2.0,
+                color,
+            );
         }
     }
 
     fn draw_bonuses(&self) {
         use crate::sim::bonus::BonusPhase;
         for slot in &self.game.bonus.slots {
-            let x = config::PLAYFIELD_X + slot.x as f32;
-            let y = config::PLAYFIELD_Y + slot.y as f32;
+            let x = config::screen_x(slot.x as f64);
+            let y = config::screen_y(slot.y as f64);
             if matches!(slot.phase, BonusPhase::Beam | BonusPhase::BeamWithIcon) {
                 if let Some(sprite) = self.gfx(&slot.beam_asset()) {
                     draw_texture_ex(
                         &sprite.texture,
-                        x - 48.0,
-                        y - 180.0,
+                        x - 24.0,
+                        y - 96.0,
                         WHITE,
                         macroquad::prelude::DrawTextureParams {
-                            dest_size: Some(Vec2::new(96.0, 192.0)),
+                            dest_size: Some(Vec2::new(48.0, 96.0)),
                             ..Default::default()
                         },
                     );
@@ -751,9 +834,9 @@ impl App {
                     &self.sizes,
                     game.scores[player] as i64,
                     right,
-                    46.0,
-                    8.0,
-                    1.5,
+                    40.0,
+                    10.0,
+                    1.0,
                 );
             }
         } else {
@@ -838,15 +921,15 @@ impl App {
         }
         ui::label(&self.font, &self.sizes, "main_menu", 350.0, 350.0, 1.1, WHITE);
         ui::label(&self.font, &self.sizes, "exit_program", 350.0, 370.0, 1.1, WHITE);
-        let pulse = 1.2 + 0.2 * (macroquad::prelude::get_time() * 6.0).sin().abs() as f32;
+        let pulse = 1.42 + 0.08 * (macroquad::prelude::get_time() * 6.0).sin().abs() as f32;
         ui::label(
             &self.font,
             &self.sizes,
             "hit_the_fire_button",
             205.0,
-            200.0,
+            193.0,
             pulse,
-            ui::YELLOW,
+            WHITE,
         );
 
         for (i, player) in game.settings.players.iter().enumerate() {
@@ -872,8 +955,8 @@ impl App {
     }
 
     fn save_settings(&self) {
-        if let Err(err) = self.settings.save(&settings::user_config_path()) {
-            eprintln!("could not save settings: {err:#}");
+        if let Err(err) = self.settings.save(&self.config_path) {
+            eprintln!("could not save settings to {}: {err:#}", self.config_path.display());
         }
     }
 

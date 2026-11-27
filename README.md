@@ -32,6 +32,11 @@ initialization fails the game runs silently; it never panics.
 The default window is 1280×960 and letterboxes the fixed 640×480 frame. All
 gameplay coordinates match the original.
 
+Settings are read from `$XDG_CONFIG_HOME/wurmiemania/wurmiemania.cfg` by
+default and are only written after an explicit Setup change. Use
+`--config PATH` to keep a separate config (the original distribution files are
+never overwritten).
+
 ## Controls
 
 Menus and setup are mouse-driven, like the original. Default player keys come
@@ -69,8 +74,9 @@ Click the header “Active”/“Job” cells to apply a value to every player.
 
 Known simplifications: worm heads are drawn procedurally instead of the
 original 3D GLScene model; multiplier/reproducer branch agents are
-event-level only; some original visual quirks are approximated. See
-`TASKS.md` for post-parity work, including stronger AI bots.
+event-level only; some original visual quirks are approximated. A detailed,
+plain-language list is in [`CAVEATS.md`](CAVEATS.md). See `TASKS.md` for
+post-parity work, including stronger AI bots.
 
 ## Layout
 

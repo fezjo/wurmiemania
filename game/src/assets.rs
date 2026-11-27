@@ -289,7 +289,9 @@ mod tests {
         assert_eq!(frame.playfield_width, 608);
         assert_eq!(frame.playfield_height, 408);
         assert_eq!(frame.playfield_x, 16.0);
-        assert_eq!(frame.playfield_y, 40.0);
+        assert_eq!(frame.playfield_y, 57.0);
+        assert_eq!(crate::config::PLAYFIELD_DRAW_WIDTH, 607.0);
+        assert_eq!(crate::config::PLAYFIELD_DRAW_HEIGHT, 407.0);
     }
 
     #[test]

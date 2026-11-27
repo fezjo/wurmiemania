@@ -406,24 +406,52 @@ impl Settings {
     }
 }
 
-/// Default writable config location for the port. Kept separate from the
-/// read-only extracted distribution under `assets/original`.
+/// Default writable config location for the port. This is deliberately in the
+/// user's config directory, never next to the game assets or the original
+/// distribution, so running the port cannot overwrite a shipped/reference
+/// `wurmiemania.cfg`.
 pub fn user_config_path() -> PathBuf {
-    std::env::var_os("WURMIEMANIA_CFG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("wurmiemania.cfg"))
+    if let Some(value) = std::env::var_os("WURMIEMANIA_CFG") {
+        return PathBuf::from(value);
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(xdg)
+            .join("wurmiemania")
+            .join("wurmiemania.cfg");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".config")
+            .join("wurmiemania")
+            .join("wurmiemania.cfg");
+    }
+    PathBuf::from("wurmiemania.cfg")
 }
 
-/// Read the user's saved config, falling back to the shipped one.
-pub fn load_user_or_shipped() -> Settings {
-    let user = user_config_path();
+/// Read the user's saved config. If no user config exists yet, a legacy
+/// `./wurmiemania.cfg` is read for compatibility, but it is never written back
+/// to. Otherwise the shipped default is used.
+pub fn load_user_or_shipped_with(explicit: Option<&Path>) -> Settings {
+    let user = explicit
+        .map(Path::to_path_buf)
+        .unwrap_or_else(user_config_path);
     if user.is_file() {
         if let Ok(settings) = Settings::load(&user) {
             return settings;
         }
     }
+    let legacy = PathBuf::from("wurmiemania.cfg");
+    if legacy.is_file() && legacy != user {
+        if let Ok(settings) = Settings::load(&legacy) {
+            return settings;
+        }
+    }
     Settings::load(&crate::config::original_root().join("wurmiemania.cfg"))
         .unwrap_or_default()
+}
+
+pub fn load_user_or_shipped() -> Settings {
+    load_user_or_shipped_with(None)
 }
 
 #[cfg(test)]

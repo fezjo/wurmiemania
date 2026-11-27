@@ -798,19 +798,19 @@ impl ModalChoice {
 
 // Panel/choice geometry. All coordinates are 640x480, Y down.
 const PLAYER_TYPE_PANEL_X: f32 = 132.0;
-const PLAYER_TYPE_PANEL_W: f32 = 122.0;
-const PLAYER_TYPE_PANEL_H: f32 = 94.0;
+const PLAYER_TYPE_PANEL_W: f32 = 94.0;
+const PLAYER_TYPE_PANEL_H: f32 = 80.0;
 const PLAYER_TYPE_CHOICE_X: f32 = 148.0;
-const PLAYER_TYPE_CHOICE_Y: f32 = 90.0;
+const PLAYER_TYPE_CHOICE_Y: f32 = 3.0;
 const PLAYER_TYPE_ROW: f32 = 16.0;
-const PLAYER_TYPE_ROW_W: f32 = 106.0;
+const PLAYER_TYPE_ROW_W: f32 = 90.0;
 
 const JOB_PANEL_X: f32 = 440.0;
 const JOB_PANEL_W: f32 = 188.0;
-const JOB_PANEL_H: f32 = 368.0;
-const JOB_CHOICE_X: f32 = 456.0;
-const JOB_CHOICE_TOP: f32 = 16.0;
-const JOB_ROW: f32 = 16.0;
+const JOB_PANEL_H: f32 = 462.0;
+const JOB_CHOICE_X: f32 = 448.0;
+const JOB_CHOICE_TOP: f32 = 4.0;
+const JOB_ROW: f32 = 17.0;
 const JOB_ROW_W: f32 = 172.0;
 
 const REBIND_PANEL_W: f32 = 138.0;
@@ -863,22 +863,16 @@ impl Modal {
     /// that row. Use [`Modal::job_at`] to reproduce the original mouse-relative
     /// placement.
     pub fn job(target: ModalTarget) -> Self {
-        let y = 58.0 + PLAYER_TYPE_ROW * target.anchor_row();
-        let (ax, ay) = clamp_panel(JOB_PANEL_X, y, JOB_PANEL_W, JOB_PANEL_H);
+        let (ax, ay) = clamp_panel(JOB_PANEL_X, 16.0, JOB_PANEL_W, JOB_PANEL_H);
         Self::Job {
             target,
             anchor: (ax, ay),
         }
     }
 
-    pub fn job_at(target: ModalTarget, _mouse_x: f32, mouse_y: f32) -> Self {
-        // Original: y = mouseY - 8 + 0x42 + 16*row, clamped to the frame.
-        let y = mouse_y - 8.0 + 0x42 as f32 + PLAYER_TYPE_ROW * target.anchor_row();
-        let (ax, ay) = clamp_panel(JOB_PANEL_X, y, JOB_PANEL_W, JOB_PANEL_H);
-        Self::Job {
-            target,
-            anchor: (ax, ay),
-        }
+    pub fn job_at(target: ModalTarget, _mouse_x: f32, _mouse_y: f32) -> Self {
+        // The original job list is a fixed top-right panel, not mouse-relative.
+        Self::job(target)
     }
 
     pub fn rebind(player: usize, slot: KeySlot) -> Self {
@@ -1044,9 +1038,10 @@ impl Modal {
             Self::PlayerType { target } => target,
             _ => ModalTarget::All,
         };
+        let panel_y = 58.0 + PLAYER_TYPE_ROW * target.anchor_row();
         (
             PLAYER_TYPE_CHOICE_X,
-            PLAYER_TYPE_CHOICE_Y + PLAYER_TYPE_ROW * (target.anchor_row() + index as f32),
+            panel_y + PLAYER_TYPE_CHOICE_Y + PLAYER_TYPE_ROW * index as f32,
             PLAYER_TYPE_ROW_W,
             PLAYER_TYPE_ROW,
         )
@@ -1309,31 +1304,31 @@ mod tests {
     #[test]
     fn player_type_modal_maps_all_four_rows() {
         let modal = Modal::player_type(ModalTarget::Player(0));
-        assert_eq!(modal.panel_rect(), (132.0, 58.0, 122.0, 94.0));
+        assert_eq!(modal.panel_rect(), (132.0, 58.0, 94.0, 80.0));
 
         assert_eq!(
-            modal.modal_hit(150.0, 92.0),
+            modal.modal_hit(150.0, 68.0),
             Some(ModalChoice::PlayerKind(
                 ModalTarget::Player(0),
                 PlayerKind::Off
             ))
         );
         assert_eq!(
-            modal.modal_hit(150.0, 108.0),
+            modal.modal_hit(150.0, 84.0),
             Some(ModalChoice::PlayerKind(
                 ModalTarget::Player(0),
                 PlayerKind::Human
             ))
         );
         assert_eq!(
-            modal.modal_hit(150.0, 124.0),
+            modal.modal_hit(150.0, 100.0),
             Some(ModalChoice::PlayerKind(
                 ModalTarget::Player(0),
                 PlayerKind::CpuIq0
             ))
         );
         assert_eq!(
-            modal.modal_hit(150.0, 140.0),
+            modal.modal_hit(150.0, 116.0),
             Some(ModalChoice::PlayerKind(
                 ModalTarget::Player(0),
                 PlayerKind::CpuIq10
@@ -1345,13 +1340,13 @@ mod tests {
     #[test]
     fn player_type_modal_for_all_uses_header_anchor() {
         let modal = Modal::player_type(ModalTarget::All);
-        assert_eq!(modal.panel_rect(), (132.0, 42.0, 122.0, 94.0));
+        assert_eq!(modal.panel_rect(), (132.0, 42.0, 94.0, 80.0));
         assert_eq!(
-            modal.modal_hit(150.0, 76.0),
+            modal.modal_hit(150.0, 50.0),
             Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Off))
         );
         assert_eq!(
-            modal.modal_hit(150.0, 92.0),
+            modal.modal_hit(150.0, 66.0),
             Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Human))
         );
     }
@@ -1359,18 +1354,18 @@ mod tests {
     #[test]
     fn job_modal_maps_first_and_last_jobs_and_random() {
         let modal = Modal::job(ModalTarget::Player(0));
-        assert_eq!(modal.panel_rect(), (440.0, 58.0, 188.0, 368.0));
+        assert_eq!(modal.panel_rect(), (440.0, 16.0, 188.0, 462.0));
 
         assert_eq!(
-            modal.modal_hit(460.0, 76.0),
+            modal.modal_hit(460.0, 26.0),
             Some(ModalChoice::Job(ModalTarget::Player(0), Job::Traveller))
         );
         assert_eq!(
-            modal.modal_hit(460.0, 156.0),
+            modal.modal_hit(460.0, 110.0),
             Some(ModalChoice::Job(ModalTarget::Player(0), Job::Killer))
         );
         assert_eq!(
-            modal.modal_hit(460.0, 400.0),
+            modal.modal_hit(460.0, 366.0),
             Some(ModalChoice::Job(ModalTarget::Player(0), Job::Random))
         );
         assert_eq!(modal.modal_hit(430.0, 76.0), Some(ModalChoice::Cancel));
@@ -1379,9 +1374,9 @@ mod tests {
     #[test]
     fn job_modal_clamps_panel_and_still_hits_last_row() {
         let modal = Modal::job(ModalTarget::Player(11));
-        assert_eq!(modal.panel_rect(), (440.0, 112.0, 188.0, 368.0));
+        assert_eq!(modal.panel_rect(), (440.0, 16.0, 188.0, 462.0));
         assert_eq!(
-            modal.modal_hit(460.0, 456.0),
+            modal.modal_hit(460.0, 366.0),
             Some(ModalChoice::Job(ModalTarget::Player(11), Job::Random))
         );
     }

@@ -31,7 +31,9 @@ rodio = { version = "0.20", optional = true, default-features = false, features 
 openmpt = { version = "0.3", optional = true }
 
 [features]
-default = []
+# Audio and original tracker music are on by default. Disable with
+# `--no-default-features` on systems without ALSA/libopenmpt.
+default = ["music"]
 audio = ["dep:rodio"]
 openmpt = ["dep:openmpt"]
 # MP3 effects + tracker music via libopenmpt.

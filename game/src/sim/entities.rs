@@ -375,7 +375,7 @@ impl Atomic {
 
     pub fn material(&self) -> String {
         if self.detonated() {
-            format!("{:02}", self.frame)
+            format!("atomic{:03}", self.frame)
         } else {
             "target".to_string()
         }

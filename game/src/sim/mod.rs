@@ -130,6 +130,8 @@ pub struct Game {
     /// Visual death markers: (player, x, y, age seconds).
     pub deaths: Vec<(usize, f64, f64, f64)>,
     pub deaths_total: u64,
+    /// Teleport visual effects: (x, y, age).
+    pub teleport_fx: Vec<(f64, f64, f64)>,
     pub logs: Vec<String>,
     /// 0..1 for the original “Positions: Surprise” countdown.
     pub worms_visible: bool,
@@ -168,6 +170,7 @@ impl Game {
             ready: [false; MAX_PLAYERS],
             deaths: Vec::new(),
             deaths_total: 0,
+            teleport_fx: Vec::new(),
             logs: Vec::new(),
             worms_visible: true,
             ai_enabled: true,
@@ -231,6 +234,7 @@ impl Game {
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
         self.deaths.clear();
+        self.teleport_fx.clear();
         self.entities.reset();
         self.bonus.reset();
         self.bonus
@@ -315,7 +319,11 @@ impl Game {
                         )
                     }
                 }
-                5 => (16.0, (slot + 1) as f64 * 408.0 / n as f64, 0.0),
+                5 => (
+                    16.0,
+                    (slot as f64 + 0.5) * 408.0 / n as f64,
+                    0.0,
+                ),
                 _ => {
                     // Mode 4: random with 100 px clearance from earlier worms.
                     let mut x = 50.0;
@@ -415,6 +423,10 @@ impl Game {
             death.3 += dt;
         }
         self.deaths.retain(|death| death.3 < 1.0);
+        for fx in &mut self.teleport_fx {
+            fx.2 += dt;
+        }
+        self.teleport_fx.retain(|fx| fx.2 < 0.5);
         let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
         let others_snapshot = self.worms.clone();
         let bonus_boxes: Vec<ai::BonusBox> = self
@@ -545,6 +557,10 @@ impl Game {
                 // jobs.rs already spawns projectiles/entities through
                 // `game.entities`; consume the remaining presentation events
                 // here. Only job-inflicted kills need a death marker/sound.
+                JobEvent::Teleported { to, .. } => {
+                    self.teleport_fx.push((to.0, to.1, 0.0));
+                    self.pending_sounds.push("teleport.mp3");
+                }
                 JobEvent::WormKilled { victim, .. } => {
                     if let Some(worm) = self.worms.get(victim) {
                         let (x, y, heading) = (worm.x, worm.y, worm.heading);
@@ -644,6 +660,22 @@ mod tests {
         assert!(game.worms[0].alive);
         assert!(game.worms[1].alive);
         assert_eq!(game.remaining_games, 50);
+    }
+
+    #[test]
+    fn race_mode_keeps_last_player_inside_field() {
+        let mut settings = Settings::default();
+        for player in settings.players.iter_mut().take(6) {
+            player.kind = PlayerKind::CpuIq0;
+        }
+        settings.start_position = 5;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        for worm in game.worms.iter().take(6) {
+            assert!(worm.active && worm.alive);
+            assert!(worm.y >= 0.0 && worm.y < 408.0);
+        }
+        assert!(game.worms[5].y < 400.0);
     }
 
     #[test]

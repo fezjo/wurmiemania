@@ -6,17 +6,14 @@
 //! required.
 
 use macroquad::prelude::{
-    draw_circle, draw_circle_lines, draw_rectangle_lines, draw_texture_ex, DrawTextureParams,
-    FilterMode, Texture2D, Vec2, WHITE,
+    draw_rectangle_lines, draw_texture_ex, DrawTextureParams, FilterMode, Texture2D, Vec2, WHITE,
 };
 
 use crate::config;
 use crate::sim::grid::{tcolor_rgb, EMPTY, GRID_H, GRID_W};
 use crate::sim::Game;
 
-const BACKGROUND: [u8; 4] = [4, 6, 10, 255];
-const GRID: [u8; 4] = [9, 12, 21, 255];
-const GRID_MAJOR: [u8; 4] = [14, 18, 30, 255];
+const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
 
 pub struct GameView {
     texture: Texture2D,
@@ -74,35 +71,34 @@ impl GameView {
     }
 
     fn draw_background(&mut self, game: &Game) {
-        // Static 32-pixel grid. The original's moving background effect is
-        // approximated with slow diagonal pulses when enabled.
-        for x in (0..GRID_W).step_by(32) {
-            let color = if x % 128 == 0 { GRID_MAJOR } else { GRID };
+        // The original “Background Effect” is a slowly moving perspective
+        // grid, not a static grid: vertical lines are 83 px apart and move
+        // right at 1.1 px/s; horizontal lines are 53 px apart and move up at
+        // 2.4 px/s. The line colour is the dark olive #37381A.
+        const GRID_COLOR: [u8; 4] = [55, 56, 26, 255];
+        if !game.settings.background_effect {
+            return;
+        }
+        let t = self.elapsed;
+        let vx = (18.4 + 1.1 * t).rem_euclid(83.0);
+        let vy = (4.4 - 2.4 * t).rem_euclid(53.0);
+        let mut x = vx;
+        while x < GRID_W as f64 {
+            let xi = x as usize;
             for y in 0..GRID_H {
-                let i = (y * GRID_W + x) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&color);
+                let i = (y * GRID_W + xi) * 4;
+                self.pixels[i..i + 4].copy_from_slice(&GRID_COLOR);
             }
+            x += 83.0;
         }
-        for y in (0..GRID_H).step_by(32) {
-            let color = if y % 128 == 0 { GRID_MAJOR } else { GRID };
+        let mut y = vy;
+        while y < GRID_H as f64 {
+            let yi = y as usize;
             for x in 0..GRID_W {
-                let i = (y * GRID_W + x) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&color);
+                let i = (yi * GRID_W + x) * 4;
+                self.pixels[i..i + 4].copy_from_slice(&GRID_COLOR);
             }
-        }
-        if game.settings.background_effect {
-            let phase = (self.elapsed * 0.35).fract() as f32;
-            let base = (phase * (GRID_W + GRID_H) as f32) as i32;
-            for k in 0..GRID_W as i32 {
-                let y = (k + base).rem_euclid(GRID_H as i32);
-                for d in 0..2 {
-                    let yy = (y + d).clamp(0, GRID_H as i32 - 1) as usize;
-                    let i = (yy * GRID_W + k as usize) * 4;
-                    self.pixels[i] = 8;
-                    self.pixels[i + 1] = 10;
-                    self.pixels[i + 2] = 18;
-                }
-            }
+            y += 53.0;
         }
     }
 
@@ -113,46 +109,31 @@ impl GameView {
             config::PLAYFIELD_Y,
             WHITE,
             DrawTextureParams {
-                dest_size: Some(Vec2::new(GRID_W as f32, GRID_H as f32)),
+                dest_size: Some(Vec2::new(
+                    config::PLAYFIELD_DRAW_WIDTH,
+                    config::PLAYFIELD_DRAW_HEIGHT,
+                )),
                 ..Default::default()
             },
         );
 
-        // Playfield border.
+        // Playfield border (original: white 1-px rectangle at x=15/623,
+        // y=56/438 in the 640x480 frame).
         draw_rectangle_lines(
             config::PLAYFIELD_X - 1.0,
             config::PLAYFIELD_Y - 1.0,
-            GRID_W as f32 + 2.0,
-            GRID_H as f32 + 2.0,
+            config::PLAYFIELD_DRAW_WIDTH + 2.0,
+            config::PLAYFIELD_DRAW_HEIGHT + 2.0,
             1.0,
-            macroquad::prelude::Color::new(0.30, 0.34, 0.42, 1.0),
+            WHITE,
         );
 
         if game.phase.is_countdown() && !game.worms_visible {
             return;
         }
 
-        for worm in &game.worms {
-            if !worm.active || !worm.alive {
-                continue;
-            }
-            let x = config::PLAYFIELD_X + worm.x as f32;
-            let y = config::PLAYFIELD_Y + worm.y as f32;
-            let color = macroquad::prelude::Color::new(
-                worm.color[0] as f32 / 255.0,
-                worm.color[1] as f32 / 255.0,
-                worm.color[2] as f32 / 255.0,
-                1.0,
-            );
-            let radius = if worm.thick_active { 6.0 } else { 4.5 };
-            draw_circle(x, y, radius, color);
-            draw_circle_lines(x, y, radius + 0.5, 1.0, macroquad::prelude::BLACK);
-            // Two eyes, like the original worm head.
-            draw_circle(x - 1.5, y - 1.5, 1.0, WHITE);
-            draw_circle(x + 1.5, y - 1.5, 1.0, WHITE);
-            draw_circle(x - 1.5, y - 1.5, 0.45, macroquad::prelude::BLACK);
-            draw_circle(x + 1.5, y - 1.5, 0.45, macroquad::prelude::BLACK);
-        }
+        // The original worm is a raster trail; there is no separate head
+        // sprite with eyes. The 2x2 trail brush ends at the current head.
 
     }
 }

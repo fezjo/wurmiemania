@@ -39,7 +39,33 @@ async fn main() -> anyhow::Result<()> {
     ));
     camera.render_target = Some(target.clone());
 
-    let mut app = App::new()?;
+    let mut config_path: Option<std::path::PathBuf> = None;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                if i >= args.len() {
+                    anyhow::bail!("--config requires a path");
+                }
+                config_path = Some(std::path::PathBuf::from(&args[i]));
+            }
+            "--help" | "-h" => {
+                println!(
+                    "wurmiemania [--config PATH]\n\n  --config PATH   read/write settings at PATH instead of the XDG config dir"
+                );
+                return Ok(());
+            }
+            value if value.starts_with("--config=") => {
+                config_path = Some(std::path::PathBuf::from(&value["--config=".len()..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let mut app = App::new(config_path)?;
 
     loop {
         app.tick();

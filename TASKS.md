@@ -27,10 +27,15 @@ The current IQ10 controller follows the original plan-search AI, but in
 practice it often traps or kills itself. These bots are a deliberate
 improvement over the original, added only after parity work is done.
 
-- [ ] **IQ Survival** — a bot that reliably survives when left alone.
-  - Goal: never self-collides or hits a wall on an empty/open map.
+- [ ] **IQ Survival** — a bot that reliably survives when nobody is actively
+  attacking it.
+  - Goal: never self-collides or hits a wall, even on a map that already
+    contains trails/lines/static obstacles. “No active attack” means nobody is
+    shooting at it and nobody is deliberately trying to cut it off or enclose
+    it. Existing lines are still real obstacles the bot must route around.
   - Required: look-ahead collision simulation, safe fallback/turn-around when
-    all plans are bad, and an explicit "survive N seconds" test harness.
+    all plans are bad, and an explicit "survive N seconds on a cluttered map"
+    test harness.
 - [ ] **IQ Aggressive** — survival plus opportunistic attacks.
   - Goal: survives, pursues nearby enemies, and uses its job at sensible
     ranges without suiciding.

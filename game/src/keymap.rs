@@ -12,17 +12,17 @@ pub fn vk_of(key: KeyCode) -> Option<u8> {
     use KeyCode::*;
     let vk = match key {
         Space => 32,
-        Apostrophe => 222,
-        Comma => 188,
+        Apostrophe => 39,
+        Comma => 44,
         Minus => 189,
-        Period => 190,
-        Slash => 191,
-        Semicolon => 186,
-        Equal => 187,
-        LeftBracket => 219,
-        Backslash => 220,
-        RightBracket => 221,
-        GraveAccent => 192,
+        Period => 46,
+        Slash => 47,
+        Semicolon => 59,
+        Equal => 61,
+        LeftBracket => 91,
+        Backslash => 92,
+        RightBracket => 93,
+        GraveAccent => 96,
         Escape => 27,
         Enter => 13,
         Tab => 9,
@@ -236,5 +236,17 @@ pub fn key_name(vk: u8, keys: &[crate::dat::KeyBinding]) -> String {
     keys.iter()
         .find(|binding| binding.code == vk as u32)
         .map(|binding| binding.name.clone())
-        .unwrap_or_else(|| format!("vk{vk}"))
+        .unwrap_or_else(|| match vk {
+            188 => "ciarka".to_string(),
+            190 => "bodka".to_string(),
+            191 => "lomnitko".to_string(),
+            186 => "bodkociarka".to_string(),
+            187 => "rovnasa".to_string(),
+            219 => "zatvorkaleft".to_string(),
+            221 => "zatvorkaright".to_string(),
+            220 => "lomnitkoopacne".to_string(),
+            222 => "apostrof".to_string(),
+            189 => "minus".to_string(),
+            _ => format!("vk{vk}"),
+        })
 }
