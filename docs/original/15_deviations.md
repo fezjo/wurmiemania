@@ -9,7 +9,7 @@ bug or a guess.
 | Area | Original | Port | Why |
 |---|---|---|---|
 | Infernal flame rendering | two `TGLFireFXManager` particle emitters with GLScene particle properties | two small procedural particle clusters at the exact same angles/positions | Reproducing GLScene's runtime particle manager is out of scope; the gameplay geometry and damage are exact (`06_jobs.md`). |
-| Worm head rendering | two `TGLLightSource` objects plus attached glow sprites created at runtime | concentric white/player-colour circles of about 26 px | The 3D light/glow graph is GLScene-internal; the position/colour are matched (`10_hud_and_rendering.md`). |
+| Worm head rendering | two `TGLLightSource` objects plus attached glow sprites created at runtime | no head graphic; only the raster trail | User request after both the coloured-circle and white-glow approximations were rejected. The 3D light/glow graph is GLScene-internal (`10_hud_and_rendering.md`). |
 | Global frame dt | raw GLCadencer delta; only worm movement clamps `>0.1` to `0.01` | `App::tick` clamps the frame delta to 0.05 s | Prevents multi-second jumps after a window stall. Gameplay timers therefore never see the original's huge deltas. |
 | Positional audio | BASS 3D pan/attenuation from the effect position | plain stereo playback (no panning) | Audio backend limitation; see `13_audio_and_speech.md`. |
 | Music playback | live BASS module playback | offline libopenmpt render looped through rodio | Simpler dependency; track and loop length preserved. |
