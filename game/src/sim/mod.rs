@@ -10,6 +10,7 @@ pub mod entities;
 pub mod grid;
 pub mod jobs;
 pub mod rng;
+pub mod sandbox;
 pub mod settings;
 pub mod worm;
 
@@ -160,6 +161,8 @@ pub struct Game {
     pub entities: Entities,
     pub bonus: BonusSystem,
     pub pending_sounds: Vec<SoundCue>,
+    /// Debug test level (`--sandbox`); `None` in normal matches.
+    pub sandbox: Option<sandbox::Sandbox>,
     pub rng: DelphiRng,
     pub phase: Phase,
     pub mode: MatchMode,
@@ -232,6 +235,7 @@ impl Game {
             entities: Entities::new(),
             bonus: BonusSystem::new(),
             pending_sounds: Vec::new(),
+            sandbox: None,
             rng: DelphiRng::from_time(),
             phase: Phase::MainMenu,
             mode: MatchMode::Deathmatch,
@@ -303,6 +307,8 @@ impl Game {
     }
 
     pub fn start_match(&mut self, mode: MatchMode) {
+        self.sandbox = None;
+        self.bonus.manual_only = false;
         self.mode = mode;
         self.scores = [0; MAX_PLAYERS];
         self.team_scores = [0; 4];
@@ -600,7 +606,15 @@ impl Game {
             }
             let setup = self.settings.players[i];
             let w = &mut self.worms[i];
-            if setup.kind == PlayerKind::Human {
+            if let Some(sb) = &self.sandbox {
+                // Sandbox: only the controlled worm listens, using player 1's
+                // keys; the rest idle.
+                let p0 = self.settings.players[0];
+                let ctl = sb.controlled == i;
+                w.left = ctl && input.key_for(0, p0.key_left);
+                w.right = ctl && input.key_for(0, p0.key_right);
+                w.fire = ctl && input.key_for(0, p0.key_fire);
+            } else if setup.kind == PlayerKind::Human {
                 w.left = input.key_for(i, setup.key_left);
                 w.right = input.key_for(i, setup.key_right);
                 w.fire = input.key_for(i, setup.key_fire);
@@ -637,6 +651,11 @@ impl Game {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
             }
+            if let Some(sb) = &self.sandbox {
+                if !sb.all_move && sb.controlled != i {
+                    continue;
+                }
+            }
             let w = &mut self.worms[i];
             if w.update(&mut self.grid, dt) {
                 new_deaths.push((i, w.x, w.y));
@@ -664,6 +683,11 @@ impl Game {
         }
 
         self.update_effects(dt);
+
+        if self.sandbox.is_some() {
+            self.sandbox_tick(dt);
+            return;
+        }
 
         // Remove stopped-pause flags after the owning worm releases fire.
         let alive = self.alive_indices();

@@ -427,6 +427,9 @@ pub struct BonusSystem {
     pub speed: f64,
     /// Team mode (`DAT_0092cf94`). Fireball and bomb effects skip teammates.
     pub team_mode: bool,
+    /// Debug sandbox: no random spawns, every slot is processed regardless of
+    /// which players are active, bonuses only appear via `spawn_forced`.
+    pub manual_only: bool,
 }
 
 impl Default for BonusSystem {
@@ -443,6 +446,7 @@ impl BonusSystem {
             anti_virus_count: 0,
             speed: 50.0,
             team_mode: false,
+            manual_only: false,
         }
     }
 
@@ -499,7 +503,7 @@ impl BonusSystem {
         let speed = if self.speed > 0.0 { self.speed } else { 50.0 };
 
         for slot_index in 0..MAX_BONUS_SLOTS {
-            if !settings.players[slot_index].kind.is_active() {
+            if !self.manual_only && !settings.players[slot_index].kind.is_active() {
                 continue;
             }
 
@@ -508,6 +512,7 @@ impl BonusSystem {
             let mut slot = self.slots[slot_index].clone();
 
             match slot.phase {
+                BonusPhase::Waiting if self.manual_only => {}
                 BonusPhase::Waiting => {
                     // `FUN_008a1894` state 0:
                     //   timer = 0.0 + Random(round(1500/speed)) / 10.0
