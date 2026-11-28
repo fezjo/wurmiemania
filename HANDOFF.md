@@ -395,8 +395,9 @@ See `docs/original/PARITY_LOG.md` for the full table. Highlights:
   need a visual pass. The default config only activates players 1/2.
 - **Worm head/glow** — procedural circles; original is two `TGLLightSource`
   objects plus glow sprites. Documented deviation.
-- **Infernal visual** — two small particle clusters; original uses
-  `TGLFireFXManager`. Gameplay geometry exact, appearance approximated.
+- **Infernal visual** — ported `TGLFireFXManager` (`game/src/firefx.rs`);
+  verified only by a software raster against the job preview, not yet by eye in
+  the running game.
 - **Positional audio** — not implemented; volume is now a master level only.
 - **IQ10 AI** — simplified hazard model vs `12_ai.md`.
 - **Countdown speech overlap** — fixed timers with slight clip overlap are

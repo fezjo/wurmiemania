@@ -9,13 +9,14 @@ use anyhow::{Context, Result};
 use macroquad::prelude::{
     clear_background, draw_rectangle, draw_rectangle_lines, draw_texture_ex, get_frame_time,
     is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color, MouseButton, Rect,
-    Texture2D, Vec2, BLACK, WHITE,
+    Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
 use crate::audio::{self, AudioEngine};
 use crate::config;
 use crate::dat::DatBundle;
+use crate::firefx::{self, FireFx};
 use crate::font::Font;
 use crate::keyboard::KeyboardManager;
 use crate::keymap;
@@ -67,7 +68,11 @@ pub struct App {
     game: Game,
     view: GameView,
     previews: PreviewAssets,
-    flame_texture: Texture2D,
+    /// Additive-blend material for the infernal fire fans (`None` falls back
+    /// to normal alpha blending if the material cannot be built).
+    fire_material: Option<macroquad::prelude::Material>,
+    /// Two `TGLFireFXManager` equivalents per worm: A (red) and B (green).
+    fire: Vec<[FireFx; 2]>,
     menu: MainMenu,
     setup: SetupScreen,
     modal: Option<ui::Modal>,
@@ -204,7 +209,10 @@ impl App {
         let previews = PreviewAssets::load().context("loading ability previews")?;
         let keyboards = KeyboardManager::new();
         eprintln!("per-keyboard: {}", keyboards.status());
-        let flame_texture = make_flame_texture();
+        let fire_material = make_fire_material();
+        let fire = (0..MAX_PLAYERS)
+            .map(|i| [FireFx::new(i as u32 * 2), FireFx::new(i as u32 * 2 + 1)])
+            .collect();
 
         let audio_requested = std::env::var("WURMIEMANIA_AUDIO")
             .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
@@ -240,7 +248,8 @@ impl App {
             game,
             view,
             previews,
-            flame_texture,
+            fire_material,
+            fire,
             menu: MainMenu::new(),
             setup: SetupScreen::new(),
             modal: None,
@@ -753,6 +762,33 @@ impl App {
         }
     }
 
+    /// Advance the two GLScene fire managers of every worm. The flame
+    /// anchors (head + 10 px at angle A / B, `00897ea8:1963-1974`) are only
+    /// updated while the infernal is firing; a released flame keeps burning
+    /// out at its last position because the manager keeps progressing and
+    /// rendering with `Disabled` set.
+    fn update_fire(&mut self, dt: f32) {
+        let new_round = matches!(
+            self.game.phase,
+            Phase::GetReady | Phase::Countdown { .. }
+        );
+        for (worm, pair) in self.game.worms.iter().zip(self.fire.iter_mut()) {
+            let firing = worm.active && worm.alive && worm.infernal_active;
+            let angles = [worm.anchor_angle, worm.job_cooldown];
+            for (fx, angle) in pair.iter_mut().zip(angles) {
+                if new_round {
+                    fx.clear();
+                }
+                fx.disabled = !firing;
+                if firing {
+                    let rad = angle.to_radians();
+                    fx.anchor = (worm.x + 10.0 * rad.cos(), worm.y + 10.0 * rad.sin());
+                }
+                fx.step(dt);
+            }
+        }
+    }
+
     fn tick_match(&mut self, dt: f64) {
         // Countdown sounds are triggered on state transitions.
         if let Phase::Countdown { index } = self.game.phase {
@@ -770,6 +806,7 @@ impl App {
 
         self.sandbox_keys();
         self.game.update(dt, &self.snap);
+        self.update_fire(dt as f32);
         if self.game.phase == Phase::RoundOver {
             self.round_over_time += dt;
         }
@@ -1130,27 +1167,9 @@ impl App {
                 );
             }
         }
-        // Infernal (job 17): the original attaches two GLScene fire/glow
-        // effects to the head. They orbit back and forth on the sides at
-        // `INFERNAL_FLAME_OFFSET` (10 px); the two angles are stored in
-        // `anchor_angle` and `job_cooldown` by `sim::jobs::apply_infernal`.
-        let now = macroquad::prelude::get_time();
-        for worm in &self.game.worms {
-            if !worm.active || !worm.alive || !worm.infernal_active {
-                continue;
-            }
-            for (index, angle) in [(0usize, worm.anchor_angle), (1, worm.job_cooldown)] {
-                let rad = angle.to_radians();
-                let fx = worm.x + 10.0 * rad.cos();
-                let fy = worm.y + 10.0 * rad.sin();
-                draw_flame_texture(
-                    &self.flame_texture,
-                    config::screen_x(fx),
-                    config::screen_y(fy),
-                    now as f32 * 8.0 + index as f32 * 3.0 + worm.index as f32,
-                );
-            }
-        }
+        // Infernal (job 17): two GLScene `TGLFireFXManager` effects per worm,
+        // see `firefx.rs`.
+        self.draw_fire();
 
         for (x, y, age) in &self.game.teleport_fx {
             let t = (*age / 0.5).clamp(0.0, 1.0) as f32;
@@ -1164,6 +1183,60 @@ impl App {
                 2.0,
                 color,
             );
+        }
+    }
+
+    /// `TGLBFireFX.Render` (`00893fe4`): every live particle is a 7-vertex
+    /// triangle fan, centre = inner colour with alpha `Alpha*TTL/Life²`, rim =
+    /// outer colour with alpha 0, blended additively (`SRC_ALPHA, ONE`).
+    fn draw_fire(&self) {
+        use macroquad::models::{draw_mesh, Mesh, Vertex};
+        use macroquad::prelude::{gl_use_default_material, gl_use_material};
+
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u16> = Vec::new();
+        for pair in &self.fire {
+            for (fx, outer) in pair.iter().zip([firefx::OUTER_RED, firefx::OUTER_GREEN]) {
+                let (ax, ay) = (config::screen_x(fx.anchor.0), config::screen_y(fx.anchor.1));
+                for p in &fx.particles {
+                    // GLScene's Y axis points up, the screen's down.
+                    let cx = ax + p.pos[0];
+                    let cy = ay - p.pos[1];
+                    let alpha = p.render_alpha().clamp(0.0, 1.0);
+                    let first = vertices.len() as u16;
+                    let inner = firefx::INNER_COLOR;
+                    vertices.push(Vertex::new(
+                        cx,
+                        cy,
+                        0.0,
+                        0.0,
+                        0.0,
+                        Color::new(inner[0], inner[1], inner[2], alpha),
+                    ));
+                    let rim_color = Color::new(outer[0], outer[1], outer[2], 0.0);
+                    for [dx, dy] in firefx::fan_rim(firefx::PARTICLE_SIZE) {
+                        vertices.push(Vertex::new(cx + dx, cy - dy, 0.0, 0.0, 0.0, rim_color));
+                    }
+                    // Fan: centre, rim[0..=6].
+                    for k in 0..6u16 {
+                        indices.extend_from_slice(&[first, first + 1 + k, first + 2 + k]);
+                    }
+                }
+            }
+        }
+        if vertices.is_empty() {
+            return;
+        }
+        if let Some(material) = &self.fire_material {
+            gl_use_material(material);
+        }
+        draw_mesh(&Mesh {
+            vertices,
+            indices,
+            texture: None,
+        });
+        if self.fire_material.is_some() {
+            gl_use_default_material();
         }
     }
 
@@ -1357,6 +1430,36 @@ impl App {
         }
     }
 
+    /// Colour swatches of the players on `team`, so nobody forgets who they
+    /// are playing with (port-only; the original shows only the team score).
+    /// `origin` is the top-left of the area, `max_w` its width. Swatches wrap
+    /// into at most two rows and shrink when the team is large.
+    fn draw_team_swatches(&self, team: u8, origin: (f32, f32), max_w: f32, rows: usize) {
+        let members: Vec<usize> = (0..MAX_PLAYERS)
+            .filter(|&i| {
+                let p = &self.game.settings.players[i];
+                p.kind.is_active() && p.team == team
+            })
+            .collect();
+        if members.is_empty() {
+            return;
+        }
+        let per_row = members.len().div_ceil(rows).max(1);
+        let pitch = (max_w / per_row as f32).min(9.0).max(3.0);
+        let size = (pitch - 1.5).max(2.0);
+        for (n, &player) in members.iter().enumerate() {
+            let (row, col) = (n / per_row, n % per_row);
+            let x = origin.0 + pitch * col as f32;
+            let y = origin.1 + (size + 2.0) * row as f32;
+            let c = self.game.worms[player].color;
+            let color = Color::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
+            draw_rectangle(x, y, size, size, color);
+            if size >= 5.0 {
+                draw_rectangle_lines(x, y, size, size, 1.0, WHITE);
+            }
+        }
+    }
+
     fn draw_scoreboard(&self) {
         let game = &self.game;
         if game.mode == MatchMode::Deathmatch {
@@ -1429,37 +1532,10 @@ impl App {
                         step,
                         0.8,
                     );
+                    // Members' colours to the right of the score digits.
+                    let rows = if self.game.settings.players.iter().filter(|p| p.kind.is_active() && p.team == team).count() > 6 { 2 } else { 1 };
+                    self.draw_team_swatches(team, (base + 216.0, 36.0), 48.0, rows);
                 }
-    /// Colour swatches of the players on `team`, so nobody forgets who they
-    /// are playing with (port-only; the original shows only the team score).
-    /// `origin` is the top-left of the area, `max_w` its width. Swatches wrap
-    /// into at most two rows and shrink when the team is large.
-    fn draw_team_swatches(&self, team: u8, origin: (f32, f32), max_w: f32, rows: usize) {
-        let members: Vec<usize> = (0..MAX_PLAYERS)
-            .filter(|&i| {
-                let p = &self.game.settings.players[i];
-                p.kind.is_active() && p.team == team
-            })
-            .collect();
-        if members.is_empty() {
-            return;
-        }
-        let per_row = members.len().div_ceil(rows).max(1);
-        let pitch = (max_w / per_row as f32).min(9.0).max(3.0);
-        let size = (pitch - 1.5).max(2.0);
-        for (n, &player) in members.iter().enumerate() {
-            let (row, col) = (n / per_row, n % per_row);
-            let x = origin.0 + pitch * col as f32;
-            let y = origin.1 + (size + 2.0) * row as f32;
-            let c = self.game.worms[player].color;
-            let color = Color::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
-            draw_rectangle(x, y, size, size, color);
-            if size >= 5.0 {
-                draw_rectangle_lines(x, y, size, size, 1.0, WHITE);
-            }
-        }
-    }
-
             } else {
                 // Port-only extension: more than five teams. Drop the `team`
                 // word and compress the columns so every active team remains
@@ -1489,6 +1565,7 @@ impl App {
                         step,
                         0.8,
                     );
+                    self.draw_team_swatches(*team, (x, 50.0), pitch - 6.0, 1);
                 }
             }
         }
@@ -1532,9 +1609,6 @@ impl App {
                     266.0,
                     124.0,
                     1.2,
-                    // Members' colours to the right of the score digits.
-                    let rows = if self.game.settings.players.iter().filter(|p| p.kind.is_active() && p.team == team).count() > 6 { 2 } else { 1 };
-                    self.draw_team_swatches(team, (base + 216.0, 36.0), 48.0, rows);
                     WHITE,
                 );
                 ui::label(
@@ -1565,7 +1639,6 @@ impl App {
             "exit_program",
             350.0,
             370.0,
-                    self.draw_team_swatches(*team, (x, 50.0), pitch - 6.0, 1);
             base,
             base * self.result_anim.get(ResultButton::ExitProgram),
             WHITE,
@@ -1792,62 +1865,48 @@ fn draw_number_scaled(
     }
 }
 
-/// Stylised GLScene-style flame used by the infernal job. The original builds
-/// a particle fire effect at runtime; this keeps the same two moving flames
-/// without borrowing the bonus-fire icon art.
-/// Build a small teardrop flame texture once. The original infernal effect is
-/// a GLScene particle fire; this is a cheap stand-in with a yellow/white core
-/// fading to orange/red at the edges.
-fn make_flame_texture() -> Texture2D {
-    const W: usize = 32;
-    const H: usize = 64;
-    let mut bytes = vec![0u8; W * H * 4];
-    for y in 0..H {
-        let ny = y as f32 / (H - 1) as f32; // 0 top, 1 base
-        let t = 1.0 - ny;
-        // Wide rounded base, pointed top.
-        let half = (t.powf(0.65) * 0.82 + 0.06) * (W as f32 * 0.5);
-        let vertical = 0.55 + 0.45 * ny;
-        for x in 0..W {
-            let dx = (x as f32 - W as f32 * 0.5) / half.max(0.001);
-            if dx.abs() >= 1.0 {
-                continue;
-            }
-            let edge = (1.0 - dx * dx).max(0.0);
-            let core = edge.powf(3.0);
-            let idx = (y * W + x) * 4;
-            bytes[idx] = 255;
-            bytes[idx + 1] = (95.0 + 160.0 * core * vertical) as u8;
-            bytes[idx + 2] = (12.0 + 150.0 * core * core * vertical) as u8;
-            bytes[idx + 3] = (edge.powf(1.1) * 255.0) as u8;
-        }
-    }
-    let image = macroquad::texture::Image {
-        bytes,
-        width: W as u16,
-        height: H as u16,
-    };
-    let texture = Texture2D::from_image(&image);
-    texture.set_filter(macroquad::prelude::FilterMode::Linear);
-    texture
-}
+/// Additive material for the fire fans: `glBlendFunc(GL_SRC_ALPHA, GL_ONE)`
+/// (`00893fe4`). Plain vertex colours, no texture.
+fn make_fire_material() -> Option<macroquad::prelude::Material> {
+    use macroquad::miniquad::{BlendFactor, BlendState, BlendValue, Equation, PipelineParams};
+    use macroquad::prelude::{load_material, MaterialParams, ShaderSource};
 
-/// The original infernal effect is a small GLScene particle fire
-/// (`TGLFireFXManager`) at the flame point, not a textured cone. Draw a compact
-/// cluster of rising particles so the two side flames stay distinct and
-/// rotate with their stored angles. The exact particle parameters are a
-/// GLScene runtime property block; this is the documented visual stand-in.
-fn draw_flame_texture(_texture: &Texture2D, cx: f32, cy: f32, phase: f32) {
-    macroquad::prelude::draw_circle(cx, cy, 7.0, Color::new(1.0, 0.35, 0.0, 0.10));
-    for i in 0..7 {
-        let t = phase * 0.55 + i as f32 * 1.73;
-        let ox = (t * 2.7).sin() * 5.0;
-        let oy = 2.0 - (t * 4.1).sin().abs() * 9.0;
-        let r = 1.4 + (t * 6.3).sin().abs() * 2.2;
-        let heat = i as f32 / 6.0;
-        let color = Color::new(1.0, 0.85 - 0.55 * heat, 0.15 * (1.0 - heat), 0.8);
-        macroquad::prelude::draw_circle(cx + ox, cy + oy, r, color);
-    }
+    const VERTEX: &str = r#"#version 100
+    attribute vec3 position;
+    attribute vec2 texcoord;
+    attribute vec4 color0;
+    varying lowp vec4 color;
+    uniform mat4 Model;
+    uniform mat4 Projection;
+    void main() {
+        gl_Position = Projection * Model * vec4(position, 1);
+        color = color0 / 255.0;
+    }"#;
+    const FRAGMENT: &str = r#"#version 100
+    varying lowp vec4 color;
+    void main() {
+        gl_FragColor = color;
+    }"#;
+    let blend = BlendState::new(
+        Equation::Add,
+        BlendFactor::Value(BlendValue::SourceAlpha),
+        BlendFactor::One,
+    );
+    load_material(
+        ShaderSource::Glsl {
+            vertex: VERTEX,
+            fragment: FRAGMENT,
+        },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                color_blend: Some(blend),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .map_err(|err| eprintln!("fire material unavailable: {err}"))
+    .ok()
 }
 
 /// Clear the logical 640x480 frame. Called by the main loop before drawing.

@@ -11,6 +11,7 @@ pub mod bmp;
 pub mod config;
 pub mod cooper;
 pub mod dat;
+pub mod firefx;
 pub mod font;
 pub mod input;
 pub mod keyboard;

@@ -1144,13 +1144,74 @@ movement (`00897ea8:2333-2358`) and the shared collision/trail/branch code.
 15. **Job 14's `+0x90` gate is a reused fireball flag** and is always 0 for an
     erector, so it does not act as a cooldown (`00897ea8:1401-1406`).
 
+### GLScene property mapping (resolved from `GLFireFX.pas`)
+
+The `TGLFireFXManager` constructor in `00893574_FUN_00893574.c` writes the same
+field offsets as the GLScene class declaration, so the game's writes map to
+named properties:
+
+| Offset | Property | Constructor default | Infernal value |
+|---|---|---:|---:|
+| `+0x4c` | `ParticleSize` | 1.0 | **7.0** |
+| `+0x50` | `FireDensity` | 1.0 | 1.0 |
+| `+0x58` | `FireCrown` | 0.0 | 0.0 |
+| `+0x68` | `InnerColor` | yellow | (1,1,0,1) |
+| `+0x6c` | `OuterColor` | orange | A (1,0,0,1) red / B (0,1,0,1) green |
+| `+0x70` | `FireBurst` | 0.0 | **8.0** |
+| `+0x74` | `FireRadius` | 1.0 | **5.0** |
+| `+0x78` | `Disabled` | 0 | 1 hidden, 0 shown |
+
+`FUN_00893814(manager, 0x30)` then sets **`MaxParticles = 48`** (the
+constructor default is 256). Unchanged defaults: `ParticleLife=3`,
+`ParticleInterval=0.1`, `UseInterval=true`, `NoZWrite=true`,
+`FireDir=(0,0.5,0)`, `InitialDir=(0,1,0)`. `FireEvaporation=0.86` is stored
+but `CalcFire` never reads it. `Reference` (`+0x7c`) is never assigned, so the
+particles live in the owner's local space (see "Attachment").
+
+#### Particle algorithm (all from the decompilation)
+
+The GLScene unit is linked into the EXE, so nothing here is guessed:
+
+* `Progress` `FUN_00893880`: if not paused and `ParticleInterval > 0`, call
+  `CalcFire(dt = (|FireBurst| + 1) * frameDelta)`. With `FireBurst = 8` the
+  fire therefore runs at **9× real time**.
+* `CalcFire` `FUN_0089391c`, per step:
+  1. for each particle: `TTL -= dt`; if `TTL > 0`: `speed += FireDir * dt`,
+     then `pos += speed * dt`; otherwise swap in the last particle and shrink.
+  2. unless `Disabled`: `IntervalDelta += dt / ParticleInterval`; when it is
+     `> 1`, emit **one** particle (`UseInterval` ends the repeat loop; none if
+     `count >= MaxParticles`) and keep `Frac(IntervalDelta)`. At 60 fps that is
+     one particle per frame.
+  3. new particle: `p = ((r*2-1)*FireRadius, (r*2-1)*FireRadius,
+     (r*2-1)*FireRadius + FireCrown)` rotated about **Y** by `2π·r`
+     (`FUN_00860744`; `0x893b4c` is an 80-bit π), `speed = InitialDir`,
+     `Alpha = FireDensity`, `TTL = LifeLength = (0.5 + 0.5·r) * ParticleLife`.
+* `Disabled` only stops step 2: live particles keep ageing and being drawn, so
+  a released flame burns out for ≈0.3 s real time where it was.
+* `TGLBFireFX.Render` `FUN_00893fe4`: depth test only, no depth write,
+  `glBlendFunc(SRC_ALPHA, ONE)`; each particle is a `GL_TRIANGLE_FAN`
+  (`FUN_00893b5c`): centre vertex with colour `InnerColor` and alpha
+  `Alpha * TTL / LifeLength²`, then seven rim vertices (a hexagon scaled by
+  `ParticleSize`, camera right/up axes) with `OuterColor` and **alpha 0**.
+
+##### Attachment
+
+`TGLBFireFX` effects are added to the two sprite objects `+0x1214` / `+0x1218`
+(`00895d90:319-336`), whose positions the per-frame block moves to
+`head + 10·(cos, sin)(A or B)`. Because `Reference` is nil, particles are
+emitted at the owner's local origin and drawn in the owner's matrix: the whole
+cloud moves with its flame and does not leave a trail. The sprite is only
+repositioned while the infernal is firing, so after release the remaining
+particles burn out at the last position. GLScene's Y axis is up, so particles
+rise on screen.
+
+Port: `game/src/firefx.rs` (algorithm, unit-tested) and `App::draw_fire`
+(additive triangle fans through a macroquad material). The hexagon's exact
+vertex order is the one detail taken from GLScene's source rather than the
+decompile (the decompiled fan has the same 1 + 7 vertex layout).
+
 ## Open questions
 
-* **GLFireFXManager property semantics.** The class literal and creation code
-  are confirmed, but the decompiler does not name `+0x4c` (7.0), `+0x50`
-  (1.0), `+0x58` (0.0), `+0x70` (8.0), `+0x74` (5.0), `+0x68/+0x6c` colour
-  arrays, or `+0x78` (visibility). Evidence needed: the GLScene
-  `GLFireFX.pas` source or a live property dump.
 * **Branch first-frame survival.** The code creates branches at
   `head - 5*dir(H)` (multiplier) or ±25/50 px sideways (reproducer), then runs
   branch bounds/probes in the same update. Own trail cells deactivate a

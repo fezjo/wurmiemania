@@ -97,8 +97,9 @@ The exceptions and the new reports below stay open.
   user-confirmed good.
 - [x] Reproducer branch no longer dies on spawn (could not reproduce it in the
   current build; branch now moves/probes on its creation frame).
-- [!] Infernal/flamethrower damage/clear geometry is correct, but the visual is
-  not the original fire column shown in the job preview.
+- [x] Infernal/flamethrower: damage/clear geometry exact; visual now the ported
+  `TGLFireFXManager` particle system (`game/src/firefx.rs`). Needs a look in the
+  running build against the job preview.
 - [x] The four job-audit fixes: stopper mana gate, per-virus drift, all-branch
   cutting, erector brush, plus job activation sounds with the 0.3 s debounce.
 - [x] Repeller pushes the real head/branch positions and still pushes pausers.
