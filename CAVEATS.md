@@ -196,8 +196,10 @@ queues it in rodio.
   change, then a random track from the 18-track rotation (menu and
   between-rounds tracks excluded). The match-over screen fades music out
   over 1 s.
-- Differences: track start has a short decode pause (whole-module offline
-  render, 5-minute safety cap per track), not BASS live playback.
+- Differences: music is not streamed live like BASS. The whole module is
+  rendered to PCM (5-minute safety cap per track) on a background thread, so
+  the game never stalls but playback starts a moment after the request.
+  Streaming remains an open item in `TRACKING.md`.
 - Requirement: `libopenmpt` and ALSA must be present at build/runtime.
 
 ### 3.3 Speech/music event coverage is partial — **Minor**

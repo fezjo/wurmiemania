@@ -649,9 +649,29 @@ Comparison sources:
   - `music` is now a default feature; `--no-default-features` gives a silent build.
 - [x] **MP3 effects and tracker music initialize successfully.**
   - Verified status: `audio: ready`, `music: ready`.
-- [ ] **No positional panning/attenuation**; original pans by screen position.
-- [ ] **Tracker music rendered offline** (whole track to PCM) rather than live module
-  playback; loop points/decode pause differ.
+- [?] **Positional panning.** Effects pan by the source's world X like the
+  original (`round(x*200/608)-100`, clamped, negated by the stereo toggle);
+  there is no distance attenuation in the original either. Unverified by ear:
+  the pan law is linear (far side attenuated), an approximation of BASS 1.2.
+  If it sounds off, try an equal-power law. The debug sandbox
+  (`--sandbox` / F9) is the quickest way to listen.
+- [~] **20-voice limit.** The original drops the *new* sound when all 20
+  slots are busy; the port cuts the *oldest* so death/pickup cues survive.
+- [?] **Music sequencer.** Follows `FUN_008c1010`: 1 s fade-in to 75 % of the
+  effects level, cut after the `music.dat` duration with a 2 s fade-out, 1 s
+  crossfade on a new request, random 18-track rotation, 1 s fade at match
+  over. Unit-tested; not heard.
+- [~] **Music render runs on a background thread.** The whole module is still
+  rendered to PCM (5-minute cap) but off the game thread, so a track change no
+  longer stalls the game; playback starts when the render finishes (a short
+  gap that the 1 s crossfade mostly hides).
+- [ ] **Music is not streamed (open).** Tracks are rendered whole rather than
+  played live like BASS. Streaming (a custom rodio `Source` pulling from
+  libopenmpt, or a ring buffer fed by a thread) would remove the 5-minute cap,
+  cut memory (~60 MB for a 3-minute track) and start playback instantly.
+  Costs: more code, openmpt module thread-safety to check, a new underrun
+  failure mode, an explicit "module ended" signal for the sequencer, and hard
+  to unit-test. Worth doing only if memory/the cap matter.
 - [?] **Countdown “3, 2, 1, fight” speech is not evenly spaced.**
   - The decompiled state machine does wait 0.6 s between states
     (`_DAT_008aaa08` is the x87 extended value `0.6`), and the port uses 0.6.
