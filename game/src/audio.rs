@@ -97,6 +97,35 @@ mod backend {
         }
     }
 
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use rodio::buffer::SamplesBuffer;
+
+        fn panned(channels: u16, samples: Vec<f32>, pan: i32) -> Vec<f32> {
+            let inner = SamplesBuffer::new(channels, 44_100, samples);
+            Panned {
+                in_channels: channels,
+                inner,
+                gains: pan_gains(pan),
+                pending_right: None,
+            }
+            .collect()
+        }
+
+        #[test]
+        fn mono_is_duplicated_and_panned() {
+            assert_eq!(panned(1, vec![1.0, 0.5], -100), vec![1.0, 0.0, 0.5, 0.0]);
+            assert_eq!(panned(1, vec![1.0], 100), vec![0.0, 1.0]);
+            assert_eq!(panned(1, vec![1.0], 0), vec![1.0, 1.0]);
+        }
+
+        #[test]
+        fn stereo_keeps_channels_and_scales_far_side() {
+            assert_eq!(panned(2, vec![0.2, 0.8, 0.4, 0.6], 50), vec![0.1, 0.8, 0.2, 0.6]);
+        }
+    }
+
     pub struct Backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
