@@ -80,16 +80,22 @@ async fn main() -> anyhow::Result<()> {
     }
     let mut frame_no = 0u32;
 
+    let prof = std::env::var_os("WURMIEMANIA_PROF").is_some();
+    let mut stats = FrameStats::default();
+
     loop {
+        let t0 = std::time::Instant::now();
         app.tick();
         if app.should_quit() {
             break;
         }
+        let t1 = std::time::Instant::now();
 
         // --- Logical 640x480 frame -------------------------------------
         set_camera(&camera);
         clear_frame();
         app.draw();
+        let t2 = std::time::Instant::now();
 
         // --- Letterboxed presentation ----------------------------------
         set_default_camera();
@@ -125,8 +131,48 @@ async fn main() -> anyhow::Result<()> {
             }
         }
 
+        let t3 = std::time::Instant::now();
         next_frame().await;
+        if prof {
+            stats.add(
+                (t1 - t0).as_secs_f64(),
+                (t2 - t1).as_secs_f64(),
+                (t3 - t2).as_secs_f64(),
+                t3.elapsed().as_secs_f64(),
+            );
+        }
     }
 
     Ok(())
+}
+
+/// Opt-in per-second frame timing (`WURMIEMANIA_PROF=1`), in milliseconds:
+/// average/max for `tick`, `draw` (incl. letterbox), and the present wait.
+#[derive(Default)]
+struct FrameStats {
+    since: Option<std::time::Instant>,
+    frames: u32,
+    sum: [f64; 4],
+    max: [f64; 4],
+}
+
+impl FrameStats {
+    fn add(&mut self, tick: f64, draw: f64, blit: f64, present: f64) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        self.frames += 1;
+        for (i, v) in [tick, draw, blit, present].into_iter().enumerate() {
+            self.sum[i] += v;
+            self.max[i] = self.max[i].max(v);
+        }
+        if since.elapsed().as_secs_f64() >= 1.0 {
+            let n = self.frames as f64;
+            let f = |i: usize| (self.sum[i] / n * 1e3, self.max[i] * 1e3);
+            let (t, d, b, p) = (f(0), f(1), f(2), f(3));
+            eprintln!(
+                "prof: {} fps | tick {:.2}/{:.1} draw {:.2}/{:.1} blit {:.2}/{:.1} present {:.2}/{:.1} ms (avg/max)",
+                self.frames, t.0, t.1, d.0, d.1, b.0, b.1, p.0, p.1
+            );
+            *self = Self::default();
+        }
+    }
 }
