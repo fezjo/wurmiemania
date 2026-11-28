@@ -276,8 +276,9 @@ fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
 fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardManager) {
     let devices = keyboards.devices();
     let rows = devices.len().clamp(1, 8);
+    let keyd = keyboards.keyd_detected();
     let (x, y, w) = (26.0, 56.0, 380.0);
-    let h = 22.0 + rows as f32 * 16.0;
+    let h = 22.0 + rows as f32 * 16.0 + if keyd { 26.0 } else { 0.0 };
     draw_rectangle(x, y, w, h, MODAL_BG);
     let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
     draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
@@ -311,14 +312,56 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
             .map(|(player, _)| format!("P{}", player + 1))
             .collect();
         if !users.is_empty() {
-            font.draw_text_dyn(
-                &users.join(" "),
-                x + w - 10.0 - 8.0 * users.len() as f32,
-                row_y,
-                0.62,
-                CYAN,
-            );
+            // Right-align the player list and shorten it with "+N" instead of
+            // letting a full 14-player match overflow the panel.
+            let name_width = font.measure_text_dyn(&name, 0.62);
+            let max_width = (w - 14.0 - 21.0 - name_width - 6.0).max(0.0);
+            if max_width > 10.0 {
+                let mut shown = String::new();
+                let mut used = 0usize;
+                for user in &users {
+                    let candidate = if shown.is_empty() {
+                        user.clone()
+                    } else {
+                        format!("{shown} {user}")
+                    };
+                    if font.measure_text_dyn(&candidate, 0.62) > max_width {
+                        break;
+                    }
+                    shown = candidate;
+                    used += 1;
+                }
+                if used < users.len() {
+                    shown = if shown.is_empty() {
+                        format!("+{}", users.len())
+                    } else {
+                        format!("{shown} +{}", users.len() - used)
+                    };
+                }
+                if font.measure_text_dyn(&shown, 0.62) > max_width {
+                    shown = format!("+{}", users.len());
+                }
+                let width = font.measure_text_dyn(&shown, 0.62);
+                font.draw_text_dyn(&shown, x + w - 8.0 - width, row_y, 0.62, CYAN);
+            }
         }
+    }
+    if keyd {
+        let warning_y = y + 5.0 + rows as f32 * 16.0;
+        font.draw_text_dyn(
+            "keyd merges physical keyboards.",
+            x + 6.0,
+            warning_y,
+            0.55,
+            YELLOW,
+        );
+        font.draw_text_dyn(
+            "Exclude a device in /etc/keyd to separate them.",
+            x + 6.0,
+            warning_y + 12.0,
+            0.55,
+            YELLOW,
+        );
     }
 }
 
@@ -778,10 +821,6 @@ impl SetupScreen {
             Some(SetupHit::PerKeyboard),
             CYAN,
         );
-        if self.hovered == Some(SetupHit::PerKeyboard) {
-            draw_keyboard_list(settings, font, keyboards);
-        }
-
         // Header.
         for (name, x, id) in [
             ("player", 7.0, None),
@@ -1065,6 +1104,12 @@ impl SetupScreen {
             439.0,
             Some(SetupHit::Stereo),
         );
+
+        // Draw the port-only keyboard list last so it sits above the player
+        // rows and header instead of being painted over.
+        if self.hovered == Some(SetupHit::PerKeyboard) {
+            draw_keyboard_list(settings, font, keyboards);
+        }
     }
 }
 

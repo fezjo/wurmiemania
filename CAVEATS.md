@@ -240,13 +240,20 @@ Default build has no audio dependencies.
 
 ### 4.4 Per-keyboard input needs `/dev/input` access — **Environment**
 
-The port-only `Keyboards: MULTI` mode reads Linux `evdev` nodes directly, so
-the process must be able to open `/dev/input/event*`. On most distributions
-that means membership in the `input` group (or a udev rule for the seat user).
+The port-only `Keyboards: MULTI` mode first tries Linux `evdev`, so the process
+must be able to open `/dev/input/event*`. On most distributions that means
+membership in the `input` group (or a udev rule for the seat user). Without
+permission it falls back to XInput2 raw key events, which needs no extra
+permission on X11 but may be merged by a Wayland compositor. Without either
+backend the Setup hover list says `No access` and the game keeps the original
+merged keyboard input. The game never fails to start. Set
+`WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0` or `WURMIEMANIA_MULTIKEYBOARD=0` to
+skip a backend.
 
-Without permission the Setup hover list says `No access: add user to the
-'input' group` and the game keeps the original merged keyboard input. The
-game never fails to start. Set `WURMIEMANIA_EVDEV=0` to disable the backend.
+**keyd** grabs every physical keyboard and re-emits through one virtual device,
+so neither backend can separate keyboards behind it. Exclude the device(s) the
+game should read directly in `/etc/keyd/*.conf` (or stop keyd). The Setup hover
+list shows a warning when it detects a keyd virtual keyboard.
 
 ---
 

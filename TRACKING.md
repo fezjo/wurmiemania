@@ -245,16 +245,26 @@ Latest user reports (2026-11-27, continuation):
   `Keyboards: SINGLE/MULTI` toggle, a colour-coded hover list, and key
   rebinding that records the keyboard and marks the player's key column with
   its colour. Two players can use the same keys on different keyboards.
-  - Backend: Linux raw `evdev` in `game/src/keyboard.rs`; no new dependency.
-  - Identity: FNV-1a fingerprint of the kernel name/physical path/unique id,
-    stored in the player record's reserved cfg bytes (file size unchanged).
-  - Permissions: needs read access to `/dev/input/event*` (`input` group or a
-    udev rule). Without it the setup list says `No access` and the game uses
-    the original merged input. `WURMIEMANIA_EVDEV=0` disables the backend.
-  - Verified: unit tests cover Linux-key mapping, press edges/repeat, device
-    routing, cfg round-trip, and the no-device fallback; live UI shows the
-    toggle and permission status. Real two-keyboard separation still needs a
-    machine where the user can read `/dev/input`.
+  - Backends: Linux raw `evdev` first, with an automatic **XInput2** raw-event
+    fallback when evdev is unreadable. `x11-dl` is a Linux-only dependency.
+    `WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0`,
+    `WURMIEMANIA_MULTIKEYBOARD=0` control them.
+  - Identity: FNV-1a fingerprint of the kernel name/physical path/unique id
+    (evdev) or the XInput2 device name, stored in the player record's reserved
+    cfg bytes (file size unchanged).
+  - Permissions: evdev needs read access to `/dev/input/event*` (`input` group
+    or udev rule). Without it the XInput2 fallback needs no extra permission
+    on X11/XWayland, but device names are the only identity.
+  - **keyd:** keyd grabs physical keyboards and re-emits all of them through
+    one `keyd virtual keyboard`, so neither backend can separate them. The
+    Setup list detects keyd and warns; exclude the game's keyboard(s) in
+    `/etc/keyd/*.conf` or stop keyd. The user confirmed this is the cause of
+    both keyboards sharing one colour.
+  - Verified: unit tests cover key mapping, press edges/repeat, device
+    routing, cfg round-trip and the no-device fallback. XInput2 capture and
+    rebinding were live-tested on Xvfb (two slave devices, key captured,
+    player colour square appears). Real two-keyboard separation still needs a
+    test without keyd.
 
 Latest user corrections (2026-11-27):
 

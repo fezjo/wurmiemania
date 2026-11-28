@@ -35,11 +35,14 @@ A second pass fixed these from `docs/original/06_jobs.md` / `05_playfield_and_wo
 - **Ability preview:** port-only job-picker pane with embedded web-site
   screenshots; left of the popup, follows the hovered job, `NO PREVIEW` for
   jobs without site art.
-- **Per-keyboard input:** Linux `evdev` backend plus Setup
-  `Keyboards: SINGLE/MULTI`, colour-coded device list and rebinding that
-  records the fingerprint in the cfg's reserved bytes. Needs `/dev/input`
-  access; without it, merged input and a Setup status message. Unit-tested;
-  a real two-keyboard test is still needed.
+- **Per-keyboard input:** Linux `evdev` backend with an automatic XInput2
+  raw-event fallback, Setup `Keyboards: SINGLE/MULTI`, a colour-coded hover
+  list, and rebinding that records the fingerprint in the cfg's reserved
+  bytes. evdev needs `/dev/input` access; XInput2 needs none but is name-based.
+  keyd is detected and warned about because it merges physical keyboards into
+  one virtual device — exclude the game's keyboard(s) in `/etc/keyd` or stop
+  keyd. Unit-tested; XInput2 capture/rebinding was live-tested on Xvfb. A real
+  two-keyboard test without keyd is still needed.
 
 Tests: **144 pass**. Live-verified with private Xvfb: 12 mana bars and the
 12-player round, round-over/main-menu/exit behaviour, hover growth from the

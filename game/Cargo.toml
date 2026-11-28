@@ -43,3 +43,6 @@ music = ["dep:openmpt", "audio"]
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"

@@ -60,7 +60,7 @@ came from; the player's key column gets a colour-coded square that matches the
 keyboard in the hover list. Two players can then use the same keys (for
 example both arrow keys) on different keyboards.
 
-This uses Linux `evdev`, so the process needs read access to
+The primary backend is Linux `evdev`, which needs read access to
 `/dev/input/event*`. If Setup says `No access`, add your user to the `input`
 group and log in again:
 
@@ -68,9 +68,31 @@ group and log in again:
 sudo usermod -aG input "$USER"
 ```
 
-Alternatively install a udev rule that grants your seat user access. Without
-permission the game keeps the original merged input and never fails to start.
-`WURMIEMANIA_EVDEV=0` disables the backend explicitly.
+Alternatively install a udev rule that grants your seat user access.
+
+When evdev is not readable, the port automatically falls back to **XInput2**
+raw key events. That needs no extra permission on X11 and usually works through
+XWayland, but device identity is name-based and a compositor may merge physical
+keyboards. Without either backend the game keeps the original merged input and
+never fails to start. Set `WURMIEMANIA_EVDEV=0` or `WURMIEMANIA_XI2=0` to skip
+one backend, and `WURMIEMANIA_MULTIKEYBOARD=0` to disable the feature entirely.
+
+**keyd:** keyd grabs every physical keyboard and re-emits all of them through a
+single `keyd virtual keyboard` device. Neither evdev nor XInput2 can separate
+them after that. To use two keyboards with the game, exclude the keyboard(s)
+you want the game to read directly from keyd:
+
+```ini
+# /etc/keyd/default.conf
+[ids]
+*
+-0123:4567          # ID of the keyboard the game should read directly
+```
+
+Find the ID with `sudo keyd monitor` (the `device added` lines), then run
+`sudo keyd reload`. The excluded keyboard loses keyd remapping but stays fully
+usable. Alternatively stop keyd while playing; the game will then see the raw
+devices. The Setup keyboard hover list warns when it detects keyd.
 
 ## What is implemented
 

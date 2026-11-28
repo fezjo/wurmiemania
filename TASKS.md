@@ -29,15 +29,20 @@
   hover list; rebinding a key records the keyboard and marks the player's key
   column with its colour. Two players can use the same keys on different
   keyboards.
-  - **Backend:** Linux raw `evdev` (`/dev/input/event*`), selected by
-    `game/src/keyboard.rs`. It needs read access (`input` group or udev rule);
-    without it the game falls back to the original merged input. Set
-    `WURMIEMANIA_EVDEV=0` to disable.
+  - **Backends:** Linux raw `evdev` (`/dev/input/event*`) first; automatic
+    **XInput2** raw-event fallback when evdev is unreadable. XInput2 needs no
+    extra permission but device identity is name-based. `WURMIEMANIA_EVDEV=0`,
+    `WURMIEMANIA_XI2=0` and `WURMIEMANIA_MULTIKEYBOARD=0` control them.
   - **Identity:** an FNV-1a fingerprint of the kernel name/physical path/unique
-    id, stored in the player record's reserved cfg bytes. The 164/188-byte
-    file size is unchanged.
-  - **Status:** implemented and unit-tested; a live two-keyboard test still
-    needs a machine with `/dev/input` access.
+    id (evdev) or the XInput2 device name, stored in the player record's
+    reserved cfg bytes. The 164/188-byte file size is unchanged.
+  - **keyd:** keyd grabs physical keyboards and emits one virtual device, so
+    separation is impossible behind it. Exclude the game's keyboard(s) in
+    `/etc/keyd/*.conf` or stop keyd. The Setup list warns when it sees keyd.
+  - **Status:** implemented and unit-tested; the evdev path was live-tested
+    by the user (with keyd interference), and the XInput2 fallback was
+    live-tested on Xvfb. A two-physical-keyboard test without keyd is still
+    needed.
 
 ## Post-completion AI tasks (start only after final verification)
 
