@@ -37,6 +37,8 @@ use crate::ui::{self, KeySlot, LabelSizes, MainMenu, MenuAction, SetupHit, Setup
 enum Screen {
     MainMenu,
     Setup,
+    /// Auto-join: everybody presses their keys, the game deduces the setup.
+    Join,
     About,
     Match,
 }
@@ -81,6 +83,7 @@ pub struct App {
     setup_return: Screen,
     /// Player setups when Setup was opened between rounds, to find the edits.
     setup_snapshot: [PlayerSetup; MAX_PLAYERS],
+    join: Option<crate::join::JoinSession>,
     quick_bind: bool,
     quick_bind_device: Option<u32>,
 
@@ -136,6 +139,21 @@ impl App {
     /// `main.rs`; see `WURMIEMANIA_SCREENSHOT`).
     pub fn debug_open_setup(&mut self) {
         self.screen = Screen::Setup;
+    }
+
+    /// Screenshot hook: the join screen with two ready rows and one pending.
+    pub fn debug_open_join(&mut self) {
+        let mut session = crate::join::JoinSession::new();
+        for (id, keys) in [(1u32, [65u8, 83, 68]), (2, [37, 32, 39])] {
+            for _ in 0..3 {
+                for key in keys {
+                    session.record(id, "Acme USB Keyboard", DeviceKind::Keyboard, key);
+                }
+            }
+        }
+        session.record(3, "Other Keyboard", DeviceKind::Keyboard, 74);
+        self.join = Some(session);
+        self.screen = Screen::Join;
     }
 
     pub fn debug_open_about(&mut self) {
@@ -371,6 +389,7 @@ impl App {
             modal: None,
             setup_return: Screen::MainMenu,
             setup_snapshot: Settings::default().players,
+            join: None,
             quick_bind: false,
             quick_bind_device: None,
             screen: Screen::MainMenu,
@@ -468,6 +487,7 @@ impl App {
         match self.screen {
             Screen::MainMenu => self.tick_main_menu(),
             Screen::Setup => self.tick_setup(),
+            Screen::Join => self.tick_join(),
             Screen::About => {
                 if self.clicked || self.snap.key_pressed(27) {
                     self.screen = Screen::MainMenu;
@@ -484,6 +504,94 @@ impl App {
     }
 
     /// Entering state `0x28` rebuilds the menu and restarts the marquee.
+    fn tick_join(&mut self) {
+        let Some(session) = self.join.as_mut() else {
+            self.screen = Screen::Setup;
+            return;
+        };
+        for edge in self.keyboards.captured_edges() {
+            let name = self
+                .keyboards
+                .device(edge.device)
+                .map(|device| device.name.clone())
+                .unwrap_or_default();
+            session.record(edge.device, &name, edge.kind, edge.code);
+        }
+        if self.snap.key_pressed(27) {
+            self.join = None;
+            self.screen = Screen::Setup;
+            self.sound("menuclick.mp3");
+            return;
+        }
+        if !self.clicked {
+            return;
+        }
+        let (mx, my) = (self.mouse_x, self.mouse_y);
+        for row in 0..session.rows().len() {
+            let y = JOIN_ROW_Y + JOIN_ROW_H * row as f32;
+            if hit_rect(JOIN_UP_X, y, 20.0, 18.0, mx, my) {
+                session.move_up(row);
+                self.sound("menuclick.mp3");
+                return;
+            }
+            if hit_rect(JOIN_DOWN_X, y, 20.0, 18.0, mx, my) {
+                session.move_down(row);
+                self.sound("menuclick.mp3");
+                return;
+            }
+            if hit_rect(JOIN_REMOVE_X, y, 20.0, 18.0, mx, my) {
+                session.remove(row);
+                self.sound("menuclick.mp3");
+                return;
+            }
+        }
+        if hit_rect(JOIN_APPLY.0, JOIN_APPLY.1, JOIN_APPLY.2, JOIN_APPLY.3, mx, my) {
+            self.apply_join();
+        } else if hit_rect(JOIN_CANCEL.0, JOIN_CANCEL.1, JOIN_CANCEL.2, JOIN_CANCEL.3, mx, my) {
+            self.join = None;
+            self.screen = Screen::Setup;
+            self.sound("menuclick.mp3");
+        }
+    }
+
+    /// Turn the join rows into players, in row order: row 1 is player 1.
+    /// Slots after the last row that were humans are switched off; CPU
+    /// players, teams and jobs stay as they are.
+    fn apply_join(&mut self) {
+        let Some(session) = self.join.take() else {
+            return;
+        };
+        let ready: Vec<_> = session
+            .rows()
+            .iter()
+            .filter_map(|trace| trace.controls().map(|controls| (trace, controls)))
+            .collect();
+        if ready.is_empty() {
+            self.join = Some(session);
+            self.sound("off.mp3");
+            return;
+        }
+        for (slot, (trace, (left, right, fire))) in ready.iter().enumerate() {
+            let player = &mut self.settings.players[slot];
+            player.kind = PlayerKind::Human;
+            player.key_left = *left;
+            player.key_right = *right;
+            player.key_fire = *fire;
+            player.set_input_is_gamepad(trace.kind == DeviceKind::Gamepad);
+            player.set_keyboard_id(trace.id);
+            player.set_device_name_tag(crate::keyboard::name_tag(&trace.name));
+        }
+        for player in self.settings.players.iter_mut().skip(ready.len()) {
+            if player.kind == PlayerKind::Human {
+                player.kind = PlayerKind::Off;
+            }
+        }
+        self.settings.per_keyboard = true;
+        self.save_settings();
+        self.screen = Screen::Setup;
+        self.sound("key.mp3");
+    }
+
     /// Open Setup from the round-over screen. Edits apply next round.
     fn open_setup_between_rounds(&mut self) {
         self.setup_return = Screen::Match;
@@ -744,6 +852,19 @@ impl App {
 
         if self.snap.key_pressed(27) {
             self.leave_setup();
+            return;
+        }
+
+        // F3: everybody presses their three keys and the game deduces the
+        // setup.
+        if self.snap.key_pressed(114) {
+            if self.keyboards.available() {
+                self.join = Some(crate::join::JoinSession::new());
+                self.screen = Screen::Join;
+                self.sound("menuclick.mp3");
+            } else {
+                self.sound("off.mp3");
+            }
             return;
         }
 
@@ -1054,6 +1175,16 @@ impl App {
                     |vk| keymap::key_name(vk, &self.data.keys),
                     &self.keyboards,
                 );
+                if self.modal.is_none() {
+                    // Port-only hint for the auto-join shortcut.
+                    self.font.draw_text_dyn(
+                        "F3: auto-join keyboards",
+                        440.0,
+                        10.0,
+                        0.6,
+                        Color::new(0.6, 0.6, 0.6, 1.0),
+                    );
+                }
                 if let Some(modal) = &self.modal {
                     ui::draw_modal(
                         modal,
@@ -1066,6 +1197,7 @@ impl App {
                     );
                 }
             }
+            Screen::Join => self.draw_join(),
             Screen::About => {
                 self.menu
                     .draw(&self.font, &self.sizes, &self.assets, &self.marquee, None);
@@ -1553,6 +1685,73 @@ impl App {
         }
     }
 
+    /// Auto-join screen: one row per device that was pressed, in player order.
+    fn draw_join(&self) {
+        let Some(session) = &self.join else {
+            return;
+        };
+        let font = &self.font;
+        let white = WHITE;
+        let grey = Color::new(0.6, 0.6, 0.6, 1.0);
+        font.draw_text_dyn("Auto-join", 20.0, 8.0, 1.0, white);
+        font.draw_text_dyn(
+            "Everybody: press your left, fire and right keys a few times on your own keyboard.",
+            20.0,
+            32.0,
+            0.5,
+            grey,
+        );
+        font.draw_text_dyn("left  fire  right", 290.0, 42.0, 0.45, grey);
+        for (row, trace) in session.rows().iter().enumerate() {
+            let y = JOIN_ROW_Y + JOIN_ROW_H * row as f32;
+            let rgb = crate::sim::grid::tcolor_rgb(crate::sim::grid::WORM_COLORS[row]);
+            let color = Color::new(
+                rgb[0] as f32 / 255.0,
+                rgb[1] as f32 / 255.0,
+                rgb[2] as f32 / 255.0,
+                1.0,
+            );
+            draw_rectangle(20.0, y + 2.0, 16.0, 14.0, color);
+            font.draw_text_dyn(&(row + 1).to_string(), 44.0, y, 0.7, white);
+            let mut name = trace.name.clone();
+            if name.chars().count() > 22 {
+                name = name.chars().take(21).collect::<String>() + "…";
+            }
+            font.draw_text_dyn(&name, 76.0, y + 2.0, 0.5, grey);
+            let text = match trace.controls() {
+                Some((left, right, fire)) => format!(
+                    "{}  {}  {}",
+                    crate::join::control_name(trace.kind, left),
+                    crate::join::control_name(trace.kind, fire),
+                    crate::join::control_name(trace.kind, right),
+                ),
+                None => format!("keep pressing… {}/3 keys", trace.progress()),
+            };
+            let text_color = if trace.controls().is_some() { white } else { grey };
+            font.draw_text_dyn(&text, 290.0, y + 2.0, 0.6, text_color);
+            for (x, label) in [(JOIN_UP_X, "^"), (JOIN_DOWN_X, "v"), (JOIN_REMOVE_X, "x")] {
+                draw_rectangle_lines(x, y, 20.0, 18.0, 1.0, grey);
+                font.draw_text_dyn(label, x + 6.0, y + 2.0, 0.6, white);
+            }
+        }
+        let ready = session.ready_count();
+        for (rect, label, enabled) in [
+            (JOIN_APPLY, format!("Apply ({ready})"), ready > 0),
+            (JOIN_CANCEL, "Cancel".to_string(), true),
+        ] {
+            let c = if enabled { white } else { grey };
+            draw_rectangle_lines(rect.0, rect.1, rect.2, rect.3, 1.0, c);
+            font.draw_text_dyn(&label, rect.0 + 12.0, rect.1 + 4.0, 0.7, c);
+        }
+        font.draw_text_dyn(
+            "^ v move up/down (row 1 = player 1, green)   x drop a row   Esc cancels",
+            20.0,
+            412.0,
+            0.5,
+            grey,
+        );
+    }
+
     fn draw_scoreboard(&self) {
         let game = &self.game;
         if game.mode == MatchMode::Deathmatch {
@@ -1878,7 +2077,7 @@ impl App {
         let autostart = match self.screen {
             Screen::MainMenu => true,
             Screen::Match => self.game.phase == Phase::Playing,
-            Screen::Setup | Screen::About => false,
+            Screen::Setup | Screen::Join | Screen::About => false,
         };
         if self.settings.music
             && self.music.available()
@@ -1918,6 +2117,14 @@ impl App {
         self.sound(if new_value { "off.mp3" } else { "on.mp3" });
     }
 }
+
+const JOIN_ROW_Y: f32 = 58.0;
+const JOIN_ROW_H: f32 = 24.0;
+const JOIN_UP_X: f32 = 520.0;
+const JOIN_DOWN_X: f32 = 546.0;
+const JOIN_REMOVE_X: f32 = 580.0;
+const JOIN_APPLY: (f32, f32, f32, f32) = (190.0, 436.0, 110.0, 24.0);
+const JOIN_CANCEL: (f32, f32, f32, f32) = (340.0, 436.0, 110.0, 24.0);
 
 /// Order of a quick bind: the keys are pressed left, fire, right.
 fn quick_bind_next(slot: KeySlot) -> Option<KeySlot> {

@@ -41,6 +41,21 @@ three controls are remappable in Setup: click a control cell and press the
 keyboard key or gamepad stick/button you want. Pressing a gamepad control also
 assigns that player to that gamepad.
 
+Quick bind: click a player's **Left** cell and press left, fire, right in one
+go, all on the same keyboard. Clicking Right or Fire rebinds just that key.
+
+Auto-join (Linux, per-keyboard input): press **F3** in Setup, then everybody
+presses their three keys a few times on their own keyboard. Each keyboard
+becomes a row; left/right/fire are deduced (arrow keys, or by position on the
+keyboard, with the middle key as fire). Move rows with `^` / `v` to choose
+player colours (row 1 is player 1, green), drop stray rows with `x`, then
+Apply.
+
+Between rounds, **F2** or the *Set up* button on the round-over screen opens
+Setup. Added, removed and rebound players apply from the next round; scores
+are kept. A keyboard that is unplugged and replugged is re-attached to its
+player (by serial number, or by name when exactly one lookalike appears).
+
 More players and rebinding are in Setup.
 
 Two players can share the same keys if each has their own keyboard (Linux), and

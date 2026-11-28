@@ -98,8 +98,11 @@ async fn main() -> anyhow::Result<()> {
     // saves the logical 640x480 frame after a few frames, and exits.
     let screenshot_path = std::env::var_os("WURMIEMANIA_SCREENSHOT").map(std::path::PathBuf::from);
     if screenshot_path.is_some() {
-        if std::env::var("WURMIEMANIA_SCREENSHOT_SCREEN").as_deref() == Ok("about") {
+        let screen = std::env::var("WURMIEMANIA_SCREENSHOT_SCREEN").unwrap_or_default();
+        if screen == "about" {
             app.debug_open_about();
+        } else if screen == "join" {
+            app.debug_open_join();
         } else {
             app.debug_open_setup();
         }

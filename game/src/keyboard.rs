@@ -463,15 +463,16 @@ impl KeyboardManager {
         None
     }
 
-    /// First rising edge from any keyboard or gamepad. Used by Setup
-    /// rebinding, where pressing a gamepad button switches that player to the
-    /// gamepad.
-    pub fn first_captured(&self) -> Option<CapturedInput> {
+    /// Every rising edge this frame from any keyboard or gamepad, in device
+    /// order. Used by Setup rebinding, where pressing a gamepad button
+    /// switches that player to the gamepad, and by the auto-join screen.
+    pub fn captured_edges(&self) -> Vec<CapturedInput> {
+        let mut edges = Vec::new();
         for device in &self.devices {
             match device.kind {
                 DeviceKind::Keyboard => {
-                    if let Some(vk) = (0..256u16).find(|&vk| device.pressed[vk as usize]) {
-                        return Some(CapturedInput {
+                    for vk in (0..256u16).filter(|&vk| device.pressed[vk as usize]) {
+                        edges.push(CapturedInput {
                             device: device.id,
                             kind: DeviceKind::Keyboard,
                             code: vk as u8,
@@ -481,10 +482,8 @@ impl KeyboardManager {
                 DeviceKind::Gamepad => {
                     #[cfg(target_os = "linux")]
                     if let Some(gamepad) = &device.gamepad {
-                        if let Some(control) =
-                            (0..256u16).find(|&code| gamepad.pressed[code as usize])
-                        {
-                            return Some(CapturedInput {
+                        for control in (0..256u16).filter(|&code| gamepad.pressed[code as usize]) {
+                            edges.push(CapturedInput {
                                 device: device.id,
                                 kind: DeviceKind::Gamepad,
                                 code: control as u8,
@@ -494,7 +493,12 @@ impl KeyboardManager {
                 }
             }
         }
-        None
+        edges
+    }
+
+    /// First rising edge from any keyboard or gamepad.
+    pub fn first_captured(&self) -> Option<CapturedInput> {
+        self.captured_edges().into_iter().next()
     }
 
     /// Drain every device, merge into the global snapshot and, when enabled,
