@@ -28,6 +28,10 @@ A second pass fixed these from `docs/original/06_jobs.md` / `05_playfield_and_wo
 - **Job sounds:** added traveller, speeder, pause, reverser, multiplier (8/13),
   viruses (9/20), repeller, infernal, thick, erekcia, including the shared
   0.3 s debounce for the last three.
+- **Menu/match narration:** added the once-only `s_welcome.mp3` (0.35 s after
+  the first menu frame), hover-triggered `s_neplayers`/`s_neteams` warnings
+  with the red `select_more_*` label, and `crowd.mp3` 4 s after match over
+  (0.1 s when Speech is off). All await an audible check.
 
 Tests: **126 pass**. Live-verified with private Xvfb: 12 mana bars and the
 12-player round, round-over/main-menu/exit behaviour, hover growth from the

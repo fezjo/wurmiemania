@@ -85,6 +85,15 @@ pub struct App {
     /// Seconds since the round-over screen was entered (state 8 timestamp).
     round_over_time: f64,
     last_ready: [bool; MAX_PLAYERS],
+    /// `s_welcome.mp3` is queued once, 0.35 s after the first menu frame
+    /// (`008a60e0:2049-2058`; delay constant `0x8aab68`).
+    welcome_pending: bool,
+    welcome_deadline: Option<f64>,
+    /// `crowd.mp3` fires once, 4 s after the final round (0.1 s when speech is
+    /// disabled) (`008a60e0:1070-1075`, `:1481-1486`).
+    crowd_pending: bool,
+    crowd_delay: f64,
+    match_over_time: f64,
 }
 
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
@@ -162,6 +171,11 @@ impl App {
             last_phase: Phase::MainMenu,
             round_over_time: 0.0,
             last_ready: [false; MAX_PLAYERS],
+            welcome_pending: true,
+            welcome_deadline: None,
+            crowd_pending: false,
+            crowd_delay: 0.0,
+            match_over_time: 0.0,
         };
         app.apply_volume();
         if settings.music {
@@ -253,17 +267,68 @@ impl App {
         self.play_music("dlz-i1rm.xm", true);
     }
 
+    /// FormCreate sets the pending flag, and the first menu frame starts a
+    /// 0.35 s deadline (`00895d90:81-82`, `008a60e0:2048-2058`). The clip is
+    /// played once and the flag is cleared even when speech is disabled.
+    fn tick_welcome_speech(&mut self) {
+        if !self.welcome_pending {
+            return;
+        }
+        let now = macroquad::prelude::get_time();
+        match self.welcome_deadline {
+            None => self.welcome_deadline = Some(now + 0.35),
+            Some(deadline) if now >= deadline => {
+                self.speech("s_welcome.mp3");
+                self.welcome_pending = false;
+            }
+            Some(_) => {}
+        }
+    }
+
     fn tick_main_menu(&mut self) {
+        self.tick_welcome_speech();
+
+        let previous = self.menu.hovered;
         self.menu.hover(self.mouse_x, self.mouse_y);
+        let hovered = self.menu.hovered;
+
+        // `008a60e0:2066-2075`: the warning labels and speech are tied to the
+        // *highlighted* menu item changing, not to a click. The label stays
+        // visible while the item stays highlighted and hides when the mouse
+        // leaves it; the clip only plays on the transition.
+        match hovered {
+            Some(MenuAction::Deathmatch) if self.settings.active_count() < 2 => {
+                self.warning = Some("select_more_players");
+                self.warning_timer = 0.1;
+                if previous != Some(MenuAction::Deathmatch) {
+                    self.speech("s_neplayers.mp3");
+                }
+            }
+            Some(MenuAction::TeamDeathmatch) if self.settings.active_team_count() < 2 => {
+                self.warning = Some("select_more_teams");
+                self.warning_timer = 0.1;
+                if previous != Some(MenuAction::TeamDeathmatch) {
+                    self.speech("s_neteams.mp3");
+                }
+            }
+            _ => {
+                if matches!(
+                    self.warning,
+                    Some("select_more_players") | Some("select_more_teams")
+                ) {
+                    self.warning = None;
+                }
+            }
+        }
+
         if !self.clicked {
             return;
         }
         match self.menu.click() {
             Some(MenuAction::Deathmatch) => {
                 if self.settings.active_count() < 2 {
-                    self.warning = Some("select_more_players");
-                    self.warning_timer = 2.0;
-                    self.speech("s_neplayers.mp3");
+                    // The warning was already raised when the row was
+                    // highlighted; do not replay the clip on click.
                 } else {
                     self.sound("menuclick.mp3");
                     self.game.set_settings(self.settings);
@@ -275,9 +340,7 @@ impl App {
             }
             Some(MenuAction::TeamDeathmatch) => {
                 if self.settings.active_team_count() < 2 {
-                    self.warning = Some("select_more_teams");
-                    self.warning_timer = 2.0;
-                    self.speech("s_neteams.mp3");
+                    // See the Deathmatch branch above.
                 } else {
                     self.sound("menuclick.mp3");
                     self.game.set_settings(self.settings);
@@ -548,11 +611,28 @@ impl App {
                 Phase::MatchOver => {
                     self.music.stop();
                     self.speech("s_winner.mp3");
+                    // `008a60e0:1070-1075`: crowd.mp3 is scheduled 4 s after
+                    // the final round, or 0.1 s when speech is disabled.
+                    self.crowd_pending = true;
+                    self.crowd_delay = if self.settings.speech { 4.0 } else { 0.1 };
+                    self.match_over_time = 0.0;
                 }
                 Phase::MainMenu => self.play_music("dlz-i1rm.xm", true),
                 _ => {}
             }
             self.last_phase = self.game.phase;
+        }
+
+        if self.game.phase == Phase::MatchOver {
+            self.match_over_time += dt;
+            if self.crowd_pending && self.match_over_time >= self.crowd_delay {
+                self.crowd_pending = false;
+                self.sound("crowd.mp3");
+            }
+        } else {
+            // Leaving state 7 before the deadline cancels the pending crowd
+            // sound, matching the original one-shot flag.
+            self.crowd_pending = false;
         }
 
         for sound in std::mem::take(&mut self.game.pending_sounds) {

@@ -65,6 +65,11 @@ sections below.
 - [?] Countdown `3, 2, 1, fight` timing.
 - [?] Speech is silent when Speech is OFF.
 - [?] New job activation cues are audible.
+- [?] First-entry `s_welcome.mp3` plays once, 0.35 s after the menu opens.
+- [?] `Select more players` / `Select more teams` warnings appear and speak
+  when the menu row is **highlighted** (not only on click), then hide when the
+  pointer leaves the row.
+- [?] `crowd.mp3` plays 4 s after the final round (0.1 s when Speech is off).
 - [?] A full 14-player match (setup, HUD, match over).
 
 ## 2026-11-27 — documentation-first rewrite
@@ -623,10 +628,15 @@ Comparison sources:
   - Target: verify the audible timing with `WURMIEMANIA_AUDIO=0` off (i.e. a
     real listen), then either keep the original 0.6 s or add a small gap tied
     to clip length/start latency.
-- [ ] **Speech/music event coverage is partial** (e.g. first-entry welcome speech).
+- [?] **Speech/music event coverage was partial.**
   - 2026-11-28: all job activation cues are now queued
     (traveller/speeder/pause/reverser/multiplier/viruses/repeller/infernal/
-    thick/erekcia); welcome/round narration still needs an audit.
+    thick/erekcia).
+  - 2026-11-28: the first-entry `s_welcome.mp3` (0.35 s after the menu), the
+    hover-triggered `s_neplayers`/`s_neteams` warnings, and the final-round
+    `crowd.mp3` (4 s, or 0.1 s with Speech off) are now implemented. The menu
+    warning label/texture is the original red `select_more_*` art and stays
+    visible only while the row is highlighted. Awaiting an audible check.
 - [ ] **Stereo swap option** is stored but not applied to playback.
 
 ---
