@@ -51,6 +51,10 @@ user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
 
 ### What the user has confirmed
 
+- **2026-11-28 confirmation pass:** volume/setup text (Volume font finished),
+  UI modal behaviour except the start-position diagram placement, HUD
+  rendering, jobs/weapons/effects except the atomic blast position and infernal
+  visual, bonuses, audio, and per-keyboard input.
 - The four earlier visual items are good: `Atomic Bomber` label, fireball glow,
   volume row frame, modal geometry.
 - Key-code collisions are good (backquote/period fixed).
@@ -58,62 +62,50 @@ user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
 - Earlier confirmed: digger/tractor animation, Escape pause menu, team score,
   14 players, waiting text.
 
-### The one unresolved issue: the `Volume:` label font
+### Open after the 2026-11-28 confirmation pass
 
-The user says the original font is **Cooper**. They are right that the earlier
-Times New Roman identification was wrong. The mistake was comparing the
-**full ink bounding box**. The reference `Bonus:` is 66×17 including the
-shadow, but its **cap height is ~15 px**. Normalizing by **cap height** makes
-Cooper Black at 22 px match; the T.26 **Cooper Antique** sample is even closer.
+- Start-position diagram: move it lower, level with the selection popup.
+- Atomic-bomber blast: shift the cloud animation slightly right.
+- Infernal visual: replace the current stand-in with the original-looking fire
+  column shown in the job preview.
+- Worm head: replace the coloured-circle approximation with the original
+  white/blue glow (high priority).
+- Team popup: align `1c`..`4c`, keep rows inside the panel, and support more
+  than four teams.
+- Team column header: make it clickable to fill out all active players.
+- Team popup: typing a digit selects that team.
+- Stuttering frame pacing.
+- Per-keyboard popup: list players using the merged input as well.
+- Menu marquee: still composed glyphs instead of the original 81-sprite
+  marquee (the scrolling welcome line at the bottom of the main menu).
 
-The user downloaded an antique font:
+### Label font — RESOLVED (2026-11-28)
 
-- Zip: `/home/fezjo/Downloads/cooper-becker-antique-cond-regular.zip`
-- Extracted:
-  `/tmp/fonts/user_antique/Cooper Becker Antique Cond Regular/Cooper Becker Antique Cond Regular.ttf`
-- Metadata: family `Cooper Becker Antique Cond`, style `Regular`.
+The label font is **Cooper Black 18 px, unhinted, sub-pixel pen** (not Times,
+not Cooper Black 22, not Antique). Evidence, rules and numbers:
+`docs/original/font_inventory.md`; scripts: `analysis/tools/font_match/`;
+history of the dead ends: `HANDOFF_FONT.md` (read its "mistakes made" list).
 
-**NEXT ACTION:** render `Bonus:` with that TTF, normalize by **cap height
-15 px**, and compare with `game/assets/items/bonus_sa.png` and the T.26
-Cooper Antique sample. If it matches:
+What exists now:
 
-1. Render `Volume:` with it at cap height 15, add the 1-px dark shadow, and
-   save it as `game/assets/custom/volume_sa.png`.
-2. Adjust `VOLUME_LABEL_X`, `VOLUME_VALUE_X`, `VOLUME_ROW_W` in
-   `game/src/ui.rs` (currently 295 / 400 / 140).
-3. Build, screenshot, and ask the user.
+- `game/src/cooper.rs` — `CooperRenderer`: `&str -> RGBA` with the fitted
+  shadow and the original compositing; unit-tested against shipped labels.
+- `game/src/label_text.rs` — generated table: shipped label stem -> text and
+  ink colour (208 entries).
+- `game/src/font.rs` — `Font` routes all text through it when
+  `game/assets/fonts/COOPBL.ttf` is present (committed). Toggle:
+  `DYNAMIC_FONT_DEFAULT` in `font.rs` or env `WURMIEMANIA_DYNAMIC_FONT=0|1`;
+  off = original sprites. Cache is keyed by (text, digit-raise).
+- `game/assets/custom/volume_sa.png` — regenerated with the same pipeline;
+  drawn at the setup labels' 1.1x scale (`VOLUME_LABEL_X=295`).
+- Debug hook: `WURMIEMANIA_SCREENSHOT=out.png` opens the setup screen, saves
+  the 640x480 frame after 8 frames and exits (used for pixel comparisons).
 
-Do **not** normalize by the full ink height; that is what made Cooper look
-wrong and led to the false Times identification.
-
-### Current placeholder (not user-confirmed)
-
-`game/assets/custom/volume_sa.png` is currently **Cooper Black 22 px** at cap
-height 15. It is drawn at:
-
-- `VOLUME_LABEL_X = 295`, `VOLUME_Y = 430`
-- `VOLUME_VALUE_X = 400`
-- `VOLUME_ROW_W = 140` (hit box ends before the `LEFT RIGHT` glyphs)
-- reads `Volume: 50`; screenshot `/tmp/wm-volume-cooper-final2.png`.
-
-The label is embedded via `include_bytes!` in `game/src/font.rs` and inserted
-as the `volume` label; `prepare_assets` does not touch `game/assets/custom/`.
-
-### Font files and comparison artifacts
-
-- `/tmp/fonts/COOPBL.ttf` — Cooper Black
-- `/tmp/fonts/cooper_std/CooperBlackStd.otf` — Cooper Std Black
-- `/tmp/fonts/CooperStar-Black.ttf`, `CooperStar-ExtraBold.ttf` — open-source
-  Cooper revival
-- `/tmp/fonts/user_antique/...` — user's Cooper Becker Antique Cond
-- `/tmp/fonts/Timesbd.TTF` — Times New Roman Bold (no longer preferred)
-- `/tmp/fonts/antique_preview.png` — T.26 “Antique Regular” sample
-  (black text on transparency; composite on dark and use white)
-- `/tmp/cooper_cap_normalized.png` — cap-height-normalized comparison
-- `/tmp/cooper_antique_normalized.png` — Cooper Antique vs Cooper Black
-- `/tmp/fontcmp_cooper/index.html` — browser comparison
-- `/tmp/fontcmp_sizes/index.html` — Times/Cooper size sweep
-- `/tmp/fontwords/index.html` — all pre-rendered words + single-line sample
+Known gaps: ~18 multi-word labels fit 17 px better than 18; the `(c)`
+copyright line is not re-rendered; the label baseline drifts +-1 px per label
+in the originals; hover scaling of dynamic labels scales from the top-left,
+not the box centre (unchecked in play); only the setup screen was compared
+against the sprite mode.
 
 ### Build / test
 
@@ -256,11 +248,8 @@ Further user reports fixed in this continuation:
 - **Volume row.** Moved to `(295,430)`, right of `Background Effect` and above
   `Music`, left of the original `LEFT RIGHT` glyphs. It now reads title-case
   `Volume:` with a colon. **User correction: the label font is Cooper.** The
-  earlier Times New Roman identification was based on full ink height; at
-  equal **cap height** Cooper Black 22 px matches. The T.26/URW Cooper Antique
-  sample is even closer, but the exact commercial file is blocked. The
-  embedded `volume_sa.png` uses Cooper Black 22 px at the reference cap height
-  with the same dark shadow. Every value (`off`, `10`..`100`) uses the same
+  earlier Times/Cooper-22 notes are obsolete: the font is Cooper Black 18 px
+  (see "Label font — RESOLVED" at the top). Every value (`off`, `10`..`100`) uses the same
   scale and tight tracking.
 - **Composed fallback labels.** All composed text (player `13`/`14`, key names
   such as `MINUS`, volume `20`..`100`) now uses natural glyph width plus `-4`
@@ -283,9 +272,8 @@ Confirmed in the latest user reply:
 Still open (2026-11-27 snapshot; superseded by the 2026-11-28 section at the
 top — do not use this list as the current state):
 
-- The volume title-case/font/spacing and composed-label spacing await the
-  user's visual confirmation. The label font is now known to be Cooper; see
-  the top section and the user-downloaded Cooper Becker Antique Cond font.
+- The volume label/font was confirmed by the user on 2026-11-28 ("now it
+  looks better"); the font is resolved, see the top section.
 - **Per-keyboard USB input** was requested but explicitly deferred by the user.
   macroquad/miniquad key events have no device id; the viable Linux backends
   are raw `evdev` (needs `/dev/input` read access) or XInput2 (uncertain under
@@ -347,7 +335,7 @@ These are new, from the decompiled source, and still await user confirmation:
 | `13_audio_and_speech.md` | BASS usage, panning, music, speech, countdown clips |
 | `14_known_original_bugs.md` | quirks that are part of observed behaviour |
 | `15_deviations.md` | deliberate port differences |
-| `font_inventory.md` | label font ID (Times New Roman Bold ~22 px) and glyph coverage |
+| `font_inventory.md` | label font ID (Cooper Black 18 px, unhinted sub-pixel), shadow/compositing rules, glyph coverage |
 | `PARITY_LOG.md` | every change made this session, with evidence |
 
 Helper: `analysis/tools/pe.py` decodes data from the EXE

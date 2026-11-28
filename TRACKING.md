@@ -21,59 +21,109 @@ confirmation. If any still looks wrong, say so and it moves back to `[!]`.
 deviations. Nothing is removed from this file — the full history is kept in the
 sections below.
 
+### 2026-11-28 — user confirmation pass
+
+The user confirmed the following as good on 2026-11-28:
+
+- Volume / setup text, including the Volume font: **finished**.
+- UI modal behaviour (hover, result buttons, previews, hit boxes, waiting text),
+  except the start-position diagram placement.
+- HUD rendering (mana bars, score/rank, real-time digits, label scaling).
+- Jobs / weapons / effects, except the atomic-bomber blast position and the
+  infernal visual.
+- Bonuses.
+- Audio.
+- Per-keyboard input works.
+
+The exceptions and the new reports below stay open.
+
+### New user-reported items (2026-11-28, after the confirmation pass)
+- [!] Start-position diagram must move lower so it is level with the
+  start-position selection popup (the diagram content itself is good).
+- [!] Atomic-bomber blast animation should sit a little more to the right.
+- [!] Infernal visual is not the original effect; the original is visible in the
+  job-preview image (`infernal.png`): a large vertical fire/particle column at
+  the head, not two small side dots.
+- [!] Worm head rendering is a high-priority mismatch. The original is a bright
+  white/blue glow, not a player-coloured circle.
+- [!] Team popup: the `1c`..`4c` rows are not aligned inside the panel (the 4th
+  row falls outside it), and the popup must support more than four teams.
+- [!] Clicking the `Team` column header must fill out every active player's team
+  (analogous to the `Active` and `Job` headers).
+- [!] While the team popup is open, typing a digit must select that team
+  (for example, `2` selects team 2).
+- [!] The game stutters; frame pacing needs investigation.
+- [!] Per-keyboard popup: unassigned players fall back to the merged input and
+  use the same keyboard, but only explicitly assigned players are listed.
+- [ ] Menu marquee is still composed glyphs, not the original 81-sprite
+  marquee. This is the scrolling welcome text at the bottom of the main menu.
+
 ### UI / setup
-- [?] Hover grows from the centre, multiplicative `1+0.3·dt`, cap 1.05, and
+- [x] Hover grows from the centre, multiplicative `1+0.3·dt`, cap 1.05, and
   shrinks the same way — menus, setup rows, modals, result buttons.
-- [?] Round-over `Main menu` / `Exit program` hover and are distinct actions.
+- [x] Round-over `Main menu` / `Exit program` hover and are distinct actions.
   `hit_the_fire_button` pulses with `1.5*(1+0.03*sin(4t))`; per
   `03_ui_shell_and_menu.md` it is *not* a hover item (`+0x30 = 0`).
-- [?] Start-position selector draws its 64×64 `*_pic` diagram at `(464,298)`
-  while a row is hovered (`ui.rs`).
-- [?] Job picker draws a port-only ability preview pane to the left of the
+- [!] Start-position selector draws its 64×64 `*_pic` diagram at `(464,298)`
+  while a row is hovered (`ui.rs`); move it lower to align with the panel.
+- [x] Job picker draws a port-only ability preview pane to the left of the
   popup, using the mirrored web-site screenshots; `NO PREVIEW` for jobs the
   site does not illustrate.
-- [?] Volume control is `0..100` and persisted; the label font itself is being
-  handled by the other agent.
-- [?] Speech/sounds/music hit boxes now cover the drawn label and value.
-- [?] Bottom `waiting`/`ready` labels are centred over their bars.
+- [x] Volume control is `0..100` and persisted; the label font is resolved
+  (Cooper Black 18 px) and rendered dynamically. User-confirmed finished.
+- [x] Speech/sounds/music hit boxes now cover the drawn label and value.
+- [x] Bottom `waiting`/`ready` labels are centred over their bars.
 
 ### HUD / rendering
-- [?] All 12 mana bars during play (4 left, 4 right, 4 bottom), and bars
+- [x] All 12 mana bars during play (4 left, 4 right, 4 bottom), and bars
   restored full on the result screen even when everyone is dead.
-- [?] Score/rank offsets, real-time `HH:MM` digit positions, and setup/menu
+- [x] Score/rank offsets, real-time `HH:MM` digit positions, and setup/menu
   label scaling.
 - [x] `Atomic Bomber` label.
 - [x] Team score row.
-- [~] Worm head glow is a documented procedural approximation.
+- [!] Worm head is a procedural coloured circle; the original is a white/blue
+  glow. User says this is crucial.
 
 ### Weapons / jobs / effects
-- [?] Rocket impact excludes its owner.
-- [?] Bomb fuse is lethal within 7 px; blast uses the five sample points.
-- [?] Atomic cloud size 128×192 with the −32 px sprite offset, plus the
-  target/cloud animation sequence.
-- [?] Reproducer branch no longer dies on spawn (could not reproduce it in the
+- [x] Rocket impact excludes its owner.
+- [x] Bomb fuse is lethal within 7 px; blast uses the five sample points.
+- [!] Atomic cloud size/animation is confirmed, but the blast animation needs a
+  small rightward offset.
+- [x] Reproducer branch no longer dies on spawn (could not reproduce it in the
   current build; branch now moves/probes on its creation frame).
-- [?] Infernal/flamethrower uses two rotating side flames with the original
-  damage/clear geometry.
-- [?] The four job-audit fixes: stopper mana gate, per-virus drift, all-branch
+- [!] Infernal/flamethrower damage/clear geometry is correct, but the visual is
+  not the original fire column shown in the job preview.
+- [x] The four job-audit fixes: stopper mana gate, per-virus drift, all-branch
   cutting, erector brush, plus job activation sounds with the 0.3 s debounce.
-- [?] Repeller pushes the real head/branch positions and still pushes pausers.
+- [x] Repeller pushes the real head/branch positions and still pushes pausers.
 
 ### Bonuses
-- [?] Bonus icon blink/4 Hz frame cycle (digger/tractor, xonix).
-- [?] Bonus spawn no longer overdraws a huge near-black radius.
-- [?] Xonix line front no longer draws a broken square.
+- [x] Bonus icon blink/4 Hz frame cycle (digger/tractor, xonix).
+- [x] Bonus spawn no longer overdraws a huge near-black radius.
+- [x] Xonix line front no longer draws a broken square.
 
 ### Audio / players
-- [?] Countdown `3, 2, 1, fight` timing.
-- [?] Speech is silent when Speech is OFF.
-- [?] New job activation cues are audible.
-- [?] First-entry `s_welcome.mp3` plays once, 0.35 s after the menu opens.
-- [?] `Select more players` / `Select more teams` warnings appear and speak
+- [x] Countdown `3, 2, 1, fight` timing.
+- [x] Speech is silent when Speech is OFF.
+- [x] New job activation cues are audible.
+- [x] First-entry `s_welcome.mp3` plays once, 0.35 s after the menu opens.
+- [x] `Select more players` / `Select more teams` warnings appear and speak
   when the menu row is **highlighted** (not only on click), then hide when the
   pointer leaves the row.
-- [?] `crowd.mp3` plays 4 s after the final round (0.1 s when Speech is off).
-- [?] A full 14-player match (setup, HUD, match over).
+- [x] `crowd.mp3` plays 4 s after the final round (0.1 s when Speech is off).
+- [?] A full 14-player match (setup, HUD, match over). HUD/input/audio are
+  confirmed; the complete match-over sequence is still worth one run-through.
+
+### Runtime / input / teams
+- [!] Game stutters. Investigate frame pacing, per-frame texture uploads,
+  keyboard rescans and dynamic-font cache churn.
+- [x] Per-keyboard input works (evdev/XInput2, rebinding, multiple players).
+- [!] Per-keyboard popup must also list players using the merged input, not
+  just players explicitly assigned to that device.
+- [!] Team popup must support more than four teams and keep every row inside
+  the panel.
+- [!] `Team` header must be clickable to fill out all active players.
+- [!] Typing a digit while the team popup is open must select that team.
 
 ## 2026-11-27 — documentation-first rewrite
 
@@ -186,20 +236,13 @@ Latest user reports (2026-11-27, continuation):
   text must be larger. Desired: the row reads `Volume: 32`, not `VOLUME 32`,
   and it must not look sharper/thinner than the neighbouring pre-rendered
   labels.
-  - **Status:** the font is being reworked by the separate font agent; not in
-    the §0 verification list yet.
-  - **User correction:** the label font is **Cooper**, not Times New Roman.
-    The earlier Times match was based on the full ink bounding box; normalizing
-    by **cap height** shows Cooper Black at 22 px (cap ≈15 px) has the same
-    weight/proportions. The T.26/URW **Cooper Antique** sample matches even more
-    closely (sharp serifs). The exact commercial `Cooper Antique Std Standard
-    (D)` / `Cooper Black Std Antique (D)` file is Cloudflare/captcha-blocked;
-    the embedded `volume_sa.png` now uses **Cooper Black 22 px at the reference
-    cap height** with the same dark shadow. Replace it with Cooper Antique if
-    the exact file becomes available.
-  - The user supplied `~/Downloads/cooper-becker-antique-cond-regular.zip`
-    (`Cooper Becker Antique Cond Regular.ttf`). This is the next file to test;
-    normalize it by cap height and use it if it matches.
+  - **Status (2026-11-28): font resolved, awaiting confirmation.** The label
+    font is **Cooper Black 18 px**, unhinted, sub-pixel pen, with a shadow that
+    is not mixed into antialiased edges (`docs/original/font_inventory.md`).
+    The earlier "Cooper Black 22 px by cap height" and Antique notes are
+    obsolete. `game/src/cooper.rs` re-renders text at runtime;
+    `volume_sa.png` was regenerated and is drawn at the setup labels' 1.1x
+    scale. User-confirmed: "now it looks better".
   - Glyph coverage of the pre-baked serif labels: all lowercase except `j`/`z`;
     uppercase `A`–`W` (missing `X`/`Y`/`Z`); serif digits `0`,`1`,`2`,`5`.
     `Volume:` needs only available glyphs. Full table in
@@ -207,14 +250,17 @@ Latest user reports (2026-11-27, continuation):
 - [?] **Volume values all use one style.** The old rendering made `off`
   huge, `10` big and `20`..`100` small. Desired: `off`, `10`, `20`, ... `100`
   all use the same font size, spacing and colour.
-  - Fixed by routing every value through the same fallback path and using the
-    condensed composed-text spacing (see below). Awaiting confirmation.
+  - Fixed by routing every value through the same fallback path; with the
+    dynamic font every value is rendered by `cooper.rs` (digit-only text raised
+    3 rows like the shipped number labels). Awaiting confirmation.
 - [?] **Player numbers `13` and `14` were too big / had a larger gap than
   `1`..`12`.** Desired: all 14 player numbers look like the pre-rendered
   `1`..`12` labels.
   - Fixed by normalizing the tallest composed digit to the 15-px pre-rendered
     two-digit height and using the same `-4` px tracking as the other composed
-    labels. Awaiting confirmation.
+    labels (sprite mode). With the dynamic font they are white like `1`..`12`
+    (they briefly came out cyan; fixed). Player numbers now render at full
+    label size in dynamic mode (user preferred this over the 0.85 glyph scale).
 - [?] **Composed fallback labels had wide gaps and overflow.** Example:
   `MINUS` overflowed into the next key column, and volume `50` had a wider gap
   than the pre-rendered `50b` in Speed/Games.
@@ -222,7 +268,8 @@ Latest user reports (2026-11-27, continuation):
     large”). Composed fallback text now uses natural glyph width plus `-4` px
     tracking (`COMPOSED_TRACKING`), so digits/letters touch like the
     pre-rendered `*_sa` words. This also fixes `MINUS` overflow and `13`/`14`.
-    Awaiting confirmation.
+    Superseded in dynamic mode, which uses the font's own advances; key names
+    are uppercased and cyan like the old glyph sprites. Awaiting confirmation.
 - [x] **Key-code collisions confirmed fixed.** (User: “key code collisions are
   good now”.)
   - Backquote (`` ` ``) no longer binds as `NUM0`; period (`.`) no longer

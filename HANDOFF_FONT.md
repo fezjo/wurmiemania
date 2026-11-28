@@ -1,8 +1,16 @@
 # Font comparison handoff — Volume label
 
+> **RESOLVED 2026-11-28.** The font is Cooper Black 18 px, unhinted, sub-pixel
+> pen, with a shadow that is not blended into antialiased edges. See
+> `docs/original/font_inventory.md`, `game/src/cooper.rs` and
+> `analysis/tools/font_match/`. Everything below is the historical record of the
+> failed attempts; its "§7 What to try next" and the Antique pick are obsolete.
+
 **Date:** 2026-11-28
 **Scope:** resolving the `Volume:` label font for the setup screen
-**Status:** unresolved; the user is handing this to another agent
+**Status:** resolved and user-confirmed finished on 2026-11-28 (Cooper Black
+18 px, dynamic renderer). The historical notes below are retained only as a
+record of the rejected attempts.
 
 This document records what was tried, what was measured, what the user said, and
 what is currently in the tree. It deliberately contains no recommendation to

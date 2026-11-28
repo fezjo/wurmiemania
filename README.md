@@ -34,6 +34,15 @@ Two players can share the same keys if each has their own keyboard (Linux). In
 Setup, switch `Keyboards:` to `MULTI`. If it says `No access`, run
 `sudo usermod -aG input "$USER"` and log in again.
 
+## Text rendering
+
+All text is drawn with a runtime Cooper Black rasteriser
+(`game/src/cooper.rs`, font at `game/assets/fonts/COOPBL.ttf`) that
+reproduces the original pre-rendered labels. Set `WURMIEMANIA_DYNAMIC_FONT=0`
+(or `DYNAMIC_FONT_DEFAULT = false` in `game/src/font.rs`) to use the original
+bitmap sprites instead. `WURMIEMANIA_SCREENSHOT=out.png` saves the setup
+screen to a PNG and exits (debugging aid).
+
 ## Known gaps
 
 Worm heads are drawn in code instead of the original 3D model, and a few visual
