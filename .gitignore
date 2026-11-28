@@ -2,5 +2,3 @@ game/target/
 
 __pycache__/
 
-# Cooper Black is a commercial font; supply your own copy locally.
-game/assets/fonts/*.ttf
