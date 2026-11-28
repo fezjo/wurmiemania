@@ -774,7 +774,7 @@ impl App {
         );
         for (worm, pair) in self.game.worms.iter().zip(self.fire.iter_mut()) {
             let firing = worm.active && worm.alive && worm.infernal_active;
-            let angles = [worm.anchor_angle, worm.job_cooldown];
+            let angles = worm.flame_angles;
             for (fx, angle) in pair.iter_mut().zip(angles) {
                 if new_round {
                     fx.clear();

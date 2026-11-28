@@ -104,6 +104,9 @@ The exceptions and the new reports below stay open.
 - [x] The four job-audit fixes: stopper mana gate, per-virus drift, all-branch
   cutting, erector brush, plus job activation sounds with the 0.3 s debounce.
 - [x] Repeller pushes the real head/branch positions and still pushes pausers.
+- [?] Job parity review: exact erector wall, two-state press-sound gate,
+  per-virus RNG order, IQ10 traveller/warper auto-press, fused-multiply-add
+  mana cost, raw frame delta for infernal angles and thicker radius.
 
 ### Bonuses
 - [x] Bonus icon blink/4 Hz frame cycle (digger/tractor, xonix).

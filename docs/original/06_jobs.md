@@ -244,9 +244,11 @@ confirms the **floor** `_DAT_0089d580` = 1.0.
   (documented in `08_bonuses.md`).
 * Cost order:
 
-  * **Continuous jobs** subtract first, in **single precision** (the double is
-    cast to `float`, the cost and `dt` are floats, then the result is stored
-    back as a double), then clamp:
+  * **Continuous jobs** subtract first, then clamp. Ghidra prints `(float)`
+    casts, but the machine code is `fld dword [cost]; fmul qword [dt];
+    fsubr qword [mana]; fstp qword [mana]` (`0x897fac-0x897fbe`): the cost is a
+    single-precision constant, but `dt` and `mana` are doubles and the product
+    stays in x87 extended precision. The port uses one fused multiply-add:
 
 ```c
 // 00897ea8_FUN_00897ea8.c:342-348 (job 1)
@@ -369,9 +371,15 @@ if (((*(char *)(param_1 + 0x70) != '\x01') || (*(char *)(param_1 + 0x59) == '\0'
 }
 ```
 
-The preceding lines (`00897ea8:2644-2647`) call the AI auto-fire assist
-`FUN_00897c84(player, 1)` when the player config type is 4, job is 1 and fire
-is currently off.
+Before each lethal head probe (`00897ea8:2644-2647`, `2715-2717`,
+`2787-2789`, `2859-2861`, `2931-2933`) the IQ10 auto-press `FUN_00897c84`
+runs when the player type (`DAT_009084cc`) is 4, the job is 1 and fire is off.
+It is a nested procedure of `FUN_00897ea8` (it reads the caller's frame): it
+sets `+0x59 = 1` and subtracts `50 * dt` in the same way as case 1. The kill
+test that follows then sees fire and, if `mana > 1.0` remains, spares the worm.
+It plays no sound, and branch probes do not call it. `FUN_00897c84` also has a
+reverser branch (`param_2 == 5`) that no call site uses. Ported as
+`Worm::auto_press`; the CPU's own fire flag is rewritten next frame.
 
 The same test appears for every head probe and for branch probes. Because the
 cost is applied earlier in the same update, the ghost ends on the frame where
@@ -441,9 +449,10 @@ case the flag points at itself.
   fire is released, the next out-of-bounds test kills the worm. The warper
   never wraps branches; an out-of-bounds branch survives while the warper is
   active but is not repositioned.
-* AI assist: if the player config type is 4 and the worm is out of bounds with
-  fire off, `FUN_00897c84(player, 4)` sets fire and subtracts `50 * dt`
-  (`00897ea8:2506-2509`).
+* AI assist: if the player type is 4 and the worm is out of bounds with fire
+  off, `FUN_00897c84(player, 4)` sets fire and subtracts `50 * dt`
+  (`00897ea8:2506-2509`), so a CPU warper wraps instead of dying (see job 1
+  for the shared mechanism).
 * Sound: no activation sound; only the per-axis `teleport.mp3` when warping.
 
 ### 5 — reverser (case `0x8980cc`, `00897ea8:380-410`)
@@ -572,6 +581,8 @@ Old prose that says "b0 angle = H" is wrong.
     * `active = 1`, `walk_acc (+0x830) = 0`, `state (+0xc40) = 0`
     * `walk_interval (+0xa38) = 0.02 + Random(5)/100.0` (0.02..0.06;
       `0x89d638` ext80 0.02, `0x89d634` 100.0)
+    * RNG order per virus: `Random(5)` (interval), `Random(200)` (vx),
+      `Random(200)` (vy)
     * `vx (+0xc84) = Random(200) + Round(304 - head.x) - 100`
     * `vy (+0xd88) = Random(200) + Round(204 - head.y) - 100`
       (`0x89d644`=304, `0x89d648`=204; the `Round` calls are at
@@ -631,7 +642,10 @@ worm it applies the same displacement to the branch's **current** position
       to the target (`00897ea8:1125-1221`)
   * position sprite `+0xed8` at `(head.x + 16, head.y + 16 + 40)`, show it
   * zero `+0xef0`, `+0xef4`, `+0xef8`
-* Team: no team check; the rocket can target teammates.
+* Team: no team check; the rocket can target teammates. The flight code in
+  `FUN_008b42cc` (`:1700-1880`) re-selects the target from the launch point
+  every frame, so the port leaves the job-time target to the first entity
+  update.
 * Lifetime/flight/explosion: `FUN_008b42cc` (doc 07). `+0xefc` is cleared when
   the rocket resolves.
 * Material: `"rocket1"` (reset to 24×24 in `0089e368`).
@@ -722,14 +736,19 @@ if ((&DAT_008c8a54)[uVar12] == *(char *)(param_1 + 0x48)) {
 }
 ```
 
-  2. Call `FUN_00897528(player)` (`00897ea8:1432`). That function draws a line
-     from the anchor `+0x08/+0x10` to the head `+0x30/+0x38` in the player's
-     colour. It chooses the major axis, linearly interpolates the minor
-     coordinate (`00897528_FUN_00897528.c`), rounds, converts to a map index,
-     and writes a 3-cell brush at `index`, `index-1`, `index-0x261`, i.e.
-     `(x,y)`, `(x-1,y)`, `(x-1,y-1)`, with explicit bounds checks. It does not
-     check what was in those cells; the line can overwrite enemy trails.
-  3. Sound de-bounce is global, not per worm:
+  2. Call `FUN_00897528(player)` (`00897ea8:1432`). It draws a line from the
+     anchor `(ax, ay)` (`+0x08/+0x10`) to the head `(hx, hy)` (`+0x30/+0x38`)
+     in the player's colour and does nothing if both coordinates are equal.
+     If `|ax-hx| > |ay-hy|` it walks x over `Round(min)..Round(max)` of the two
+     endpoints and takes `y = Round(hy + (ay-hy)*(ix-hx)/(ax-hx))`; otherwise
+     (ties included) it walks y and takes `x = Round(hx + (ax-hx)*(iy-hy)/(ay-hy))`
+     (`0x89761d-0x897682`, `0x8978e8-0x89794d`). The interpolation uses the exact
+     head, not its rounded cell. Each step stamps the linear map indices
+     `i = y*0x260 + x`, `i-1`, `i-0x261` (i.e. `(x,y)`, `(x-1,y)`, `(x-1,y-1)`)
+     when `0 <= i <= 0x3c900`; there is no per-axis check, so a stamp at
+     `x == 0` lands on the last cell of the previous row. It does not look at
+     the old cell value, so the line overwrites enemy trails.
+  3. Sound gate (global, not per worm), reached only when the cost was paid:
 
 ```c
 // 00897ea8_FUN_00897ea8.c:1433-1443
@@ -743,11 +762,17 @@ else {
 }
 ```
 
-`0x89d758` is ext80 **0.3**. The three related globals are initialized to 1 at
+`0x89d758` is ext80 **0.3**. The three gate flags are initialized to 1 at
 round/game start (`008a60e0_FUN_008a60e0.c:505-507` sets
-`DAT_0092d15c`, `DAT_0092d168`, `DAT_0092d174 = 1`), so the first erector use
-plays the sound and starts a 0.3 s window; later uses within 0.3 s are silent.
-Two worms using erector share the same flag.
+`DAT_0092d15c`, `DAT_0092d168`, `DAT_0092d174 = 1`).
+
+**Sound gate.** This is a two-state machine, not a plain "at most once per
+0.3 s": a press with the flag set plays the sound and clears the flag; a press
+with the flag clear plays nothing and sets the flag only if the 0.3 s stamp has
+passed. So the first press sounds, the next press after the window only
+re-arms, the one after that sounds again. Presses inside the window are
+silent. Infernal (`008af568:396-409`) and thicker (`:432-450`) use the same
+machine with their own flag/stamp pairs. Two worms share one gate.
 * Lifetime: the wall is ordinary map cells; it lasts until erased/overwritten.
 * Material: none (map cells).
 
@@ -879,8 +904,9 @@ values are exact.
 
 * Startup and round reset set both `+0x78 = 1` (`00895d90:291`, `314`;
   `0089e368:163`, `168`).
-* On the **press edge**, if `mana > 1.0`, the input function resets both angles
-  to the head angle and sets both `+0x78 = 0` (show):
+* On the **press edge** the input function resets both angles to the head
+  angle (always); if `mana > 1.0` it also sets both `+0x78 = 0` (show) and
+  plays the sound:
 
 ```c
 // 008af568_FUN_008af568.c:377-391, 414-419
@@ -914,9 +940,9 @@ set both bytes together, but if they ever diverge the second is ignored.
   `mana <= 1.0` (`00897ea8:1624-1634`). The visibility is not re-shown while
   fire stays held; the player must release and press again (and have mana > 1).
 * No cooldown other than mana/visibility.
-* Sound: `infernal.mp3` on the press edge with `mana > 1.0`, through a global
-  0.3 s debounce `DAT_0092d15c/_DAT_0092d160`
-  (`008af568:396-409`; `0x8b0054` ext80 = 0.3). No per-frame sound.
+* Sound: `infernal.mp3` on the press edge with `mana > 1.0`, through the
+  shared sound gate `DAT_0092d15c/_DAT_0092d160` (`008af568:396-409`; `0x8b0054`
+  ext80 = 0.3, see *Sound gate* below). No per-frame sound.
 
 #### Exact per-frame motion and damage
 
@@ -1006,8 +1032,10 @@ are the two attached objects. There is no BMP material name for the flame.
 * If `mana <= 1.0` after the clamp, set `+0x1240 = 0` (start shrinking)
   (`00897ea8:1644-1645`).
 * Input on press with `mana > 1.0` sets `+0x1240 = 1` and plays `thick.mp3`
-  through a global 0.3 s debounce `DAT_0092d174/_DAT_0092d178`
-  (`008af568:432-450`; `0x8b0054` = 0.3). On release it sets `+0x1240 = 0`
+  through the shared sound gate `DAT_0092d174/_DAT_0092d178`
+  (`008af568:432-450`; `0x8b0054` = 0.3). The `mana > 1.0` test uses the mana
+  from before this frame's cost, so a press at 1.05 mana still plays the sound
+  and growth stops in the same frame. On release it sets `+0x1240 = 0`
   (`008af568:556-561`).
 * Per-frame disc (`00897ea8:2230-2318`), using the **unclamped global dt**
   `DAT_008c8a44`:
@@ -1132,12 +1160,14 @@ movement (`00897ea8:2333-2358`) and the shared collision/trail/branch code.
     fire to keep victims stopped (`008af568:154-164`, `255-315`).
 11. **Pauser stops only itself.** It still runs collision/trail with zero
     displacement (`00897ea8:2326-2332`).
-12. **Continuous mana costs are computed in single precision**; flat costs are
-    double. At large mana values this loses low bits (`00897ea8:342-344` vs
-    `411-413`).
-13. **Sound debounces for infernal/thicker/erector are global**, not per worm
+12. **Continuous mana costs use a single-precision cost constant** but double
+    `dt` and `mana` with an extended-precision product (`0x897fac-0x897fbe`);
+    the earlier claim that the subtraction ran in `float` was a decompiler
+    artifact. Flat costs are plain doubles.
+13. **Sound gates for infernal/thicker/erector are global**, not per worm
     (`0x8b0054`, `0x89d758`, globals `0x92d15c/0x92d174/0x92d168`). Two worms
-    using the same job can suppress each other's sound.
+    using the same job can suppress each other's sound. The gate is a
+    two-state machine, so spaced presses alternate (see *Sound gate*).
 14. **Job 9's slot scan does not wrap**, but `free > 15` guarantees 16 free
     slots among the 65; job 20 only looks at the first 24 slots and ignores
     24..64 (`00897ea8:636-645`, `1660-1670`).
@@ -1225,10 +1255,6 @@ decompile (the decompiled fan has the same 1 + 7 vertex layout).
   the accumulated timer exceeds `12.0/base_speed`; a long frame can skip
   several increments. A live capture is needed to confirm the visible
   countdown at non-50 speeds.
-* **Erector rasteriser exact interpolation for all quadrants.** The 3-cell
-  brush and the major-axis scan are clear, but the minor-coordinate arithmetic
-  goes through `FUN_00805758(0x260,0,...)`; an annotated disassembly of the
-  four branches is needed if pixel-exact wall placement is required.
 * **Why multiplier b0 is `H+60`.** The code is unambiguous; whether this is a
   deliberate fan-out or an off-by-one design is unknown.
 * **Infernal second-manager visibility.** Only `[+0x120c].+0x78` gates the
@@ -1281,19 +1307,16 @@ decision or correction are:
   radius is 6. The `-320/-240` values are scene-centering offsets, not map
   offsets.
 * Job 18 y-scan asymmetry and 1..16 radius clamp.
-* The single-precision mana subtraction for continuous jobs.
+* Continuous mana cost: one fused multiply-add (see *Mana model*).
 
 Any deliberate divergence (for example, ignoring a branch's own trail) must be
 recorded in `15_deviations.md`; it is not part of the original behaviour.
 
-### Status 2026-11-28
+### Status 2026-11-28 (updated after the parity review)
 
-All bullets above are implemented in the current port except:
-
-* job 15's animated `tele00..23` reticle (the port still draws a 0.5 s cyan
-  ring); and
-* the single-precision mana subtraction (the generic f64 drift caveat in
-  `15_deviations.md` covers it).
+All bullets above are implemented in the current port except job 15's
+animated `tele00..23` reticle (the port still draws a 0.5 s cyan ring), and
+the per-worm interleaving of job and movement (see `15_deviations.md`).
 
 The job switch now runs before movement, so job effects use the
 start-of-frame head and may activate on the death frame. The stopper mana
@@ -1302,3 +1325,19 @@ infernal/thicker press latches, all-branch cutting, the erector y-major brush
 and the job activation sounds are in `game/src/sim/jobs.rs`,
 `game/src/sim/entities.rs`, `game/src/sim/worm.rs` and
 `game/src/sim/mod.rs`.
+
+## Legacy-matching complexity
+
+Parts of the port that are more involved than a plain reimplementation
+because they reproduce original behaviour:
+
+| Where | What is complicated | Forced by | Simpler equivalent? |
+|---|---|---|---|
+| `jobs.rs` `SoundGate` | two-state arm/disarm gate shared by all worms | `DAT_0092d15c/168/174` machine (`008af568:396-450`, `00897ea8:1433-1443`) | A plain "at least 0.3 s since the last sound" plays on every spaced press; the original skips every other one. No exact simpler form. |
+| `jobs.rs` `update` / `press_latches` | edge latches (sound, infernal show, thicker grow) split from the held-key switch, and run on pre-cost mana | the original splits `FUN_008af568` (input) from `FUN_00897ea8` (case switch) | Folding them together would change which frames play sounds at the mana floor. |
+| `Worm::drain` | fused multiply-add | x87 extended product in `0x897fac` | Plain `mana - rate*dt` differs by one ulp only. |
+| `jobs.rs` `draw_wall` | linear-index stamps, exact-head interpolation, rounded endpoint span | `FUN_00897528` | A Bresenham line differs by pixels and does not wrap at `x == 0`. |
+| `jobs.rs` `apply_thicker` | asymmetric y bound, radius starting at 1 | `00897ea8:2230-2318` | Symmetric bounds paint one row less. |
+| `jobs.rs` `update(.., global_dt)` | two deltas: clamped for costs, raw for infernal angle and thicker radius | `00897ea8:1953-1962`, `2231-2246` use `DAT_008c8a44` | Using one delta only differs on frames longer than 0.1 s. |
+| `Worm::auto_press` | CPU presses fire inside the collision code and pays the cost mid-update | `FUN_00897c84` called from `00897ea8:2508,2646,2717,...` | None: the cost and the survival test must interleave. |
+| `jobs.rs` repeller | pushes through `dx*1000*dt/(d*d)` with `d = sqrt(..)` and no zero guard | `00897ea8:893-1030` | `dist_sq` directly is equal up to one ulp; NaN at `d == 0` is intentional. |

@@ -185,9 +185,9 @@ pub struct Game {
     /// 0..1 for the original “Positions: Surprise” countdown.
     pub worms_visible: bool,
     pub ai_enabled: bool,
-    /// Global 0.3 s debounce timestamps for the erektor / infernal / thick
-    /// activation sounds (`008af568`, shared across all players).
-    pub job_sound_debounce: [f64; 3],
+    /// Press-sound gates for erector / infernal / thicker, shared by all
+    /// players.
+    pub job_sound_gates: [jobs::SoundGate; 3],
 
     /// `FUN_008bf610`: per-round background grid parameters.
     pub grid_spacing_x: i32,
@@ -255,7 +255,7 @@ impl Game {
             logs: Vec::new(),
             worms_visible: true,
             ai_enabled: true,
-            job_sound_debounce: [f64::NEG_INFINITY; 3],
+            job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
             grid_spacing_y: 70,
             grid_speed_x: 35.0,
@@ -321,7 +321,7 @@ impl Game {
     pub fn start_round(&mut self) {
         self.game_number += 1;
         self.game_time = 0.0;
-        self.job_sound_debounce = [f64::NEG_INFINITY; 3];
+        self.job_sound_gates = [jobs::SoundGate::new(); 3];
         self.grid.clear();
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
@@ -565,6 +565,7 @@ impl Game {
 
     fn tick_playing(&mut self, dt: f64, input: &InputSnapshot) {
         // The original clamps a long frame delta to 0.01 s before physics.
+        let global_dt = dt;
         let dt = if dt > 0.1 { 0.01 } else { dt };
         self.game_time += dt;
 
@@ -632,7 +633,7 @@ impl Game {
         // code. This matters for activation on the death frame, branch
         // creation (branches move and are probed in the same update), the
         // stopper/pauser flags, the thicker disc and the effect positions.
-        let job_events = jobs::update(self, dt);
+        let job_events = jobs::update(self, dt, global_dt);
         self.handle_job_events(job_events);
 
         // --- movement, bounds and collision -------------------------------

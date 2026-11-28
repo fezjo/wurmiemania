@@ -16,6 +16,8 @@ pub const MAX_MANA: f64 = 81.0;
 pub const MANA_FLOOR: f64 = 1.0;
 pub const TURN_RATE_DEG_PER_S: f64 = 400.0;
 pub const HEAD_PROBE_DISTANCE: f64 = 3.0;
+/// Traveller and warper cost per second (jobs 1 and 4, also the IQ10 save).
+pub const AUTO_PRESS_MANA_PER_S: f64 = 50.0;
 /// Five extra agents created by multiplier (8) / reproducer (13).
 pub const BRANCH_COUNT: usize = 5;
 
@@ -138,7 +140,6 @@ pub struct Worm {
 
     pub anti_rocket: bool,
     pub anti_virus: bool,
-    pub thick: bool,
     /// Stopper: this worm is paused by another worm.
     pub paused_by: Option<usize>,
 
@@ -157,24 +158,21 @@ pub struct Worm {
     pub cell_x: i32,
     pub cell_y: i32,
 
-    pub job_cooldown: f64,
-    pub job_latch: bool,
-    pub reverse_armed: bool,
     /// `+0xf80`: set on the frame an atomic bomb arms, cleared on the next.
     pub atomic_alarm: bool,
+    /// Infernal flames shown (`[+0x120c].+0x78 == 0`).
     pub infernal_active: bool,
-    pub thick_active: bool,
-    pub pauser_active: bool,
+    /// Infernal flame angles A and B in degrees (`+0x1230`, `+0x1238`).
+    pub flame_angles: [f64; 2],
+    /// Thicker radius (`+0x1248`) and grow state (`+0x1240 == 1`).
+    pub thick_radius: f64,
+    pub thick_growing: bool,
     /// Number of axes wrapped by the warper on the current frame (0..=2).
     /// The caller plays one `teleport.mp3` per wrapped axis
     /// (`00897ea8:2554,2566,2578,2590`).
     pub warp_events: u8,
     pub fire_edge: bool,
-    pub left_edge: bool,
-    pub right_edge: bool,
     pub fire_prev: bool,
-    pub left_prev: bool,
-    pub right_prev: bool,
 
     /// CPU controller state (IQ0 timers, IQ10 plan, job overlay).
     pub ai: CpuAi,
@@ -217,7 +215,6 @@ impl Worm {
             speed_bonus_until: 0.0,
             anti_rocket: false,
             anti_virus: false,
-            thick: false,
             paused_by: None,
             branch_active: [false; BRANCH_COUNT],
             branch_x: [0.0; BRANCH_COUNT],
@@ -228,20 +225,14 @@ impl Worm {
             branch_used: false,
             cell_x: 0,
             cell_y: 0,
-            job_cooldown: 0.0,
-            job_latch: false,
-            reverse_armed: false,
             atomic_alarm: false,
             infernal_active: false,
-            thick_active: false,
-            pauser_active: false,
+            flame_angles: [0.0; 2],
+            thick_radius: 1.0,
+            thick_growing: false,
             warp_events: 0,
             fire_edge: false,
-            left_edge: false,
-            right_edge: false,
             fire_prev: false,
-            left_prev: false,
-            right_prev: false,
             ai: CpuAi::default(),
             visual_trail: Vec::with_capacity(65),
         }
@@ -266,6 +257,11 @@ impl Worm {
         self.warp_events = 0;
         self.branch_active = [false; BRANCH_COUNT];
         self.branch_used = false;
+        self.infernal_active = false;
+        // The original resets the radius to 0 and the countdown frames shrink
+        // it to the 1.0 floor before play starts.
+        self.thick_radius = 1.0;
+        self.thick_growing = false;
         self.ai = CpuAi::default();
         self.cell_x = x.round_ties_even() as i32;
         self.cell_y = y.round_ties_even() as i32;
@@ -273,19 +269,24 @@ impl Worm {
         self.paint_brush(grid, x, y);
     }
 
-    #[inline]
-    pub fn can_spend(&self, amount: f64) -> bool {
-        self.mana >= amount && self.mana >= MANA_FLOOR
+    /// Per-second cost of a continuous job: subtract, then floor at 1.0
+    /// (`00897ea8:342-348`). The x87 multiply keeps the product in extended
+    /// precision, so a fused multiply-add is the closest f64 equivalent.
+    pub fn drain(&mut self, per_second: f64, dt: f64) {
+        self.mana = (-per_second).mul_add(dt, self.mana).max(MANA_FLOOR);
     }
 
-    /// The original subtracts the cost, then raises the value back to 1.0 and
-    /// refuses to activate if it fell below 1.0. Use `try_spend` for that.
-    #[inline]
-    pub fn spend(&mut self, amount: f64) {
-        self.mana = (self.mana - amount).max(MANA_FLOOR);
+    /// IQ10 save (`FUN_00897c84`): a CPU traveller or warper that is about to
+    /// die presses fire itself and pays one frame of its cost.
+    fn auto_press(&mut self, job: Job, dt: f64) {
+        if self.kind == PlayerKind::CpuIq10 && self.job == job && !self.fire {
+            self.fire = true;
+            self.drain(AUTO_PRESS_MANA_PER_S, dt);
+        }
     }
 
-    /// Returns true if the action may trigger after paying `amount`.
+    /// Flat cost of a one-shot job: subtract first, then act only if the
+    /// result is still at least 1.0 (`00897ea8:411-415`).
     pub fn try_spend(&mut self, amount: f64) -> bool {
         self.mana -= amount;
         if self.mana < MANA_FLOOR {
@@ -449,6 +450,9 @@ impl Worm {
         let rx = self.x.round_ties_even() as i32;
         let ry = self.y.round_ties_even() as i32;
         let out = !(1..=606).contains(&rx) || !(1..=406).contains(&ry);
+        if out {
+            self.auto_press(Job::Warper, dt);
+        }
         let warping = self.job == Job::Warper && self.fire && self.mana > MANA_FLOOR;
         let mut skip_head = false;
         if out && !warping {
@@ -493,7 +497,6 @@ impl Worm {
         }
 
         // --- five head probes ---------------------------------------------
-        let ghost = self.has_traveller_ghost();
         if !skip_head {
             let probes = [
                 (
@@ -516,7 +519,11 @@ impl Worm {
                 } else {
                     cell != EMPTY && cell != self.index as u8
                 };
-                if !lethal || ghost {
+                if !lethal {
+                    continue;
+                }
+                self.auto_press(Job::Traveller, dt);
+                if self.has_traveller_ghost() {
                     continue;
                 }
                 let died = self.kill_or_promote();
@@ -738,6 +745,59 @@ mod tests {
         grid.set(110, 100, 1);
         w.update(&mut grid, 0.2);
         assert!(w.alive);
+    }
+
+    fn cpu_worm(job: u8, kind: PlayerKind) -> Worm {
+        Worm::from_setup(0, &PlayerSetup::new(kind, job, 0, 0, 0, 1), 0x00ff00)
+    }
+
+    #[test]
+    fn iq10_traveller_presses_fire_itself_instead_of_dying() {
+        let mut w = cpu_worm(1, PlayerKind::CpuIq10);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        grid.set(105, 100, 1);
+        w.update(&mut grid, 0.1);
+        assert!(w.alive && w.fire);
+        assert!((w.mana - (MAX_MANA - 5.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn other_cpus_and_humans_do_not_auto_press() {
+        for (job, kind) in [
+            (1, PlayerKind::CpuIq0),
+            (1, PlayerKind::Human),
+            (2, PlayerKind::CpuIq10),
+        ] {
+            let mut w = cpu_worm(job, kind);
+            let mut grid = Grid::new();
+            w.spawn(&mut grid, 100.0, 100.0, 0.0);
+            grid.set(105, 100, 1);
+            w.update(&mut grid, 0.1);
+            assert!(!w.alive && !w.fire);
+        }
+    }
+
+    #[test]
+    fn iq10_warper_presses_fire_to_wrap_at_the_edge() {
+        let mut w = cpu_worm(4, PlayerKind::CpuIq10);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 604.0, 100.0, 0.0);
+        w.update(&mut grid, 0.1);
+        assert!(w.alive && w.fire);
+        assert_eq!(w.x, 2.0);
+        assert!((w.mana - (MAX_MANA - 5.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn auto_press_at_the_mana_floor_still_dies() {
+        let mut w = cpu_worm(1, PlayerKind::CpuIq10);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        w.mana = MANA_FLOOR;
+        grid.set(105, 100, 1);
+        w.update(&mut grid, 0.1);
+        assert!(!w.alive);
     }
 
     #[test]

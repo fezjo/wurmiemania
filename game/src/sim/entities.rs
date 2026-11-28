@@ -1023,13 +1023,11 @@ impl Entities {
             let vy = y + radius * angle.sin();
             let slot = used.iter().position(|&u| !u).expect("virus slot checked") as u8;
             used[slot as usize] = true;
-            // `00897ea8:718-763` (job 9) and `:1067-1071` (job 20) call
-            // `Random(200)` twice **inside** the per-virus loop, so every
-            // virus gets its own drift bias. Drawing it once per batch made
-            // the whole swarm move as a rigid group.
+            // Per virus: `Random(5)` interval, then `Random(200)` for x and y
+            // (`00897ea8:700-763` job 9, `1050-1071` job 20).
+            let interval = 0.02 + rng.range(5) as f64 / 100.0;
             let base_vx = rng.range(200) as i32 + (304.0 - x).round_ties_even() as i32 - 100;
             let base_vy = rng.range(200) as i32 + (204.0 - y).round_ties_even() as i32 - 100;
-            let interval = 0.02 + rng.range(5) as f64 / 100.0;
             self.viruses.push(Virus {
                 owner,
                 slot,

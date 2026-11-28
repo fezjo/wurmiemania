@@ -93,6 +93,13 @@ with the decompiled evidence.
     first; the planner treats its own atomic bomb as a hazard. (`12`)
 39. AI commands are produced after the frame's movement, so they take effect one
     frame late, and the stopper alarm `+0xf80` lives for one frame only. (`12`)
+40. The erector wall stamps by linear map index without a per-axis check, so a
+    stamp at `x == 0` writes the last cell of the previous row. (`06`)
+41. Infernal, thicker and erector share one press-sound gate per job across all
+    worms; because it needs a re-arming press, spaced presses alternate between
+    sound and silence. (`06`)
+42. A press at the mana floor edge still plays the thicker/infernal sound even
+    though the same frame's cost ends the effect. (`06`)
 
 If a port change fixes one of these on purpose, record it in
 `15_deviations.md` with the reason.
