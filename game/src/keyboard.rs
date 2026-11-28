@@ -339,31 +339,42 @@ impl KeyboardManager {
                     _ => None,
                 })
                 .collect();
-            if let Ok(entries) = fs::read_dir("/dev/input") {
+            // `/proc/bus/input/devices` names the event node of every input
+            // device and exposes its KEY capability bitmap. Open only nodes
+            // that actually claim A and Left, instead of probing every
+            // `/dev/input/event*` node. Closing an evdev descriptor is far from
+            // free (4..20 ms here), so the old probe-everything scan stalled the
+            // main thread for ~200 ms every two seconds.
+            let mut candidates = keyboard_event_paths().unwrap_or_else(|| {
                 let mut paths = Vec::new();
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    let name = name.to_string_lossy();
-                    if name.starts_with("event") && name[5..].bytes().all(|b| b.is_ascii_digit()) {
-                        paths.push(entry.path());
+                if let Ok(entries) = fs::read_dir("/dev/input") {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        if name.starts_with("event")
+                            && name[5..].bytes().all(|b| b.is_ascii_digit())
+                        {
+                            paths.push(entry.path());
+                        }
                     }
                 }
-                paths.sort();
-                for path in paths {
-                    if open_paths.contains(&path) {
-                        continue;
-                    }
-                    match open_evdev(&path) {
-                        Ok(Some(device)) => {
-                            if evdev_devices.iter().any(|other| other.id == device.id) {
-                                continue;
-                            }
-                            open_paths.push(path);
-                            evdev_devices.push(device);
+                paths
+            });
+            candidates.sort();
+            for path in candidates {
+                if open_paths.contains(&path) {
+                    continue;
+                }
+                match open_evdev(&path) {
+                    Ok(Some(device)) => {
+                        if evdev_devices.iter().any(|other| other.id == device.id) {
+                            continue;
                         }
-                        Ok(None) => {}
-                        Err(_) => denied += 1,
+                        open_paths.push(path);
+                        evdev_devices.push(device);
                     }
+                    Ok(None) => {}
+                    Err(_) => denied += 1,
                 }
             }
         }
@@ -596,6 +607,60 @@ fn is_keyboard(fd: libc::c_int) -> bool {
     }
     let has = |code: u16| bits[(code / 8) as usize] & (1 << (code % 8)) != 0;
     has(KEY_A) && has(KEY_LEFT)
+}
+
+/// Event nodes that advertise both `KEY_A` and `KEY_LEFT` in the kernel's
+/// capability list. Returns `None` when `/proc/bus/input/devices` is not
+/// readable, so the caller can fall back to probing `/dev/input`.
+#[cfg(target_os = "linux")]
+fn keyboard_event_paths() -> Option<Vec<PathBuf>> {
+    let text = std::fs::read_to_string("/proc/bus/input/devices").ok()?;
+    Some(parse_keyboard_event_paths(&text))
+}
+
+/// Parse the `H: Handlers=` and `B: KEY=` lines of `/proc/bus/input/devices`.
+/// The kernel prints bitmap words highest-first, so key bit `n` lives in
+/// `words[words.len() - 1 - n / 64]`.
+#[cfg(target_os = "linux")]
+fn parse_keyboard_event_paths(text: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for block in text.trim().split("\n\n") {
+        let mut handlers = "";
+        let mut key_words: Vec<u64> = Vec::new();
+        for line in block.lines() {
+            if let Some(value) = line.strip_prefix("H: Handlers=") {
+                handlers = value;
+            } else if let Some(value) = line.strip_prefix("B: KEY=") {
+                key_words = value
+                    .split_whitespace()
+                    .map(|word| u64::from_str_radix(word, 16))
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap_or_default();
+            }
+        }
+        if key_words.is_empty()
+            || !key_bit(&key_words, KEY_A)
+            || !key_bit(&key_words, KEY_LEFT)
+        {
+            continue;
+        }
+        for handler in handlers.split_whitespace() {
+            if let Some(number) = handler.strip_prefix("event") {
+                if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+                    out.push(PathBuf::from("/dev/input").join(handler));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn key_bit(words: &[u64], code: u16) -> bool {
+    let Some(index) = words.len().checked_sub(code as usize / 64 + 1) else {
+        return false;
+    };
+    words[index] & (1 << (code % 64)) != 0
 }
 
 #[cfg(target_os = "linux")]
@@ -984,6 +1049,47 @@ mod tests {
         assert_eq!(id, fingerprint("Keyboard", "usb-1/input0", ""));
         assert_ne!(id, fingerprint("Keyboard", "usb-2/input0", ""));
         assert_ne!(fingerprint("", "", ""), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn key_bitmap_uses_kernel_word_order() {
+        // Highest word first: bit 30 is in the second (last) word, bit 105
+        // would be in the first word.
+        let words = [0u64, 1 << 30];
+        assert!(key_bit(&words, 30));
+        assert!(!key_bit(&words, 105));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_input_scan_keeps_only_keyboard_event_nodes() {
+        let text = "\
+I: Bus=0011 Vendor=0001 Product=0001 Version=ab83
+N: Name=\"AT Translated Set 2 keyboard\"
+P: Phys=isa0060/serio0/input0
+S: Sysfs=/devices/platform/i8042/serio0/input/input4
+U: Uniq=
+H: Handlers=sysrq kbd leds event4 rfkill
+B: PROP=0
+B: EV=120013
+B: KEY=6000000000000020 0 0 110500f02100007 ff803078f900d401 feffffdfffcfffff fffffffffffffffe
+
+I: Bus=0018 Vendor=06cb Product=ce07 Version=0100
+N: Name=\"SYNA30AF:00 06CB:CE07 Mouse\"
+P: Phys=i2c-SYNA30AF:00
+S: Sysfs=/devices/platform/AMDI0010:00/i2c-0/i2c-SYNA30AF:00/0018:06CB:CE07.0001/input/input12
+U: Uniq=
+H: Handlers=event9 mouse0
+B: PROP=0
+B: EV=17
+B: KEY=30000 0 0 0 0
+B: REL=3
+";
+        assert_eq!(
+            parse_keyboard_event_paths(text),
+            vec![PathBuf::from("/dev/input/event4")]
+        );
     }
 
     #[cfg(target_os = "linux")]

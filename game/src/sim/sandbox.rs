@@ -7,11 +7,14 @@
 //!   being picked up.
 //! * The controlled worm's job can be changed live, mana is infinite by
 //!   default, dead worms respawn, and the round never ends.
+//! * The controlled worm, the other worms, or everybody can be sped up and
+//!   slowed down with constant debug keys (never the player's own bindings).
 //!
 //! Everything here is opt-in (`Game::start_sandbox`); normal matches are
 //! untouched.
 
 use crate::sim::bonus::{BonusPhase, BonusType};
+use crate::sim::grid::EMPTY;
 use crate::sim::settings::{Job, PlayerKind, PlayerSetup, Settings, MAX_PLAYERS};
 use crate::sim::worm::MAX_MANA;
 use crate::sim::{Game, MatchMode, Phase};
@@ -22,6 +25,24 @@ pub const SANDBOX_WORMS: usize = 4;
 const BONUS_RESPAWN: f64 = 1.0;
 /// Seconds a dead worm waits before respawning.
 const WORM_RESPAWN: f64 = 1.5;
+/// Trail radius cleared around a worm that respawns in place.
+const RESPAWN_CLEAR_RADIUS: i32 = 8;
+/// One press of a speed key changes the movement multiplier by this much.
+const SPEED_STEP: f64 = 0.25;
+/// Movement multiplier bounds for the sandbox speed keys.
+const SPEED_MIN: f64 = 0.25;
+const SPEED_MAX: f64 = 4.0;
+
+/// Which worms a sandbox speed key adjusts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxSpeedTarget {
+    /// The currently controlled worm.
+    SelfWorm,
+    /// Every worm except the controlled one.
+    Others,
+    /// Both groups at once.
+    All,
+}
 
 /// Display names for jobs `1..=20` (index = code - 1).
 pub const JOB_NAMES: [&str; 20] = [
@@ -88,6 +109,10 @@ pub struct Sandbox {
     /// When true every worm moves (CPU input is still idle).
     pub all_move: bool,
     pub infinite_mana: bool,
+    /// Movement multiplier for the controlled worm (`1.0` = normal).
+    pub speed_self: f64,
+    /// Movement multiplier for every other worm (`1.0` = normal).
+    pub speed_others: f64,
     /// Seconds since each bonus was collected (or `None` while on the field).
     bonus_wait: [Option<f64>; 11],
     /// Seconds each worm has been dead.
@@ -121,6 +146,8 @@ impl Game {
             controlled: 0,
             all_move: false,
             infinite_mana: true,
+            speed_self: 1.0,
+            speed_others: 1.0,
             bonus_wait: [None; 11],
             dead_for: [0.0; MAX_PLAYERS],
         });
@@ -156,6 +183,37 @@ impl Game {
         self.cue("menuclick.mp3");
     }
 
+    /// Adjust the sandbox movement speed by one step. Only the sign of
+    /// `direction` matters: negative slows down, positive speeds up. The
+    /// multiplier is relative to the game's configured speed; jobs and bonus
+    /// effects still multiply it.
+    pub fn sandbox_adjust_speed(&mut self, target: SandboxSpeedTarget, direction: i32) {
+        if direction == 0 {
+            return;
+        }
+        let Some(sb) = &mut self.sandbox else { return };
+        let delta = if direction < 0 { -SPEED_STEP } else { SPEED_STEP };
+        let mut changed = false;
+        let mut adjust = |scale: &mut f64| {
+            let next = (*scale + delta).clamp(SPEED_MIN, SPEED_MAX);
+            if next != *scale {
+                *scale = next;
+                changed = true;
+            }
+        };
+        match target {
+            SandboxSpeedTarget::SelfWorm => adjust(&mut sb.speed_self),
+            SandboxSpeedTarget::Others => adjust(&mut sb.speed_others),
+            SandboxSpeedTarget::All => {
+                adjust(&mut sb.speed_self);
+                adjust(&mut sb.speed_others);
+            }
+        }
+        if changed {
+            self.cue("menuclick.mp3");
+        }
+    }
+
     pub fn sandbox_toggle_all_move(&mut self) {
         if let Some(sb) = &mut self.sandbox {
             sb.all_move = !sb.all_move;
@@ -166,6 +224,29 @@ impl Game {
         if let Some(sb) = &mut self.sandbox {
             sb.infinite_mana = !sb.infinite_mana;
         }
+    }
+
+    /// Respawn the controlled worm at its current coordinates, clearing a
+    /// small trail disc around it so it does not die on the old trail.
+    pub fn sandbox_respawn_here(&mut self) {
+        let Some(controlled) = self.sandbox.as_ref().map(|sb| sb.controlled) else {
+            return;
+        };
+        let worm = &self.worms[controlled];
+        let (x, y, heading) = (worm.x, worm.y, worm.heading);
+        let (job, team) = (worm.job, worm.team);
+        let cx = x.round_ties_even() as i32;
+        let cy = y.round_ties_even() as i32;
+        self.grid.disc(cx, cy, RESPAWN_CLEAR_RADIUS, EMPTY);
+        let worm = &mut self.worms[controlled];
+        worm.spawn(&mut self.grid, x, y, heading);
+        worm.job = job;
+        worm.team = team;
+        worm.speed = self.speed;
+        if let Some(sb) = &mut self.sandbox {
+            sb.dead_for[controlled] = 0.0;
+        }
+        self.cue_at("teleport.mp3", x);
     }
 
     /// Wipe the field and respawn every worm (jobs are kept).
@@ -371,6 +452,68 @@ mod tests {
         assert_eq!(g.worms[0].job as u8, 20);
         assert_eq!(g.settings.players[0].job, 20);
         assert_eq!(job_name(g.worms[0].job), "Virus controller");
+    }
+
+    #[test]
+    fn speed_keys_adjust_self_others_and_all_independently() {
+        let mut g = game();
+        let sb = |g: &Game| g.sandbox.as_ref().unwrap().clone();
+
+        g.sandbox_adjust_speed(SandboxSpeedTarget::SelfWorm, 1);
+        assert_eq!(sb(&g).speed_self, 1.25);
+        assert_eq!(sb(&g).speed_others, 1.0);
+
+        g.sandbox_adjust_speed(SandboxSpeedTarget::Others, -1);
+        assert_eq!(sb(&g).speed_self, 1.25);
+        assert_eq!(sb(&g).speed_others, 0.75);
+
+        g.sandbox_adjust_speed(SandboxSpeedTarget::All, 1);
+        g.sandbox_adjust_speed(SandboxSpeedTarget::All, 1);
+        assert_eq!(sb(&g).speed_self, 1.75);
+        assert_eq!(sb(&g).speed_others, 1.25);
+
+        // Clamp at both ends instead of growing without bound.
+        for _ in 0..40 {
+            g.sandbox_adjust_speed(SandboxSpeedTarget::All, 1);
+        }
+        assert_eq!(sb(&g).speed_self, SPEED_MAX);
+        assert_eq!(sb(&g).speed_others, SPEED_MAX);
+        for _ in 0..40 {
+            g.sandbox_adjust_speed(SandboxSpeedTarget::All, -1);
+        }
+        assert_eq!(sb(&g).speed_self, SPEED_MIN);
+        assert_eq!(sb(&g).speed_others, SPEED_MIN);
+    }
+
+    #[test]
+    fn speed_keys_scale_the_selected_group_in_the_simulation() {
+        let mut g = game();
+        let input = InputSnapshot::default();
+        g.sandbox_adjust_speed(SandboxSpeedTarget::SelfWorm, 1);
+        g.sandbox_adjust_speed(SandboxSpeedTarget::Others, -1);
+        g.update(1.0 / 60.0, &input);
+        assert!((g.worms[0].speed - g.speed * 1.25).abs() < 1e-9);
+        assert!((g.worms[1].speed - g.speed * 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn respawn_here_keeps_position_and_clears_the_surrounding_trail() {
+        let mut g = game();
+        g.worms[0].x = 300.0;
+        g.worms[0].y = 200.0;
+        g.worms[0].prev_x = 300.0;
+        g.worms[0].prev_y = 200.0;
+        g.worms[0].heading = 45.0;
+        // Another worm's trail surrounds the head.
+        g.grid.disc(300, 200, RESPAWN_CLEAR_RADIUS + 4, 1);
+
+        g.sandbox_respawn_here();
+
+        assert_eq!((g.worms[0].x, g.worms[0].y), (300.0, 200.0));
+        assert_eq!(g.worms[0].heading, 45.0);
+        assert!(g.worms[0].active && g.worms[0].alive);
+        assert!(g.grid.is_empty(306, 200), "nearby trail was not cleared");
+        assert_eq!(g.grid.get(300, 200), 0, "respawn should paint its own head");
     }
 
     #[test]

@@ -597,8 +597,17 @@ impl Game {
                 continue;
             }
             let setup = self.settings.players[i];
+            // Sandbox speed keys scale movement per group; normal matches use
+            // the configured global speed unchanged.
+            let sandbox_scale = self.sandbox.as_ref().map_or(1.0, |sb| {
+                if sb.controlled == i {
+                    sb.speed_self
+                } else {
+                    sb.speed_others
+                }
+            });
             let w = &mut self.worms[i];
-            w.speed = self.speed;
+            w.speed = self.speed * sandbox_scale;
             if let Some(sb) = &self.sandbox {
                 // Sandbox: only the controlled worm listens, using player 1's
                 // keys; the rest idle.

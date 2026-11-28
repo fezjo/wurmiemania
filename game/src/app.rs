@@ -23,6 +23,7 @@ use crate::keymap;
 use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
 use crate::previews::PreviewAssets;
 use crate::render::GameView;
+use crate::sim::sandbox::SandboxSpeedTarget;
 use crate::sim::settings::{
     self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
 };
@@ -111,6 +112,22 @@ pub struct App {
 
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
 
+// Fixed Windows virtual-key codes for the sandbox debug hotkeys. Letters and
+// digits map to their ASCII values; Tab and Escape use the Windows codes.
+const VK_TAB: u8 = 9;
+const VK_Q: u8 = b'Q';
+const VK_E: u8 = b'E';
+const VK_M: u8 = b'M';
+const VK_F: u8 = b'F';
+const VK_R: u8 = b'R';
+const VK_T: u8 = b'T';
+const VK_1: u8 = b'1';
+const VK_2: u8 = b'2';
+const VK_3: u8 = b'3';
+const VK_4: u8 = b'4';
+const VK_5: u8 = b'5';
+const VK_6: u8 = b'6';
+
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
     /// `main.rs`; see `WURMIEMANIA_SCREENSHOT`).
@@ -128,28 +145,55 @@ impl App {
         self.start_match_music();
     }
 
-    /// Sandbox hotkeys: Tab worm, Q/E job, M mana, F all-move, R reset.
+    /// Sandbox hotkeys: Tab worm, Q/E job, M mana, F all-move, R reset,
+    /// T respawn in place.
+    ///
+    /// The six speed keys are constant debug bindings on the number row, not
+    /// player 1's configured controls: 1/2 self, 3/4 others, 5/6 all.
     fn sandbox_keys(&mut self) {
         if !self.game.in_sandbox() {
             return;
         }
-        if self.snap.key_pressed(9) {
+        if self.snap.key_pressed(VK_TAB) {
             self.game.sandbox_next_worm();
         }
-        if self.snap.key_pressed(81) {
+        if self.snap.key_pressed(VK_Q) {
             self.game.sandbox_cycle_job(-1);
         }
-        if self.snap.key_pressed(69) {
+        if self.snap.key_pressed(VK_E) {
             self.game.sandbox_cycle_job(1);
         }
-        if self.snap.key_pressed(77) {
+        if self.snap.key_pressed(VK_M) {
             self.game.sandbox_toggle_mana();
         }
-        if self.snap.key_pressed(70) {
+        if self.snap.key_pressed(VK_F) {
             self.game.sandbox_toggle_all_move();
         }
-        if self.snap.key_pressed(82) {
+        if self.snap.key_pressed(VK_R) {
             self.game.sandbox_reset();
+        }
+        if self.snap.key_pressed(VK_T) {
+            self.game.sandbox_respawn_here();
+        }
+        if self.snap.key_pressed(VK_1) {
+            self.game
+                .sandbox_adjust_speed(SandboxSpeedTarget::SelfWorm, -1);
+        }
+        if self.snap.key_pressed(VK_2) {
+            self.game
+                .sandbox_adjust_speed(SandboxSpeedTarget::SelfWorm, 1);
+        }
+        if self.snap.key_pressed(VK_3) {
+            self.game.sandbox_adjust_speed(SandboxSpeedTarget::Others, -1);
+        }
+        if self.snap.key_pressed(VK_4) {
+            self.game.sandbox_adjust_speed(SandboxSpeedTarget::Others, 1);
+        }
+        if self.snap.key_pressed(VK_5) {
+            self.game.sandbox_adjust_speed(SandboxSpeedTarget::All, -1);
+        }
+        if self.snap.key_pressed(VK_6) {
+            self.game.sandbox_adjust_speed(SandboxSpeedTarget::All, 1);
         }
     }
 
@@ -165,13 +209,16 @@ impl App {
             ui::YELLOW,
         );
         let top = config::PLAYFIELD_Y + config::PLAYFIELD_DRAW_HEIGHT - 44.0;
+        // Stop one pixel short of the bottom edge so the white playfield border
+        // stays visible below the status panel.
         draw_rectangle(
             config::PLAYFIELD_X,
             top,
             config::PLAYFIELD_DRAW_WIDTH,
-            44.0,
+            43.0,
             Color::new(0.0, 0.0, 0.0, 0.55),
         );
+        let pct = |scale: f64| (scale * 100.0).round() as i32;
         let line1 = format!(
             "SANDBOX  WORM {}/{}  JOB {} - {}   MANA {}  OTHERS {}",
             sb.controlled + 1,
@@ -181,10 +228,16 @@ impl App {
             if sb.infinite_mana { "INF" } else { "NORMAL" },
             if sb.all_move { "MOVE" } else { "FROZEN" },
         );
-        let line2 = "TAB WORM   Q/E JOB   M MANA   F OTHERS MOVE   R RESET   ESC ESC EXIT";
+        let line2 = "TAB WORM  Q/E JOB  M MANA  F OTHERS MOVE  R RESET  T RESPAWN  ESC ESC EXIT";
+        let line3 = format!(
+            "SPEED: SELF {}%   OTHERS {}%   1/2 SELF  3/4 OTHERS  5/6 ALL",
+            pct(sb.speed_self),
+            pct(sb.speed_others),
+        );
         let x = config::PLAYFIELD_X + 6.0;
-        self.font.draw_text_dyn(&line1, x, top + 4.0, 0.5, ui::YELLOW);
-        self.font.draw_text_dyn(line2, x, top + 24.0, 0.45, WHITE);
+        self.font.draw_text_dyn(&line1, x, top + 2.0, 0.5, ui::YELLOW);
+        self.font.draw_text_dyn(line2, x, top + 18.0, 0.42, WHITE);
+        self.font.draw_text_dyn(&line3, x, top + 32.0, 0.4, WHITE);
     }
 
     pub fn new(config_path: Option<std::path::PathBuf>) -> Result<Self> {
