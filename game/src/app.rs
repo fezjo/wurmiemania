@@ -28,7 +28,7 @@ use crate::previews::PreviewAssets;
 use crate::render::GameView;
 use crate::sim::sandbox::SandboxSpeedTarget;
 use crate::sim::settings::{
-    self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
+    self, Job, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
 };
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
 use crate::ui::{self, KeySlot, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
@@ -45,6 +45,7 @@ enum Screen {
 /// them as ordinary menu items, so they use the same hover animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ResultButton {
+    Setup,
     MainMenu,
     ExitProgram,
 }
@@ -75,6 +76,11 @@ pub struct App {
     setup: SetupScreen,
     modal: Option<ui::Modal>,
     /// Setup rebind chain: left, then fire, then right, without reopening.
+    /// Where Setup returns to: the main menu, or the round-over screen when
+    /// it was opened between rounds.
+    setup_return: Screen,
+    /// Player setups when Setup was opened between rounds, to find the edits.
+    setup_snapshot: [PlayerSetup; MAX_PLAYERS],
     quick_bind: bool,
     quick_bind_device: Option<u32>,
 
@@ -363,6 +369,8 @@ impl App {
             marquee: Marquee::new(),
             setup: SetupScreen::new(),
             modal: None,
+            setup_return: Screen::MainMenu,
+            setup_snapshot: Settings::default().players,
             quick_bind: false,
             quick_bind_device: None,
             screen: Screen::MainMenu,
@@ -476,6 +484,35 @@ impl App {
     }
 
     /// Entering state `0x28` rebuilds the menu and restarts the marquee.
+    /// Open Setup from the round-over screen. Edits apply next round.
+    fn open_setup_between_rounds(&mut self) {
+        self.setup_return = Screen::Match;
+        self.setup_snapshot = self.settings.players;
+        self.screen = Screen::Setup;
+        self.modal = None;
+        self.sound("menuclick.mp3");
+    }
+
+    /// Leave Setup for wherever it was opened from.
+    fn leave_setup(&mut self) {
+        self.save_settings();
+        if self.setup_return == Screen::Match {
+            let changed: Vec<(usize, PlayerSetup)> = self
+                .settings
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(i, player)| **player != self.setup_snapshot[*i])
+                .map(|(i, player)| (i, *player))
+                .collect();
+            self.game.adopt_players(&changed);
+            self.screen = Screen::Match;
+        } else {
+            self.enter_main_menu();
+        }
+        self.sound("menuclick.mp3");
+    }
+
     fn enter_main_menu(&mut self) {
         self.screen = Screen::MainMenu;
         self.marquee = Marquee::new();
@@ -587,6 +624,7 @@ impl App {
                     settings::load_user_or_shipped_with(Some(&self.config_path));
                 self.apply_volume();
                 self.keyboards.rescan();
+                self.setup_return = Screen::MainMenu;
                 self.screen = Screen::Setup;
             }
             Some(MenuAction::About) => {
@@ -705,9 +743,7 @@ impl App {
         }
 
         if self.snap.key_pressed(27) {
-            self.save_settings();
-            self.enter_main_menu();
-            self.sound("menuclick.mp3");
+            self.leave_setup();
             return;
         }
 
@@ -728,9 +764,7 @@ impl App {
         }
         match hit {
             SetupHit::Back => {
-                self.save_settings();
-                self.enter_main_menu();
-                self.sound("menuclick.mp3");
+                self.leave_setup();
                 return;
             }
             SetupHit::AllActive
@@ -935,9 +969,17 @@ impl App {
             ),
             _ => ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
         };
+        let setup_rect = (350.0, 328.0, 56.0 * 1.1, 19.0 * 1.1);
+        let setup_hovered = self.game.phase == Phase::RoundOver
+            && hit_rect(
+                setup_rect.0, setup_rect.1, setup_rect.2, setup_rect.3,
+                self.mouse_x, self.mouse_y,
+            );
         let result_hover = match self.game.phase {
             Phase::RoundOver | Phase::MatchOver => {
-                if hit_rect(
+                if setup_hovered {
+                    Some(ResultButton::Setup)
+                } else if hit_rect(
                     menu_rect.0, menu_rect.1, menu_rect.2, menu_rect.3,
                     self.mouse_x, self.mouse_y,
                 ) {
@@ -954,6 +996,14 @@ impl App {
             _ => None,
         };
         self.result_anim.update(result_hover, dt as f32);
+
+        if self.game.phase == Phase::RoundOver
+            && (self.snap.key_pressed(113) || (self.clicked && setup_hovered))
+        {
+            // F2 or the Setup button: change players and keys between rounds.
+            self.open_setup_between_rounds();
+            return;
+        }
 
         if self.clicked {
             if self.game.phase != Phase::RoundOver && self.game.phase != Phase::MatchOver {
@@ -1671,6 +1721,16 @@ impl App {
             }
         }
         let base = 1.1;
+        ui::label_scaled_from_centre(
+            &self.font,
+            &self.sizes,
+            "set_up",
+            350.0,
+            330.0,
+            base,
+            base * self.result_anim.get(ResultButton::Setup),
+            WHITE,
+        );
         ui::label_scaled_from_centre(
             &self.font,
             &self.sizes,

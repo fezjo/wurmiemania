@@ -265,6 +265,15 @@ impl Game {
         self.remaining_games = self.settings.game_count();
     }
 
+    /// Take over edited player setups between rounds. Only the listed players
+    /// change, so already rolled random jobs of everyone else are kept. The
+    /// new roster applies from the next `start_round`; scores are untouched.
+    pub fn adopt_players(&mut self, changed: &[(usize, settings::PlayerSetup)]) {
+        for &(index, setup) in changed {
+            self.settings.players[index] = setup;
+        }
+    }
+
     pub fn active_indices(&self) -> Vec<usize> {
         self.settings
             .players
@@ -845,6 +854,17 @@ mod tests {
     #![allow(clippy::field_reassign_with_default)]
     use super::*;
     use crate::sim::settings::Settings;
+
+    #[test]
+    fn adopt_players_changes_only_listed_players() {
+        let mut game = Game::new(Settings::default());
+        game.settings.players[5].job = 7; // a rolled random job
+        let mut edited = game.settings.players[3];
+        edited.key_left = 99;
+        game.adopt_players(&[(3, edited)]);
+        assert_eq!(game.settings.players[3].key_left, 99);
+        assert_eq!(game.settings.players[5].job, 7);
+    }
 
     #[test]
     fn match_starts_with_two_active_worms() {
