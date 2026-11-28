@@ -2030,6 +2030,11 @@ pub fn about(font: &Font, sizes: &LabelSizes) {
     if !font.draw_label_sized("about_pic", 64.0, 30.0, 512.0, 336.0, WHITE) {
         label(font, sizes, "about", 280.0, 180.0, 2.0, MENU_COLOR);
     }
+    // Port-only credit line, centred under the picture.
+    let text = "fezjo has the right to be player 1 (green)";
+    let scale = 0.8;
+    let width = font.measure_text_dyn(text, scale);
+    font.draw_text_dyn(text, 320.0 - width / 2.0, 380.0, scale, Color::new(0.35, 0.9, 0.47, 1.0));
 }
 
 #[cfg(test)]
