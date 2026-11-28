@@ -250,6 +250,17 @@ impl PlayerSetup {
         self.reserved[4] = u8::from(gamepad);
     }
 
+    /// One-byte tag of the assigned device's name, in reserved byte 5. It lets
+    /// the assignment follow the same keyboard model to a new USB port, whose
+    /// fingerprint differs. Zero means unknown.
+    pub fn device_name_tag(&self) -> u8 {
+        self.reserved[5]
+    }
+
+    pub fn set_device_name_tag(&mut self, tag: u8) {
+        self.reserved[5] = tag;
+    }
+
     fn decode(record: &[u8]) -> Self {
         Self {
             kind: PlayerKind::from_u8(record[0]),

@@ -179,6 +179,12 @@ impl App {
             KeySlot::Fire => setup.key_fire = captured.code,
         }
         setup.set_input_is_gamepad(captured.kind == DeviceKind::Gamepad);
+        let tag = self
+            .keyboards
+            .device(captured.device)
+            .map_or(0, |device| crate::keyboard::name_tag(&device.name));
+        let setup = &mut self.settings.players[player];
+        setup.set_device_name_tag(tag);
         setup.set_keyboard_id(if per_keyboard || captured.kind == DeviceKind::Gamepad {
             captured.device
         } else {
@@ -404,6 +410,9 @@ impl App {
         let dt = get_frame_time().min(0.05) as f64;
         self.update_music(dt);
         self.snap = keymap::poll_macroquad_snapshot();
+        if self.keyboards.reclaim(&mut self.settings) {
+            self.save_settings();
+        }
         self.keyboards.poll(&mut self.snap, &self.settings);
         (self.mouse_x, self.mouse_y) = logical_mouse();
         self.snap.mouse_x = self.mouse_x;

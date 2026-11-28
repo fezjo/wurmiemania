@@ -614,6 +614,42 @@ impl KeyboardManager {
         }
     }
 
+    /// Re-attach players whose device went away to a lookalike that appeared
+    /// in its place, typically the same keyboard replugged into another USB
+    /// port. A player is moved only when exactly one unassigned device of the
+    /// same kind and name tag is present, so identical spare keyboards are
+    /// never guessed between. Returns whether any assignment changed.
+    pub fn reclaim(&self, settings: &mut Settings) -> bool {
+        let mut used: Vec<u32> = settings
+            .players
+            .iter()
+            .map(|player| player.keyboard_id())
+            .filter(|&id| id != 0)
+            .collect();
+        let mut changed = false;
+        for player in settings.players.iter_mut() {
+            let id = player.keyboard_id();
+            let tag = player.device_name_tag();
+            if id == 0 || tag == 0 || self.device(id).is_some() {
+                continue;
+            }
+            let kind = if player.input_is_gamepad() {
+                DeviceKind::Gamepad
+            } else {
+                DeviceKind::Keyboard
+            };
+            let mut candidates = self.devices.iter().filter(|device| {
+                device.kind == kind && !used.contains(&device.id) && name_tag(&device.name) == tag
+            });
+            if let (Some(device), None) = (candidates.next(), candidates.next()) {
+                used.push(device.id);
+                player.set_keyboard_id(device.id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn rescan(&mut self) {
         self.last_scan = Instant::now();
         if !self.enabled {
@@ -1142,7 +1178,22 @@ fn open_evdev(path: &std::path::Path) -> std::io::Result<Option<KeyboardDevice>>
     }))
 }
 
+/// One-byte tag of a device name, never zero. See
+/// [`crate::sim::settings::PlayerSetup::device_name_tag`].
+pub fn name_tag(name: &str) -> u8 {
+    let hash = fingerprint(name, "", "");
+    let tag = (hash ^ (hash >> 8) ^ (hash >> 16) ^ (hash >> 24)) as u8;
+    if tag == 0 {
+        1
+    } else {
+        tag
+    }
+}
+
 fn fingerprint(name: &str, phys: &str, uniq: &str) -> u32 {
+    // A serial number identifies the unit wherever it is plugged in, so the
+    // USB port path would only make the id change on replug.
+    let phys = if uniq.is_empty() { phys } else { "" };
     let mut hash = 0x811c_9dc5_u32;
     for byte in name
         .bytes()
@@ -1630,6 +1681,63 @@ B: REL=3
         assert!(!keys[65]);
         apply_event(&mut keys, &mut pressed, 0x02, 30, 1); // EV_REL
         assert!(!keys[65]);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn named(id: u32, name: &str) -> KeyboardDevice {
+        KeyboardDevice {
+            id,
+            name: name.to_string(),
+            kind: DeviceKind::Keyboard,
+            keys: [false; 256],
+            pressed: [false; 256],
+            gamepad: None,
+            source: DeviceSource::Xi2 { xid: -1 },
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn serial_makes_the_id_port_independent() {
+        assert_eq!(
+            fingerprint("Kbd", "usb-1/input0", "SN1"),
+            fingerprint("Kbd", "usb-2/input0", "SN1")
+        );
+        assert_ne!(
+            fingerprint("Kbd", "usb-1/input0", "SN1"),
+            fingerprint("Kbd", "usb-1/input0", "SN2")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replugged_keyboard_reclaims_its_player() {
+        let mut manager = KeyboardManager::empty(true);
+        manager.devices.push(named(20, "Acme Keyboard")); // new id after replug
+        manager.devices.push(named(30, "Other Pad"));
+        let mut settings = Settings::default();
+        settings.players[0].set_keyboard_id(10); // gone
+        settings.players[0].set_device_name_tag(name_tag("Acme Keyboard"));
+        assert!(manager.reclaim(&mut settings));
+        assert_eq!(settings.players[0].keyboard_id(), 20);
+        assert!(!manager.reclaim(&mut settings), "second pass is a no-op");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reclaim_does_not_guess_between_identical_spares() {
+        let mut manager = KeyboardManager::empty(true);
+        manager.devices.push(named(20, "Acme Keyboard"));
+        manager.devices.push(named(21, "Acme Keyboard"));
+        let mut settings = Settings::default();
+        settings.players[0].set_keyboard_id(10);
+        settings.players[0].set_device_name_tag(name_tag("Acme Keyboard"));
+        assert!(!manager.reclaim(&mut settings));
+        assert_eq!(settings.players[0].keyboard_id(), 10);
+        // A device another player already owns is not a candidate either.
+        manager.devices.pop();
+        settings.players[1].set_keyboard_id(20);
+        assert!(!manager.reclaim(&mut settings));
     }
 
     #[cfg(target_os = "linux")]
