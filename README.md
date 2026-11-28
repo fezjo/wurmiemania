@@ -44,16 +44,25 @@ assigns that player to that gamepad.
 Quick bind: click a player's **Left** cell and press left, fire, right in one
 go, all on the same keyboard. Clicking Right or Fire rebinds just that key.
 
-Auto-join (Linux, per-keyboard input): press **F3** in Setup, then everybody
-presses their three keys a few times on their own keyboard. Each keyboard
-becomes a row; left/right/fire are deduced (arrow keys, or by position on the
-keyboard, with the middle key as fire). Move rows with `^` / `v` to choose
-player colours (row 1 is player 1, green), drop stray rows with `x`, then
-Apply.
+Auto-join (Linux, per-keyboard input): click *Auto-join keyboards* in Setup (or press **F3**), then everybody
+presses their three keys a few times, also when several people share one
+keyboard. Per keyboard the pressed keys are split into groups of three that sit
+together on a QWERTY keyboard (horizontal `A S D`, vertical `Q A Z` or
+`NUM9 NUM6 NUM3`, diagonal `NUM1 NUM5 NUM9`, bent `M , L`, or arrows plus
+space), up to a whole team on one keyboard. The middle key is fire. If the
+presses go round clearly (`W E Q W E Q` means `Q W E`), that decides left and
+right. Otherwise a horizontal or diagonal group is left = leftmost, and a
+vertical group turns differently on the two halves of the keyboard (`Q A Z`
+on the left, `' [ -` on the right). `<>` swaps a row. Move rows with `^` / `v` to choose player colours (row 1 is
+player 1, green), drop stray rows with `x`, then Apply.
 
-Between rounds, **F2** or the *Set up* button on the round-over screen opens
-Setup. Added, removed and rebound players apply from the next round; scores
-are kept. A keyboard that is unplugged and replugged is re-attached to its
+Moving a player to another keyboard: click the player's colour square in Setup
+and press any key on the new keyboard; the keys stay the same.
+
+Setup is also available during play: **F2**, the *Set up* button on the
+round-over screen, or the *Setup* button on the Esc pause overlay. New keys and
+keyboards apply at once; added, removed and re-teamed players apply from the
+next round. Scores are kept. A keyboard that is unplugged and replugged is re-attached to its
 player (by serial number, or by name when exactly one lookalike appears).
 
 More players and rebinding are in Setup.

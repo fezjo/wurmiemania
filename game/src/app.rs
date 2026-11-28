@@ -146,7 +146,7 @@ impl App {
     /// Screenshot hook: the join screen with two ready rows and one pending.
     pub fn debug_open_join(&mut self) {
         let mut session = crate::join::JoinSession::new();
-        for (id, keys) in [(1u32, [65u8, 83, 68]), (2, [37, 32, 39])] {
+        for (id, keys) in [(1u32, [65u8, 83, 68]), (1, [105, 102, 99]), (2, [37, 32, 39])] {
             for _ in 0..3 {
                 for key in keys {
                     session.record(id, "Acme USB Keyboard", DeviceKind::Keyboard, key);
@@ -552,6 +552,17 @@ impl App {
     }
 
     /// Entering state `0x28` rebuilds the menu and restarts the marquee.
+    /// Open the auto-join screen (F3 or the Setup button).
+    fn open_join(&mut self) {
+        if self.keyboards.available() {
+            self.join = Some(crate::join::JoinSession::new());
+            self.screen = Screen::Join;
+            self.sound("menuclick.mp3");
+        } else {
+            self.sound("off.mp3");
+        }
+    }
+
     fn tick_join(&mut self) {
         let Some(session) = self.join.as_mut() else {
             self.screen = Screen::Setup;
@@ -587,6 +598,11 @@ impl App {
                 self.sound("menuclick.mp3");
                 return;
             }
+            if hit_rect(JOIN_FLIP_X, y, 20.0, 18.0, mx, my) {
+                session.flip(row);
+                self.sound("menuclick.mp3");
+                return;
+            }
             if hit_rect(JOIN_REMOVE_X, y, 20.0, 18.0, mx, my) {
                 session.remove(row);
                 self.sound("menuclick.mp3");
@@ -609,25 +625,22 @@ impl App {
         let Some(session) = self.join.take() else {
             return;
         };
-        let ready: Vec<_> = session
-            .rows()
-            .iter()
-            .filter_map(|trace| trace.controls().map(|controls| (trace, controls)))
-            .collect();
+        let ready: Vec<_> = session.rows().to_vec();
         if ready.is_empty() {
             self.join = Some(session);
             self.sound("off.mp3");
             return;
         }
-        for (slot, (trace, (left, right, fire))) in ready.iter().enumerate() {
+        for (slot, row) in ready.iter().enumerate() {
+            let (left, right, fire) = row.controls();
             let player = &mut self.settings.players[slot];
             player.kind = PlayerKind::Human;
-            player.key_left = *left;
-            player.key_right = *right;
-            player.key_fire = *fire;
-            player.set_input_is_gamepad(trace.kind == DeviceKind::Gamepad);
-            player.set_keyboard_id(trace.id);
-            player.set_device_name_tag(crate::keyboard::name_tag(&trace.name));
+            player.key_left = left;
+            player.key_right = right;
+            player.key_fire = fire;
+            player.set_input_is_gamepad(row.kind == DeviceKind::Gamepad);
+            player.set_keyboard_id(row.device);
+            player.set_device_name_tag(crate::keyboard::name_tag(&row.name));
         }
         for player in self.settings.players.iter_mut().skip(ready.len()) {
             if player.kind == PlayerKind::Human {
@@ -918,17 +931,22 @@ impl App {
         // F3: everybody presses their three keys and the game deduces the
         // setup.
         if self.snap.key_pressed(114) {
-            if self.keyboards.available() {
-                self.join = Some(crate::join::JoinSession::new());
-                self.screen = Screen::Join;
-                self.sound("menuclick.mp3");
-            } else {
-                self.sound("off.mp3");
-            }
+            self.open_join();
             return;
         }
 
         if !self.clicked {
+            return;
+        }
+        if hit_rect(
+            SETUP_JOIN.0,
+            SETUP_JOIN.1,
+            SETUP_JOIN.2,
+            SETUP_JOIN.3,
+            self.mouse_x,
+            self.mouse_y,
+        ) {
+            self.open_join();
             return;
         }
         let Some(hit) = self.setup.click() else {
@@ -1255,13 +1273,14 @@ impl App {
                 }
                 if self.modal.is_none() {
                     // Port-only hint for the auto-join shortcut.
-                    self.font.draw_text_dyn(
-                        "F3: auto-join keyboards",
-                        440.0,
-                        10.0,
-                        0.6,
-                        Color::new(0.6, 0.6, 0.6, 1.0),
-                    );
+                    let (x, y, w, h) = SETUP_JOIN;
+                    let hovered = hit_rect(x, y, w, h, self.mouse_x, self.mouse_y);
+                    let color = if hovered { ui::YELLOW } else { WHITE };
+                    draw_rectangle_lines(x, y, w, h, 1.0, color);
+                    let text = "Auto-join keyboards (F3)";
+                    let tw = self.font.measure_text_dyn(text, 0.6);
+                    self.font
+                        .draw_text_dyn(text, x + (w - tw) * 0.5, y + 4.0, 0.6, color);
                 }
                 if let Some(modal) = &self.modal {
                     ui::draw_modal(
@@ -1781,7 +1800,7 @@ impl App {
         let grey = Color::new(0.6, 0.6, 0.6, 1.0);
         font.draw_text_dyn("Auto-join", 20.0, 8.0, 1.0, white);
         font.draw_text_dyn(
-            "Everybody: press your left, fire and right keys a few times on your own keyboard.",
+            "Everybody: press your left, fire and right keys a few times, also when sharing a keyboard.",
             20.0,
             32.0,
             0.5,
@@ -1804,21 +1823,34 @@ impl App {
                 name = name.chars().take(21).collect::<String>() + "…";
             }
             font.draw_text_dyn(&name, 76.0, y + 2.0, 0.5, grey);
-            let text = match trace.controls() {
-                Some((left, right, fire)) => format!(
-                    "{}  {}  {}",
-                    crate::join::control_name(trace.kind, left),
-                    crate::join::control_name(trace.kind, fire),
-                    crate::join::control_name(trace.kind, right),
-                ),
-                None => format!("keep pressing… {}/3 keys", trace.progress()),
-            };
-            let text_color = if trace.controls().is_some() { white } else { grey };
-            font.draw_text_dyn(&text, 290.0, y + 2.0, 0.6, text_color);
-            for (x, label) in [(JOIN_UP_X, "^"), (JOIN_DOWN_X, "v"), (JOIN_REMOVE_X, "x")] {
+            let (left, right, fire) = trace.controls();
+            let text = format!(
+                "{}  {}  {}",
+                crate::join::control_name(trace.kind, left),
+                crate::join::control_name(trace.kind, fire),
+                crate::join::control_name(trace.kind, right),
+            );
+            font.draw_text_dyn(&text, 290.0, y + 2.0, 0.6, white);
+            for (x, label) in [
+                (JOIN_UP_X, "^"),
+                (JOIN_DOWN_X, "v"),
+                (JOIN_FLIP_X, "<>"),
+                (JOIN_REMOVE_X, "x"),
+            ] {
                 draw_rectangle_lines(x, y, 20.0, 18.0, 1.0, grey);
-                font.draw_text_dyn(label, x + 6.0, y + 2.0, 0.6, white);
+                font.draw_text_dyn(label, x + 4.0, y + 2.0, 0.6, white);
             }
+        }
+        let mut y = JOIN_ROW_Y + JOIN_ROW_H * session.rows().len() as f32 + 6.0;
+        for trace in session.pending() {
+            font.draw_text_dyn(
+                &format!("{}: keep pressing… {}/3 keys", trace.name, trace.progress()),
+                76.0,
+                y,
+                0.5,
+                grey,
+            );
+            y += 18.0;
         }
         let ready = session.ready_count();
         for (rect, label, enabled) in [
@@ -1830,7 +1862,7 @@ impl App {
             font.draw_text_dyn(&label, rect.0 + 12.0, rect.1 + 4.0, 0.7, c);
         }
         font.draw_text_dyn(
-            "^ v move up/down (row 1 = player 1, green)   x drop a row   Esc cancels",
+            "^ v move (row 1 = player 1, green)   <> swap left/right   x drop a row   Esc cancels",
             20.0,
             412.0,
             0.5,
@@ -2204,13 +2236,16 @@ impl App {
     }
 }
 
+/// Auto-join button on the Setup screen (top right).
+const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
 /// Setup button on the Esc pause overlay.
 const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 24.0;
-const JOIN_UP_X: f32 = 520.0;
-const JOIN_DOWN_X: f32 = 546.0;
-const JOIN_REMOVE_X: f32 = 580.0;
+const JOIN_UP_X: f32 = 516.0;
+const JOIN_DOWN_X: f32 = 542.0;
+const JOIN_FLIP_X: f32 = 572.0;
+const JOIN_REMOVE_X: f32 = 600.0;
 const JOIN_APPLY: (f32, f32, f32, f32) = (190.0, 436.0, 110.0, 24.0);
 const JOIN_CANCEL: (f32, f32, f32, f32) = (340.0, 436.0, 110.0, 24.0);
 
