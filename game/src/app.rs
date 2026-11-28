@@ -18,7 +18,9 @@ use crate::config;
 use crate::dat::DatBundle;
 use crate::firefx::{self, FireFx};
 use crate::font::Font;
-use crate::keyboard::KeyboardManager;
+use crate::keyboard::{
+    default_gamepad_controls, default_keyboard_controls, CapturedInput, DeviceKind, KeyboardManager,
+};
 use crate::keymap;
 use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
 use crate::previews::PreviewAssets;
@@ -143,6 +145,56 @@ impl App {
         self.last_countdown = None;
         self.last_phase = self.game.phase;
         self.start_match_music();
+    }
+
+    /// Apply one captured keyboard/gamepad edge to a player's controls. When
+    /// the device kind changes, the other two controls are reset to sensible
+    /// defaults for that device.
+    fn apply_captured_binding(&mut self, player: usize, slot: KeySlot, captured: CapturedInput) {
+        let current = self.settings.players[player];
+        let previous_kind = if let Some(device) = self.keyboards.device(current.keyboard_id()) {
+            device.kind
+        } else if current.input_is_gamepad() {
+            DeviceKind::Gamepad
+        } else {
+            DeviceKind::Keyboard
+        };
+        let per_keyboard = self.settings.per_keyboard;
+        let setup = &mut self.settings.players[player];
+        if captured.kind == DeviceKind::Gamepad && previous_kind != DeviceKind::Gamepad {
+            let (left, right, fire) = default_gamepad_controls();
+            setup.key_left = left;
+            setup.key_right = right;
+            setup.key_fire = fire;
+        } else if captured.kind == DeviceKind::Keyboard
+            && previous_kind == DeviceKind::Gamepad
+        {
+            let (left, right, fire) = default_keyboard_controls();
+            setup.key_left = left;
+            setup.key_right = right;
+            setup.key_fire = fire;
+        }
+        match slot {
+            KeySlot::Left => setup.key_left = captured.code,
+            KeySlot::Right => setup.key_right = captured.code,
+            KeySlot::Fire => setup.key_fire = captured.code,
+        }
+        setup.set_input_is_gamepad(captured.kind == DeviceKind::Gamepad);
+        setup.set_keyboard_id(if per_keyboard || captured.kind == DeviceKind::Gamepad {
+            captured.device
+        } else {
+            0
+        });
+    }
+
+    fn capture_setup_input(&self) -> Option<CapturedInput> {
+        self.keyboards
+            .first_captured()
+            .or_else(|| keymap::first_pressed(&self.snap).map(|vk| CapturedInput {
+                device: 0,
+                kind: DeviceKind::Keyboard,
+                code: vk,
+            }))
     }
 
     /// Sandbox hotkeys: Tab worm, Q/E job, M mana, F all-move, R reset,
@@ -595,27 +647,16 @@ impl App {
                 }
             }
             if let Some((player, slot)) = modal.key_slot() {
-                // Prefer the evdev edge so the physical keyboard is recorded.
+                // Prefer the evdev edge so the physical device is recorded.
                 // The macroquad fallback keeps single-keyboard play working
                 // when /dev/input is not readable.
-                let captured = if self.settings.per_keyboard {
-                    self.keyboards
-                        .first_pressed()
-                        .or_else(|| keymap::first_pressed(&self.snap).map(|vk| (0, vk)))
-                } else {
-                    keymap::first_pressed(&self.snap).map(|vk| (0, vk))
-                };
-                if let Some((device, vk)) = captured {
-                    match slot {
-                        ui::KeySlot::Left => self.settings.players[player].key_left = vk,
-                        ui::KeySlot::Right => self.settings.players[player].key_right = vk,
-                        ui::KeySlot::Fire => self.settings.players[player].key_fire = vk,
-                    }
-                    // Binding while per-keyboard mode is off clears any stale
-                    // assignment; binding while it is on locks the player to
-                    // the keyboard that produced the key.
-                    let id = if self.settings.per_keyboard { device } else { 0 };
-                    self.settings.players[player].set_keyboard_id(id);
+                if let Some(captured) = self.capture_setup_input() {
+                    let slot = match slot {
+                        ui::KeySlot::Left => KeySlot::Left,
+                        ui::KeySlot::Right => KeySlot::Right,
+                        ui::KeySlot::Fire => KeySlot::Fire,
+                    };
+                    self.apply_captured_binding(player, slot, captured);
                     self.modal = None;
                     self.save_settings();
                     self.sound("key.mp3");
@@ -630,21 +671,8 @@ impl App {
                 self.rebind = None;
                 return;
             }
-            let captured = if self.settings.per_keyboard {
-                self.keyboards
-                    .first_pressed()
-                    .or_else(|| keymap::first_pressed(&self.snap).map(|vk| (0, vk)))
-            } else {
-                keymap::first_pressed(&self.snap).map(|vk| (0, vk))
-            };
-            if let Some((device, vk)) = captured {
-                match slot {
-                    KeySlot::Left => self.settings.players[player].key_left = vk,
-                    KeySlot::Right => self.settings.players[player].key_right = vk,
-                    KeySlot::Fire => self.settings.players[player].key_fire = vk,
-                }
-                let id = if self.settings.per_keyboard { device } else { 0 };
-                self.settings.players[player].set_keyboard_id(id);
+            if let Some(captured) = self.capture_setup_input() {
+                self.apply_captured_binding(player, slot, captured);
                 self.rebind = None;
                 self.sound("key.mp3");
                 self.save_settings();
@@ -1013,10 +1041,10 @@ impl App {
                         KeySlot::Fire => "FIRE KEY",
                     };
                     self.font.draw_text_dyn(
-                        &format!("PLAYER {}: PRESS A KEY FOR {}", i + 1, text),
-                        140.0,
+                        &format!("PLAYER {}: PRESS A KEY OR PAD CONTROL FOR {}", i + 1, text),
+                        80.0,
                         220.0,
-                        0.6,
+                        0.5,
                         ui::YELLOW,
                     );
                 }

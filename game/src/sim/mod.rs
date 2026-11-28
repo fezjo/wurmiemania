@@ -85,6 +85,17 @@ impl Phase {
     }
 }
 
+/// Gamepad actions for one player. Gamepads are mapped to these three actions
+/// instead of virtual key codes, because a controller has no keyboard layout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PadState {
+    pub left: bool,
+    pub right: bool,
+    pub fire: bool,
+    /// Fire changed from up to down on this poll.
+    pub fire_pressed: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct InputSnapshot {
     /// Windows virtual-key state, indexed by VK code. This is the union of
@@ -96,6 +107,9 @@ pub struct InputSnapshot {
     /// with no assigned device (or a missing one) fall back to `keys`.
     pub player_keys: [[bool; 256]; MAX_PLAYERS],
     pub player_pressed: [[bool; 256]; MAX_PLAYERS],
+    /// Gamepad actions per player. Filled even when per-keyboard routing is
+    /// off, because a gamepad is always a per-player device.
+    pub player_pad: [PadState; MAX_PLAYERS],
     /// True when `player_keys`/`player_pressed` should be consulted instead of
     /// the merged arrays. Tests and single-keyboard play leave this false.
     pub per_player: bool,
@@ -111,6 +125,7 @@ impl Default for InputSnapshot {
             pressed: [false; 256],
             player_keys: [[false; 256]; MAX_PLAYERS],
             player_pressed: [[false; 256]; MAX_PLAYERS],
+            player_pad: [PadState::default(); MAX_PLAYERS],
             per_player: false,
             mouse_x: 0.0,
             mouse_y: 0.0,
@@ -144,6 +159,13 @@ impl InputSnapshot {
         } else {
             self.pressed[vk as usize]
         }
+    }
+
+    pub fn pad_for(&self, player: usize) -> PadState {
+        self.player_pad
+            .get(player)
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -513,7 +535,8 @@ impl Game {
                 for i in self.active_indices() {
                     let player = self.settings.players[i];
                     if player.kind == PlayerKind::Human
-                        && input.key_pressed_for(i, player.key_fire)
+                        && (input.key_pressed_for(i, player.key_fire)
+                            || input.pad_for(i).fire_pressed)
                     {
                         self.ready[i] = true;
                     }
@@ -610,16 +633,18 @@ impl Game {
             w.speed = self.speed * sandbox_scale;
             if let Some(sb) = &self.sandbox {
                 // Sandbox: only the controlled worm listens, using player 1's
-                // keys; the rest idle.
+                // keys or gamepad; the rest idle.
                 let p0 = self.settings.players[0];
+                let pad = input.pad_for(0);
                 let ctl = sb.controlled == i;
-                w.left = ctl && input.key_for(0, p0.key_left);
-                w.right = ctl && input.key_for(0, p0.key_right);
-                w.fire = ctl && input.key_for(0, p0.key_fire);
+                w.left = ctl && (input.key_for(0, p0.key_left) || pad.left);
+                w.right = ctl && (input.key_for(0, p0.key_right) || pad.right);
+                w.fire = ctl && (input.key_for(0, p0.key_fire) || pad.fire);
             } else if setup.kind == PlayerKind::Human {
-                w.left = input.key_for(i, setup.key_left);
-                w.right = input.key_for(i, setup.key_right);
-                w.fire = input.key_for(i, setup.key_fire);
+                let pad = input.pad_for(i);
+                w.left = input.key_for(i, setup.key_left) || pad.left;
+                w.right = input.key_for(i, setup.key_right) || pad.right;
+                w.fire = input.key_for(i, setup.key_fire) || pad.fire;
             } else if self.ai_enabled {
                 let world = ai::AiWorld {
                     grid: &self.grid,
@@ -1087,6 +1112,31 @@ mod tests {
             }
         }
         (replay_digest(&game), frames)
+    }
+
+    #[test]
+    fn gamepad_actions_drive_a_normal_human_worm() {
+        let mut settings = Settings::default();
+        settings.start_position = 5;
+        settings.players[0].job = 0;
+        settings.players[1].job = 0;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        game.phase_timer = 0.0;
+        let before = game.worms[0].heading;
+        let mut input = InputSnapshot::default();
+        input.player_pad[0] = PadState {
+            left: false,
+            right: true,
+            fire: true,
+            fire_pressed: true,
+        };
+        for _ in 0..10 {
+            game.update(1.0 / 60.0, &input);
+        }
+        assert_ne!(game.worms[0].heading, before, "gamepad did not turn");
+        assert!(game.worms[0].fire, "gamepad fire was not applied");
     }
 
     #[test]

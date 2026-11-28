@@ -14,7 +14,7 @@ use macroquad::prelude::{
 use crate::assets::Assets;
 use crate::dat::DatBundle;
 use crate::font::Font;
-use crate::keyboard::{color_for_index, KeyboardManager};
+use crate::keyboard::{color_for_index, gamepad_control_name, DeviceKind, KeyboardManager};
 use crate::previews::PreviewAssets;
 use crate::sim::settings::{
     Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, MAX_TEAMS, SPEED_OPTIONS,
@@ -260,8 +260,7 @@ pub fn label_centered(
     }
 }
 
-/// Colour assigned to a connected keyboard fingerprint, or `None` when the
-/// device is missing (the player then uses the merged input).
+/// Colour assigned to a connected input device, or `None` when it is missing.
 fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
     if id == 0 {
         return None;
@@ -272,14 +271,15 @@ fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
     })
 }
 
-/// Players shown under one physical keyboard. A player is listed there when
-/// their binding names this device, or when they have no usable binding and
-/// therefore fall back to the merged input from every keyboard. Merged users
-/// are returned separately so the caller can mark them with `*`.
+/// Players shown under one physical device. A player is listed there when
+/// their binding names this device, or — for keyboards only — when they have
+/// no usable binding and therefore fall back to the merged keyboard input.
+/// Merged users are returned separately so the caller can mark them with `*`.
 fn keyboard_users(
     settings: &Settings,
     device_id: u32,
     available: &[u32],
+    gamepad: bool,
 ) -> (Vec<String>, Vec<String>) {
     let mut assigned = Vec::new();
     let mut merged = Vec::new();
@@ -290,7 +290,7 @@ fn keyboard_users(
         let id = player.keyboard_id();
         if id == device_id && id != 0 {
             assigned.push(format!("P{}", index + 1));
-        } else if id == 0 || !available.contains(&id) {
+        } else if !gamepad && (id == 0 || !available.contains(&id)) {
             // No binding, or the bound device is unplugged: `poll` uses the
             // merged snapshot, so this player can use this keyboard too.
             merged.push(format!("P{}*", index + 1));
@@ -299,8 +299,8 @@ fn keyboard_users(
     (assigned, merged)
 }
 
-/// Hover popup for the port-only `Keyboards:` row: a colour-coded list of the
-/// detected physical keyboards and which players are bound to each one.
+/// Hover popup for the port-only `Devices:` row: a colour-coded list of the
+/// detected keyboards/gamepads and which players are bound to each one.
 fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardManager) {
     let devices = keyboards.devices();
     let rows = devices.len().clamp(1, 8);
@@ -358,7 +358,8 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         );
         let name: String = device.name.chars().take(30).collect();
         font.draw_text_dyn(&name, x + 21.0, row_y, 0.62, MENU_COLOR);
-        let (assigned, merged) = keyboard_users(settings, device.id, &available);
+        let (assigned, merged) =
+            keyboard_users(settings, device.id, &available, device.kind.is_gamepad());
         let users: Vec<String> = assigned.into_iter().chain(merged).collect();
         if !users.is_empty() {
             // Right-align the player list and shorten it with "+N" instead of
@@ -407,7 +408,7 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     }
     if any_merged && !devices.is_empty() {
         font.draw_text_dyn(
-            "* = merged input (any keyboard)",
+            "* = merged keyboard input",
             x + 6.0,
             warning_y + warnings.len() as f32 * 12.0,
             0.55,
@@ -863,9 +864,9 @@ impl SetupScreen {
             row_c(name, x, y, id, MENU_COLOR);
         };
 
-        // Port-only per-keyboard toggle. The value row sits above the player
-        // table; hovering it opens the colour-coded device list.
-        font.draw_text_dyn("Keyboards:", 26.0, 36.0, 0.9, MENU_COLOR);
+        // Port-only device-routing toggle. The value row sits above the player
+        // table; hovering it opens the colour-coded keyboard/gamepad list.
+        font.draw_text_dyn("Devices:", 26.0, 36.0, 0.9, MENU_COLOR);
         row_c(
             if settings.per_keyboard { "multi" } else { "single" },
             142.0,
@@ -929,27 +930,39 @@ impl SetupScreen {
             );
             // Active type.
             row_s(p.kind.label(), 158.0, y, Some(SetupHit::Active(i)));
-            // Colour-coded keyboard assignment (port-only).
-            if settings.per_keyboard {
+            // The stored device kind is authoritative even while unplugged.
+            let is_gamepad = keyboards
+                .device(p.keyboard_id())
+                .map(|device| device.kind == DeviceKind::Gamepad)
+                .unwrap_or_else(|| p.input_is_gamepad());
+            let control_name = |code: u8| {
+                if is_gamepad {
+                    gamepad_control_name(code)
+                } else {
+                    key_name(code)
+                }
+            };
+            // Colour-coded input assignment (port-only).
+            if settings.per_keyboard || is_gamepad {
                 if let Some(color) = keyboard_color(p.keyboard_id(), keyboards) {
                     draw_rectangle(247.0, y + 3.0, 6.0, 6.0, color);
                 }
             }
-            // Keys.
+            // Controls.
             row_s(
-                &key_name(p.key_left),
+                &control_name(p.key_left),
                 256.0,
                 y,
                 Some(SetupHit::LeftKey(i)),
             );
             row_s(
-                &key_name(p.key_right),
+                &control_name(p.key_right),
                 329.0,
                 y,
                 Some(SetupHit::RightKey(i)),
             );
             row_s(
-                &key_name(p.key_fire),
+                &control_name(p.key_fire),
                 402.0,
                 y,
                 Some(SetupHit::FireKey(i)),
@@ -2392,19 +2405,19 @@ mod tests {
         let mut settings = Settings::default();
         let available = [10u32, 20u32];
         // P1/P2 are active but unassigned: they use merged input.
-        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        let (assigned, merged) = keyboard_users(&settings, 10, &available, false);
         assert!(assigned.is_empty());
         assert_eq!(merged, vec!["P1*".to_string(), "P2*".to_string()]);
 
         settings.players[0].set_keyboard_id(10);
         settings.players[1].set_keyboard_id(20);
-        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        let (assigned, merged) = keyboard_users(&settings, 10, &available, false);
         assert_eq!(assigned, vec!["P1".to_string()]);
         assert!(merged.is_empty());
 
         // An unplugged binding falls back to merged input.
         settings.players[0].set_keyboard_id(30);
-        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        let (assigned, merged) = keyboard_users(&settings, 10, &available, false);
         assert!(assigned.is_empty());
         assert_eq!(merged[0], "P1*");
     }

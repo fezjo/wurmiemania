@@ -40,5 +40,5 @@ bug or a guess.
 |---|---|---|
 | Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
 | Network menu entries | absent | unreachable in v1.6; keep absent. |
-| Multiplayer joystick input | absent | original DXInput joystick support is not ported. |
+| Multiplayer gamepad input | evdev gamepads, remappable axes/buttons | original DXInput force feedback and joystick effects are not ported. |
 | Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |

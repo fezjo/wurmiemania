@@ -332,6 +332,14 @@ Latest user reports (2026-11-27, continuation):
     rebinding were live-tested on Xvfb (two slave devices, key captured,
     player colour square appears). Real two-keyboard separation still needs a
     test without keyd.
+- [x] **Gamepad input.** Linux evdev gamepads are listed with keyboards in the
+  Setup `Devices:` list and can be assigned per player by pressing a control
+  while rebinding. Left/right/fire are remappable to supported `BTN_*`
+  buttons, D-pad buttons, or axis directions. Defaults are left-stick
+  left/right and the south (A/Cross) button. Gamepads work even when
+  `Devices:` is `SINGLE`, because they are inherently per-player. Verified
+  with a virtual `uinput` gamepad: scanning, axis/button reads, player pad
+  state, fire edges and Setup capture all worked.
 
 Latest user corrections (2026-11-27):
 

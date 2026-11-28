@@ -19,23 +19,34 @@ cargo run --release --bin wurmiemania                       # play
 Both build profiles are usable for play. The dev profile is compiled with
 `opt-level = 2` so `cargo run` stays smooth; `--release` is still faster.
 
+`WURMIEMANIA_FPS=N` disables vsync and caps the frame rate at `N` (for example
+`WURMIEMANIA_FPS=240`). `WURMIEMANIA_FPS=0` runs uncapped.
+
 Sound and music are on by default. On Linux they need the ALSA development
 libraries and `libopenmpt`; without those, build with `--no-default-features`.
 
 ## Controls
 
-Menus and Setup use the mouse. Default keys:
+Menus and Setup use the mouse. Players can use a keyboard or, on Linux, a
+gamepad through evdev. Default keys:
 
 | Player | Left       | Right       | Fire       |
 |--------|------------|-------------|------------|
 | 1      | Left arrow | Right arrow | Down arrow |
 | 2      | A          | D           | S          |
 
+Gamepads default to left-stick left/right and the south (A/Cross) button. All
+three controls are remappable in Setup: click a control cell and press the
+keyboard key or gamepad stick/button you want. Pressing a gamepad control also
+assigns that player to that gamepad.
+
 More players and rebinding are in Setup.
 
-Two players can share the same keys if each has their own keyboard (Linux). In
-Setup, switch `Keyboards:` to `MULTI`. If it says `No access`, run
-`sudo usermod -aG input "$USER"` and log in again.
+Two players can share the same keys if each has their own keyboard (Linux), and
+each player can use a separate gamepad. In Setup, switch `Devices:` to `MULTI`
+for per-keyboard routing. If it says `No access`, run
+`sudo usermod -aG input "$USER"` and log in again; gamepads also need evdev
+access.
 
 ## Text rendering
 

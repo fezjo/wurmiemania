@@ -1,4 +1,4 @@
-//! Per-physical-keyboard input.
+//! Per-device keyboard and gamepad input.
 //!
 //! Macroquad/miniquad key events carry no device id, so two USB keyboards that
 //! both press the same key are indistinguishable. This module provides two
@@ -6,7 +6,7 @@
 //!
 //! 1. **evdev** (primary): reads `/dev/input/event*` directly and gives stable
 //!    kernel device identities. It needs read permission, normally `input`
-//!    group membership.
+//!    group membership. It also reads gamepads (`EV_ABS`/`BTN_*`).
 //! 2. **XInput2** (fallback): opens a second X display and selects raw key
 //!    events on the root window. It needs no special permission on X11 (and
 //!    usually works through XWayland), but device names are the only identity
@@ -17,13 +17,14 @@
 //!
 //! A player's device fingerprint is stored in the first four reserved bytes of
 //! their cfg record, so assignments survive restarts without changing the
-//! 164/188-byte file size.
+//! 164/188-byte file size. The three key bytes store either VK codes (keyboard)
+//! or logical gamepad control codes; the assigned device kind decides which.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::sim::settings::Settings;
-use crate::sim::{InputSnapshot, MAX_PLAYERS};
+use crate::sim::{InputSnapshot, PadState, MAX_PLAYERS};
 
 /// Colour palette used by the Setup keyboard list. Colours are assigned by
 /// sorted device index, so the same set of keyboards keeps a stable order.
@@ -42,6 +43,127 @@ pub fn color_for_index(index: usize) -> [u8; 3] {
     KEYBOARD_COLORS[index % KEYBOARD_COLORS.len()]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Keyboard,
+    Gamepad,
+}
+
+impl DeviceKind {
+    pub fn is_gamepad(self) -> bool {
+        matches!(self, Self::Gamepad)
+    }
+}
+
+/// One input edge captured during Setup rebinding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedInput {
+    pub device: u32,
+    pub kind: DeviceKind,
+    /// VK code for keyboards; logical gamepad control for gamepads.
+    pub code: u8,
+}
+
+/// Logical gamepad control codes stored in the player's key bytes.
+///
+/// * `0x80..=0x9e`: `BTN_JOYSTICK`/`BTN_GAMEPAD` buttons (`0x120..=0x13e`)
+/// * `0xa0..=0xa3`: d-pad buttons (`0x220..=0x223`)
+/// * `0xc0..=0xff`: axes 0..31, two directions per axis:
+///   `0xc0` = axis 0 negative, `0xc1` = axis 0 positive, and so on
+pub const PAD_SOUTH: u8 = 0x90; // BTN_SOUTH / BTN_A
+pub const PAD_LEFT_STICK_LEFT: u8 = 0xc0; // ABS_X negative
+pub const PAD_LEFT_STICK_RIGHT: u8 = 0xc1; // ABS_X positive
+
+/// Default controls when a player is switched to a gamepad.
+pub fn default_gamepad_controls() -> (u8, u8, u8) {
+    (
+        PAD_LEFT_STICK_LEFT,
+        PAD_LEFT_STICK_RIGHT,
+        PAD_SOUTH,
+    )
+}
+
+/// Default controls when a player is switched back to a keyboard.
+pub fn default_keyboard_controls() -> (u8, u8, u8) {
+    (37, 39, 40) // Left, Right, Down (the shipped player-1 defaults)
+}
+
+/// Human-readable name for a logical gamepad control code.
+pub fn gamepad_control_name(code: u8) -> String {
+    if let Some(button) = button_code(code) {
+        return match button {
+            0x120 => "TRIG".to_string(),
+            0x121 => "THUMB".to_string(),
+            0x122 => "THUMB2".to_string(),
+            0x123 => "TOP".to_string(),
+            0x124 => "TOP2".to_string(),
+            0x130 => "A".to_string(),
+            0x131 => "B".to_string(),
+            0x132 => "C".to_string(),
+            0x133 => "X".to_string(),
+            0x134 => "Y".to_string(),
+            0x135 => "Z".to_string(),
+            0x136 => "LB".to_string(),
+            0x137 => "RB".to_string(),
+            0x138 => "LT".to_string(),
+            0x139 => "RT".to_string(),
+            0x13a => "SEL".to_string(),
+            0x13b => "START".to_string(),
+            0x13c => "GUIDE".to_string(),
+            0x13d => "L3".to_string(),
+            0x13e => "R3".to_string(),
+            _ => format!("B{button:02X}"),
+        };
+    }
+    if let Some(button) = dpad_code(code) {
+        return match button {
+            0x220 => "D-UP".to_string(),
+            0x221 => "D-DN".to_string(),
+            0x222 => "D-L".to_string(),
+            _ => "D-R".to_string(),
+        };
+    }
+    if let Some((axis, positive)) = axis_control(code) {
+        let dir = if positive { "+" } else { "-" };
+        let name = match axis {
+            0x00 => "LSX",
+            0x01 => "LSY",
+            0x03 => "RSX",
+            0x04 => "RSY",
+            0x10 => "HX",
+            0x11 => "HY",
+            _ => return format!("AX{axis}{dir}"),
+        };
+        return format!("{name}{dir}");
+    }
+    "NONE".to_string()
+}
+
+fn button_code(control: u8) -> Option<u16> {
+    if (0x80..=0x9e).contains(&control) {
+        Some(0x120 + (control - 0x80) as u16)
+    } else {
+        None
+    }
+}
+
+fn dpad_code(control: u8) -> Option<u16> {
+    if (0xa0..=0xa3).contains(&control) {
+        Some(0x220 + (control - 0xa0) as u16)
+    } else {
+        None
+    }
+}
+
+fn axis_control(control: u8) -> Option<(u8, bool)> {
+    if control >= 0xc0 {
+        let index = control - 0xc0;
+        Some((index / 2, index % 2 == 1))
+    } else {
+        None
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
 enum DeviceSource {
@@ -49,17 +171,21 @@ enum DeviceSource {
     Xi2 { xid: i32 },
 }
 
-/// One open keyboard.
+/// One open input device.
 #[derive(Debug)]
 pub struct KeyboardDevice {
     /// Stable fingerprint (non-zero).
     pub id: u32,
     /// Kernel/XInput device name.
     pub name: String,
-    /// Current VK state on this device.
+    pub kind: DeviceKind,
+    /// Current VK state on a keyboard device.
     pub keys: [bool; 256],
-    /// Rising edges since the last `poll`.
+    /// Rising VK edges since the last `poll`.
     pub pressed: [bool; 256],
+    /// Gamepad state when `kind == Gamepad`.
+    #[cfg(target_os = "linux")]
+    gamepad: Option<GamepadState>,
     #[cfg(target_os = "linux")]
     source: DeviceSource,
 }
@@ -71,6 +197,122 @@ impl Drop for KeyboardDevice {
             unsafe {
                 libc::close(fd);
             }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy)]
+struct AxisRange {
+    min: i32,
+    max: i32,
+    flat: i32,
+}
+
+/// Raw evdev gamepad state plus the logical controls derived from it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone)]
+struct GamepadState {
+    axis_values: [i32; 32],
+    axis_ranges: [Option<AxisRange>; 32],
+    buttons: [bool; 0x300],
+    /// Current logical control state, indexed by the codes stored in the cfg.
+    controls: [bool; 256],
+    /// Rising logical-control edges since the last `poll`.
+    pressed: [bool; 256],
+}
+
+#[cfg(target_os = "linux")]
+impl GamepadState {
+    fn new(fd: libc::c_int) -> Self {
+        let mut state = Self {
+            axis_values: [0; 32],
+            axis_ranges: [None; 32],
+            buttons: [false; 0x300],
+            controls: [false; 256],
+            pressed: [false; 256],
+        };
+        for axis in 0..32usize {
+            let mut info: libc::input_absinfo = unsafe { std::mem::zeroed() };
+            let request = ioc(
+                2,
+                b'E',
+                0x40 + axis as u8,
+                std::mem::size_of::<libc::input_absinfo>(),
+            );
+            let result = unsafe { libc::ioctl(fd, request, &mut info) };
+            if result >= 0 {
+                state.axis_values[axis] = info.value;
+                state.axis_ranges[axis] = Some(AxisRange {
+                    min: info.minimum,
+                    max: info.maximum,
+                    flat: info.flat,
+                });
+            }
+        }
+        state.refresh_controls();
+        state.pressed = [false; 256];
+        state
+    }
+
+    fn apply_event(&mut self, event_type: u16, code: u16, value: i32) {
+        if event_type == EV_KEY {
+            if let Some(button) = self.buttons.get_mut(code as usize) {
+                *button = value != 0;
+            }
+        } else if event_type == EV_ABS && (code as usize) < self.axis_values.len() {
+            self.axis_values[code as usize] = value;
+        }
+    }
+
+    fn control_active(&self, control: u8) -> bool {
+        if let Some(button) = button_code(control) {
+            return self.buttons.get(button as usize).copied().unwrap_or(false);
+        }
+        if let Some(button) = dpad_code(control) {
+            return self.buttons.get(button as usize).copied().unwrap_or(false);
+        }
+        let Some((axis, positive)) = axis_control(control) else {
+            return false;
+        };
+        let Some(range) = self.axis_ranges[axis as usize] else {
+            return false;
+        };
+        if range.max <= range.min {
+            return false;
+        }
+        let value = self.axis_values[axis as usize];
+        let mid = range.min + (range.max - range.min) / 2;
+        let threshold = if range.flat > 0 {
+            range.flat
+        } else {
+            (range.max - range.min) / 8
+        };
+        if positive {
+            value > mid.saturating_add(threshold)
+        } else {
+            value < mid.saturating_sub(threshold)
+        }
+    }
+
+    fn refresh_controls(&mut self) {
+        let mut next = [false; 256];
+        for control in 0..=255u8 {
+            next[control as usize] = self.control_active(control);
+        }
+        for control in 0..=255u8 {
+            let index = control as usize;
+            self.pressed[index] = next[index] && !self.controls[index];
+        }
+        self.controls = next;
+    }
+
+    fn pads(&self, left: u8, right: u8, fire: u8) -> PadState {
+        PadState {
+            left: self.controls[left as usize],
+            right: self.controls[right as usize],
+            fire: self.controls[fire as usize],
+            fire_pressed: self.pressed[fire as usize],
         }
     }
 }
@@ -154,13 +396,13 @@ impl KeyboardManager {
     pub fn short_status(&self) -> String {
         if !self.devices.is_empty() {
             if self.xwayland_merged() {
-                return format!("{} keyboard(s); XWayland merges them", self.devices.len());
+                return format!("{} input device(s); XWayland merges them", self.devices.len());
             }
             if self.keyd_detected() {
-                return format!("{} keyboard(s); keyd merges devices", self.devices.len());
+                return format!("{} input device(s); keyd merges devices", self.devices.len());
             }
             return format!(
-                "{} keyboard(s) via {}",
+                "{} input device(s) via {}",
                 self.devices.len(),
                 self.backend.label()
             );
@@ -171,7 +413,7 @@ impl KeyboardManager {
         if self.status.contains("input group") {
             return "No access: add user to the 'input' group".to_string();
         }
-        "No keyboards found; merged input is used".to_string()
+        "No input devices found; merged input is used".to_string()
     }
 
     pub fn available(&self) -> bool {
@@ -207,12 +449,49 @@ impl KeyboardManager {
         self.devices.iter().position(|device| device.id == id)
     }
 
-    /// Fingerprint of the first device with a rising edge this frame, in the
-    /// sorted device order. Used by Setup key rebinding.
+    /// Fingerprint of the first keyboard with a rising VK edge this frame, in
+    /// the sorted device order.
     pub fn first_pressed(&self) -> Option<(u32, u8)> {
         for device in &self.devices {
+            if device.kind != DeviceKind::Keyboard {
+                continue;
+            }
             if let Some(vk) = (0..256u16).find(|&vk| device.pressed[vk as usize]) {
                 return Some((device.id, vk as u8));
+            }
+        }
+        None
+    }
+
+    /// First rising edge from any keyboard or gamepad. Used by Setup
+    /// rebinding, where pressing a gamepad button switches that player to the
+    /// gamepad.
+    pub fn first_captured(&self) -> Option<CapturedInput> {
+        for device in &self.devices {
+            match device.kind {
+                DeviceKind::Keyboard => {
+                    if let Some(vk) = (0..256u16).find(|&vk| device.pressed[vk as usize]) {
+                        return Some(CapturedInput {
+                            device: device.id,
+                            kind: DeviceKind::Keyboard,
+                            code: vk as u8,
+                        });
+                    }
+                }
+                DeviceKind::Gamepad => {
+                    #[cfg(target_os = "linux")]
+                    if let Some(gamepad) = &device.gamepad {
+                        if let Some(control) =
+                            (0..256u16).find(|&code| gamepad.pressed[code as usize])
+                        {
+                            return Some(CapturedInput {
+                                device: device.id,
+                                kind: DeviceKind::Gamepad,
+                                code: control as u8,
+                            });
+                        }
+                    }
+                }
             }
         }
         None
@@ -228,14 +507,32 @@ impl KeyboardManager {
         #[cfg(target_os = "linux")]
         {
             for device in &mut self.devices {
-                device.pressed = [false; 256];
+                if device.kind == DeviceKind::Keyboard {
+                    device.pressed = [false; 256];
+                }
             }
             match self.backend {
                 BackendKind::Evdev => {
                     let mut dead = Vec::new();
                     for device in &mut self.devices {
-                        if let DeviceSource::Evdev { fd, path } = &device.source {
-                            if !read_evdev(*fd, &mut device.keys, &mut device.pressed) {
+                        let DeviceSource::Evdev { fd, .. } = &device.source else {
+                            continue;
+                        };
+                        let alive = match device.kind {
+                            DeviceKind::Keyboard => {
+                                read_evdev(*fd, &mut device.keys, &mut device.pressed)
+                            }
+                            DeviceKind::Gamepad => match &mut device.gamepad {
+                                Some(gamepad) => {
+                                    let alive = read_gamepad(*fd, gamepad);
+                                    gamepad.refresh_controls();
+                                    alive
+                                }
+                                None => true,
+                            },
+                        };
+                        if !alive {
+                            if let DeviceSource::Evdev { path, .. } = &device.source {
                                 dead.push(path.clone());
                             }
                         }
@@ -258,6 +555,9 @@ impl KeyboardManager {
         }
 
         for device in &self.devices {
+            if device.kind != DeviceKind::Keyboard {
+                continue;
+            }
             for vk in 0..256 {
                 snap.keys[vk] |= device.keys[vk];
                 snap.pressed[vk] |= device.pressed[vk];
@@ -266,7 +566,30 @@ impl KeyboardManager {
 
         snap.player_keys = [[false; 256]; MAX_PLAYERS];
         snap.player_pressed = [[false; 256]; MAX_PLAYERS];
+        snap.player_pad = [PadState::default(); MAX_PLAYERS];
         snap.per_player = settings.per_keyboard;
+
+        // Gamepads are always per-player, so their actions are filled even in
+        // the legacy single-keyboard mode.
+        for (index, player) in settings.players.iter().enumerate() {
+            let id = player.keyboard_id();
+            if id == 0 {
+                continue;
+            }
+            if let Some(device) = self.device(id) {
+                if device.kind == DeviceKind::Gamepad {
+                    #[cfg(target_os = "linux")]
+                    if let Some(gamepad) = &device.gamepad {
+                        snap.player_pad[index] = gamepad.pads(
+                            player.key_left,
+                            player.key_right,
+                            player.key_fire,
+                        );
+                    }
+                }
+            }
+        }
+
         if !settings.per_keyboard {
             return;
         }
@@ -274,8 +597,12 @@ impl KeyboardManager {
             let id = player.keyboard_id();
             match self.device(id) {
                 Some(device) if id != 0 => {
-                    snap.player_keys[index] = device.keys;
-                    snap.player_pressed[index] = device.pressed;
+                    if device.kind == DeviceKind::Keyboard {
+                        snap.player_keys[index] = device.keys;
+                        snap.player_pressed[index] = device.pressed;
+                    }
+                    // Gamepad players keep empty keyboard arrays so another
+                    // keyboard cannot leak into their controls.
                 }
                 // Unassigned players, and assigned devices that are currently
                 // unplugged, keep the merged input so a match never locks out.
@@ -340,12 +667,12 @@ impl KeyboardManager {
                 })
                 .collect();
             // `/proc/bus/input/devices` names the event node of every input
-            // device and exposes its KEY capability bitmap. Open only nodes
-            // that actually claim A and Left, instead of probing every
+            // device and exposes its KEY/ABS capability bitmaps. Open only
+            // keyboards and gamepads, instead of probing every
             // `/dev/input/event*` node. Closing an evdev descriptor is far from
             // free (4..20 ms here), so the old probe-everything scan stalled the
             // main thread for ~200 ms every two seconds.
-            let mut candidates = keyboard_event_paths().unwrap_or_else(|| {
+            let mut candidates = input_event_paths().unwrap_or_else(|| {
                 let mut paths = Vec::new();
                 if let Ok(entries) = fs::read_dir("/dev/input") {
                     for entry in entries.flatten() {
@@ -391,7 +718,7 @@ impl KeyboardManager {
             self.backend = BackendKind::Evdev;
             self.sort_devices();
             self.status =
-                self.keyd_aware(format!("{} evdev keyboard(s) detected", self.devices.len()));
+                self.keyd_aware(format!("{} evdev input device(s) detected", self.devices.len()));
             return;
         }
 
@@ -417,8 +744,10 @@ impl KeyboardManager {
                     devices.push(KeyboardDevice {
                         id,
                         name,
+                        kind: DeviceKind::Keyboard,
                         keys,
                         pressed,
+                        gamepad: None,
                         source: DeviceSource::Xi2 { xid },
                     });
                     let _ = index;
@@ -437,11 +766,11 @@ impl KeyboardManager {
         self.devices.clear();
         self.backend = BackendKind::None;
         self.status = if denied > 0 {
-            "no readable keyboards: add your user to the input group".to_string()
+            "no readable input devices: add your user to the input group".to_string()
         } else if self.xi2.is_none() && self.xi2_enabled {
-            "no keyboards found; XInput2 unavailable".to_string()
+            "no input devices found; XInput2 unavailable".to_string()
         } else {
-            "no keyboards found; merged input is used".to_string()
+            "no input devices found; merged input is used".to_string()
         };
     }
 
@@ -452,10 +781,10 @@ impl KeyboardManager {
 
     fn update_status(&mut self) {
         self.status = if self.devices.is_empty() {
-            "no keyboards found; merged input is used".to_string()
+            "no input devices found; merged input is used".to_string()
         } else {
             self.keyd_aware(format!(
-                "{} keyboard(s) detected via {}",
+                "{} input device(s) detected via {}",
                 self.devices.len(),
                 self.backend.label()
             ))
@@ -507,11 +836,27 @@ fn env_flag(name: &str, default: bool) -> bool {
 #[cfg(target_os = "linux")]
 const EV_KEY: u16 = 0x01;
 #[cfg(target_os = "linux")]
+const EV_ABS: u16 = 0x03;
+#[cfg(target_os = "linux")]
 const KEY_A: u16 = 30;
 #[cfg(target_os = "linux")]
 const KEY_LEFT: u16 = 105;
 #[cfg(target_os = "linux")]
 const KEY_MAX: u16 = 0x2ff;
+#[cfg(target_os = "linux")]
+const ABS_X: u16 = 0x00;
+#[cfg(target_os = "linux")]
+const ABS_HAT0X: u16 = 0x10;
+#[cfg(target_os = "linux")]
+const ABS_MAX: u16 = 0x3f;
+#[cfg(target_os = "linux")]
+const BTN_JOYSTICK: u16 = 0x120;
+#[cfg(target_os = "linux")]
+const BTN_THUMBR: u16 = 0x13e;
+#[cfg(target_os = "linux")]
+const BTN_DPAD_UP: u16 = 0x220;
+#[cfg(target_os = "linux")]
+const BTN_DPAD_RIGHT: u16 = 0x223;
 
 /// Apply one kernel key event to a device's state. Kept separate from the fd
 /// read so it can be unit-tested without `/dev/input`.
@@ -581,6 +926,40 @@ fn read_evdev(fd: libc::c_int, keys: &mut [bool; 256], pressed: &mut [bool; 256]
 }
 
 #[cfg(target_os = "linux")]
+fn read_gamepad(fd: libc::c_int, state: &mut GamepadState) -> bool {
+    if fd < 0 {
+        return true;
+    }
+    let event_size = std::mem::size_of::<libc::input_event>();
+    let mut buf = [0u8; 24 * 64];
+    for _ in 0..16 {
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EAGAIN) {
+                return true;
+            }
+            return false;
+        }
+        if n == 0 {
+            return false;
+        }
+        let mut offset = 0usize;
+        while offset + event_size <= n as usize {
+            let event = unsafe {
+                std::ptr::read_unaligned(buf.as_ptr().add(offset) as *const libc::input_event)
+            };
+            offset += event_size;
+            state.apply_event(event.type_, event.code, event.value);
+        }
+        if (n as usize) < buf.len() {
+            return true;
+        }
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn ioc(dir: u64, type_: u8, nr: u8, size: usize) -> libc::c_ulong {
     ((dir << 30) | ((type_ as u64) << 8) | nr as u64 | ((size as u64) << 16)) as libc::c_ulong
 }
@@ -598,50 +977,74 @@ fn ioctl_string(fd: libc::c_int, nr: u8) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn is_keyboard(fd: libc::c_int) -> bool {
-    let mut bits = [0u8; (KEY_MAX as usize + 8) / 8];
-    let request = ioc(2, b'E', 0x20 + EV_KEY as u8, bits.len());
+fn capability_bits(fd: libc::c_int, event_type: u16, max_code: u16) -> Option<Vec<u8>> {
+    let len = (max_code as usize + 8) / 8;
+    let mut bits = vec![0u8; len];
+    let request = ioc(2, b'E', 0x20 + event_type as u8, len);
     let result = unsafe { libc::ioctl(fd, request, bits.as_mut_ptr()) };
-    if result < 0 {
+    (result >= 0).then_some(bits)
+}
+
+#[cfg(target_os = "linux")]
+fn has_code(bits: &[u8], code: u16) -> bool {
+    bits.get((code / 8) as usize)
+        .is_some_and(|byte| byte & (1 << (code % 8)) != 0)
+}
+
+#[cfg(target_os = "linux")]
+fn is_keyboard(fd: libc::c_int) -> bool {
+    let Some(bits) = capability_bits(fd, EV_KEY, KEY_MAX) else {
+        return false;
+    };
+    has_code(&bits, KEY_A) && has_code(&bits, KEY_LEFT)
+}
+
+#[cfg(target_os = "linux")]
+fn is_gamepad(fd: libc::c_int) -> bool {
+    let Some(abs) = capability_bits(fd, EV_ABS, ABS_MAX) else {
+        return false;
+    };
+    if !has_code(&abs, ABS_X) && !has_code(&abs, ABS_HAT0X) {
         return false;
     }
-    let has = |code: u16| bits[(code / 8) as usize] & (1 << (code % 8)) != 0;
-    has(KEY_A) && has(KEY_LEFT)
+    let Some(keys) = capability_bits(fd, EV_KEY, KEY_MAX) else {
+        return false;
+    };
+    (BTN_JOYSTICK..=BTN_THUMBR).any(|code| has_code(&keys, code))
+        || (BTN_DPAD_UP..=BTN_DPAD_RIGHT).any(|code| has_code(&keys, code))
 }
 
-/// Event nodes that advertise both `KEY_A` and `KEY_LEFT` in the kernel's
-/// capability list. Returns `None` when `/proc/bus/input/devices` is not
-/// readable, so the caller can fall back to probing `/dev/input`.
+/// Event nodes that look like a keyboard or a gamepad according to the
+/// kernel's capability lists. Returns `None` when `/proc/bus/input/devices` is
+/// not readable, so the caller can fall back to probing `/dev/input`.
 #[cfg(target_os = "linux")]
-fn keyboard_event_paths() -> Option<Vec<PathBuf>> {
+fn input_event_paths() -> Option<Vec<PathBuf>> {
     let text = std::fs::read_to_string("/proc/bus/input/devices").ok()?;
-    Some(parse_keyboard_event_paths(&text))
+    Some(parse_input_event_paths(&text))
 }
 
-/// Parse the `H: Handlers=` and `B: KEY=` lines of `/proc/bus/input/devices`.
-/// The kernel prints bitmap words highest-first, so key bit `n` lives in
-/// `words[words.len() - 1 - n / 64]`.
+/// Parse the `H: Handlers=`, `B: KEY=` and `B: ABS=` lines of
+/// `/proc/bus/input/devices`. The kernel prints bitmap words highest-first, so
+/// bit `n` lives in `words[words.len() - 1 - n / 64]`.
 #[cfg(target_os = "linux")]
-fn parse_keyboard_event_paths(text: &str) -> Vec<PathBuf> {
+fn parse_input_event_paths(text: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for block in text.trim().split("\n\n") {
         let mut handlers = "";
         let mut key_words: Vec<u64> = Vec::new();
+        let mut abs_words: Vec<u64> = Vec::new();
         for line in block.lines() {
             if let Some(value) = line.strip_prefix("H: Handlers=") {
                 handlers = value;
             } else if let Some(value) = line.strip_prefix("B: KEY=") {
-                key_words = value
-                    .split_whitespace()
-                    .map(|word| u64::from_str_radix(word, 16))
-                    .collect::<Result<Vec<_>, _>>()
-                    .unwrap_or_default();
+                key_words = parse_bitmap(value);
+            } else if let Some(value) = line.strip_prefix("B: ABS=") {
+                abs_words = parse_bitmap(value);
             }
         }
-        if key_words.is_empty()
-            || !key_bit(&key_words, KEY_A)
-            || !key_bit(&key_words, KEY_LEFT)
-        {
+        let keyboard = bitmap_bit(&key_words, KEY_A) && bitmap_bit(&key_words, KEY_LEFT);
+        let gamepad = !keyboard && caps_gamepad(&key_words, &abs_words);
+        if !keyboard && !gamepad {
             continue;
         }
         for handler in handlers.split_whitespace() {
@@ -656,11 +1059,33 @@ fn parse_keyboard_event_paths(text: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn key_bit(words: &[u64], code: u16) -> bool {
+fn parse_bitmap(value: &str) -> Vec<u64> {
+    value
+        .split_whitespace()
+        .map(|word| u64::from_str_radix(word, 16))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn bitmap_bit(words: &[u64], code: u16) -> bool {
     let Some(index) = words.len().checked_sub(code as usize / 64 + 1) else {
         return false;
     };
     words[index] & (1 << (code % 64)) != 0
+}
+
+/// A gamepad needs at least one analog axis and one standard gamepad button;
+/// this filters out mice/touchpads (relative or absolute X/Y but no buttons in
+/// the joystick/gamepad ranges) and keyboards with media axes.
+#[cfg(target_os = "linux")]
+fn caps_gamepad(key_words: &[u64], abs_words: &[u64]) -> bool {
+    let has_axis = bitmap_bit(abs_words, ABS_X) || bitmap_bit(abs_words, ABS_HAT0X);
+    if !has_axis {
+        return false;
+    }
+    (BTN_JOYSTICK..=BTN_THUMBR).any(|code| bitmap_bit(key_words, code))
+        || (BTN_DPAD_UP..=BTN_DPAD_RIGHT).any(|code| bitmap_bit(key_words, code))
 }
 
 #[cfg(target_os = "linux")]
@@ -678,25 +1103,38 @@ fn open_evdev(path: &std::path::Path) -> std::io::Result<Option<KeyboardDevice>>
     if fd < 0 {
         return Err(std::io::Error::last_os_error());
     }
-    if !is_keyboard(fd) {
+    let kind = if is_keyboard(fd) {
+        DeviceKind::Keyboard
+    } else if is_gamepad(fd) {
+        DeviceKind::Gamepad
+    } else {
         unsafe { libc::close(fd) };
         return Ok(None);
-    }
+    };
     let name = ioctl_string(fd, 0x06);
     let phys = ioctl_string(fd, 0x07);
     let uniq = ioctl_string(fd, 0x08);
     let id = fingerprint(&name, &phys, &uniq);
+    let gamepad = (kind == DeviceKind::Gamepad).then(|| GamepadState::new(fd));
     Ok(Some(KeyboardDevice {
         id,
         name: if name.is_empty() {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "keyboard".to_string())
+                .unwrap_or_else(|| {
+                    if kind == DeviceKind::Gamepad {
+                        "gamepad".to_string()
+                    } else {
+                        "keyboard".to_string()
+                    }
+                })
         } else {
             name
         },
+        kind,
         keys: [false; 256],
         pressed: [false; 256],
+        gamepad,
         source: DeviceSource::Evdev {
             fd,
             path: path.to_path_buf(),
@@ -1057,8 +1495,92 @@ mod tests {
         // Highest word first: bit 30 is in the second (last) word, bit 105
         // would be in the first word.
         let words = [0u64, 1 << 30];
-        assert!(key_bit(&words, 30));
-        assert!(!key_bit(&words, 105));
+        assert!(bitmap_bit(&words, 30));
+        assert!(!bitmap_bit(&words, 105));
+    }
+
+    #[test]
+    fn gamepad_control_codes_round_trip_to_physical_inputs() {
+        assert_eq!(button_code(PAD_SOUTH), Some(0x130));
+        assert_eq!(dpad_code(0xa0), Some(0x220)); // D-pad Up
+        assert_eq!(axis_control(PAD_LEFT_STICK_LEFT), Some((0, false)));
+        assert_eq!(axis_control(PAD_LEFT_STICK_RIGHT), Some((0, true)));
+        assert_eq!(gamepad_control_name(PAD_SOUTH), "A");
+        assert_eq!(gamepad_control_name(PAD_LEFT_STICK_LEFT), "LSX-");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gamepad_axis_and_button_controls_use_deadzone() {
+        let mut pad = GamepadState {
+            axis_values: [0; 32],
+            axis_ranges: [None; 32],
+            buttons: [false; 0x300],
+            controls: [false; 256],
+            pressed: [false; 256],
+        };
+        pad.axis_ranges[0] = Some(AxisRange {
+            min: -1000,
+            max: 1000,
+            flat: 200,
+        });
+        pad.axis_values[0] = 0;
+        assert!(!pad.control_active(PAD_LEFT_STICK_LEFT));
+        assert!(!pad.control_active(PAD_LEFT_STICK_RIGHT));
+
+        pad.axis_values[0] = -1000;
+        assert!(pad.control_active(PAD_LEFT_STICK_LEFT));
+        assert!(!pad.control_active(PAD_LEFT_STICK_RIGHT));
+
+        pad.axis_values[0] = 150; // inside the 200-unit deadzone
+        assert!(!pad.control_active(PAD_LEFT_STICK_RIGHT));
+        pad.axis_values[0] = 1000;
+        assert!(pad.control_active(PAD_LEFT_STICK_RIGHT));
+
+        // Small digital hat ranges (-1..1) must still register both directions.
+        pad.axis_ranges[1] = Some(AxisRange {
+            min: -1,
+            max: 1,
+            flat: 0,
+        });
+        pad.axis_values[1] = -1;
+        assert!(pad.control_active(0xc2)); // axis 1 negative
+        pad.axis_values[1] = 1;
+        assert!(pad.control_active(0xc3)); // axis 1 positive
+
+        pad.buttons[0x130] = true;
+        assert!(pad.control_active(PAD_SOUTH));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_input_scan_finds_gamepads_but_not_mice() {
+        let text = "\
+I: Bus=0003 Vendor=045e Product=028e Version=0110
+N: Name=\"Fake Gamepad\"
+P: Phys=usb-1/input0
+S: Sysfs=/devices/virtual/input/input20
+U: Uniq=
+H: Handlers=js0 event20
+B: PROP=0
+B: EV=20000b
+B: KEY=1000000000000 0 0 0 0
+B: ABS=1
+
+I: Bus=0018 Vendor=06cb Product=ce07 Version=0100
+N: Name=\"Mouse\"
+P: Phys=i2c-mouse/input0
+U: Uniq=
+H: Handlers=event9 mouse0
+B: PROP=0
+B: EV=17
+B: KEY=30000 0 0 0 0
+B: ABS=3
+";
+        assert_eq!(
+            parse_input_event_paths(text),
+            vec![PathBuf::from("/dev/input/event20")]
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1087,7 +1609,7 @@ B: KEY=30000 0 0 0 0
 B: REL=3
 ";
         assert_eq!(
-            parse_keyboard_event_paths(text),
+            parse_input_event_paths(text),
             vec![PathBuf::from("/dev/input/event4")]
         );
     }
@@ -1118,8 +1640,10 @@ B: REL=3
             KeyboardDevice {
                 id,
                 name: format!("fake-{id}"),
+                kind: DeviceKind::Keyboard,
                 keys,
                 pressed: [false; 256],
+                gamepad: None,
                 source: DeviceSource::Xi2 { xid: -1 },
             }
         }

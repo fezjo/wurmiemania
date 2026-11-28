@@ -126,7 +126,18 @@ impl Game {
         for (i, p) in settings.players.iter_mut().enumerate() {
             if i < SANDBOX_WORMS {
                 let keys = (p.key_left, p.key_right, p.key_fire);
-                *p = PlayerSetup::new(PlayerKind::Human, DEFAULT_JOBS[i], keys.0, keys.1, keys.2, 1 + i as u8);
+                let reserved = p.reserved;
+                *p = PlayerSetup::new(
+                    PlayerKind::Human,
+                    DEFAULT_JOBS[i],
+                    keys.0,
+                    keys.1,
+                    keys.2,
+                    1 + i as u8,
+                );
+                // Keep the device fingerprint so a gamepad assigned to
+                // player 1 still drives the controlled sandbox worm.
+                p.reserved = reserved;
             } else {
                 p.kind = PlayerKind::Off;
             }
@@ -349,7 +360,7 @@ const DEFAULT_JOBS: [u8; SANDBOX_WORMS] = [7, 11, 6, 12];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::InputSnapshot;
+    use crate::sim::{InputSnapshot, PadState};
 
     fn game() -> Game {
         let mut g = Game::with_seed(Settings::default(), 7);
@@ -514,6 +525,25 @@ mod tests {
         assert!(g.worms[0].active && g.worms[0].alive);
         assert!(g.grid.is_empty(306, 200), "nearby trail was not cleared");
         assert_eq!(g.grid.get(300, 200), 0, "respawn should paint its own head");
+    }
+
+    #[test]
+    fn gamepad_actions_drive_the_controlled_worm() {
+        let mut g = game();
+        g.worms[0].job = Job::None;
+        let before = g.worms[0].heading;
+        let mut input = InputSnapshot::default();
+        input.player_pad[0] = PadState {
+            left: false,
+            right: true,
+            fire: true,
+            fire_pressed: true,
+        };
+        for _ in 0..10 {
+            g.update(1.0 / 60.0, &input);
+        }
+        assert_ne!(g.worms[0].heading, before, "gamepad did not turn");
+        assert!(g.worms[0].fire, "gamepad fire was not applied");
     }
 
     #[test]

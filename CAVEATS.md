@@ -248,9 +248,9 @@ location (or `WURMIEMANIA_CFG`).
 
 Default build has no audio dependencies.
 
-### 4.4 Per-keyboard input needs `/dev/input` access — **Environment**
+### 4.4 Per-keyboard and gamepad input need `/dev/input` access — **Environment**
 
-The port-only `Keyboards: MULTI` mode first tries Linux `evdev`, so the process
+The port-only `Devices: MULTI` mode first tries Linux `evdev`, so the process
 must be able to open `/dev/input/event*`. On most distributions that means
 membership in the `input` group (or a udev rule for the seat user). Without
 permission it falls back to XInput2 raw key events, which needs no extra
@@ -261,6 +261,11 @@ keyboard. Without either backend the Setup hover list says `No access` and the
 game keeps the original merged keyboard input. The game never fails to start. Set
 `WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0` or `WURMIEMANIA_MULTIKEYBOARD=0` to
 skip a backend.
+
+Gamepads are evdev-only: XInput2 is keyboard-only. A gamepad is identified by
+its `EV_ABS` axes plus standard `BTN_*` buttons, and the same `/dev/input`
+permission rules apply. Left/right/fire can be rebound to any supported
+gamepad button or axis direction in Setup.
 
 **keyd** grabs every physical keyboard and re-emits through one virtual device,
 so neither backend can separate keyboards behind it. Exclude the device(s) the

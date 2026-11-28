@@ -35,14 +35,15 @@ A second pass fixed these from `docs/original/06_jobs.md` / `05_playfield_and_wo
 - **Ability preview:** port-only job-picker pane with embedded web-site
   screenshots; left of the popup, follows the hovered job, `NO PREVIEW` for
   jobs without site art.
-- **Per-keyboard input:** Linux `evdev` backend with an automatic XInput2
-  raw-event fallback, Setup `Keyboards: SINGLE/MULTI`, a colour-coded hover
-  list, and rebinding that records the fingerprint in the cfg's reserved
-  bytes. evdev needs `/dev/input` access; XInput2 needs none but is name-based.
-  keyd is detected and warned about because it merges physical keyboards into
-  one virtual device — exclude the game's keyboard(s) in `/etc/keyd` or stop
-  keyd. Unit-tested; XInput2 capture/rebinding was live-tested on Xvfb. A real
-  two-keyboard test without keyd is still needed.
+- **Per-keyboard and gamepad input:** Linux `evdev` backend with an automatic
+  XInput2 raw-event fallback, Setup `Devices: SINGLE/MULTI`, a colour-coded
+  hover list, and rebinding that records the fingerprint in the cfg's reserved
+  bytes. evdev needs `/dev/input` access; XInput2 needs none but is name-based
+  and keyboard-only. Gamepads use evdev axes/buttons and are remappable to
+  left/right/fire. keyd is detected and warned about because it merges physical
+  keyboards into one virtual device — exclude the game's keyboard(s) in
+  `/etc/keyd` or stop keyd. Unit-tested; XInput2 capture/rebinding was
+  live-tested on Xvfb. A real two-keyboard test without keyd is still needed.
 
 Tests: **149 pass** at the 2026-11-28 team/render checkpoint. Live-verified with private Xvfb: 12 mana bars and the
 12-player round, round-over/main-menu/exit behaviour, hover growth from the

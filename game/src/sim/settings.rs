@@ -222,7 +222,7 @@ impl PlayerSetup {
         Job::from_code(self.job)
     }
 
-    /// Stable fingerprint of the physical keyboard this player's keys were
+    /// Stable fingerprint of the physical input device this player's keys were
     /// rebound on. `0` means "any keyboard" / the legacy merged input.
     /// Stored in the first four reserved cfg bytes, so the record size is
     /// unchanged.
@@ -237,6 +237,17 @@ impl PlayerSetup {
 
     pub fn set_keyboard_id(&mut self, id: u32) {
         self.reserved[..4].copy_from_slice(&id.to_le_bytes());
+    }
+
+    /// Whether the three key bytes hold logical gamepad controls rather than
+    /// keyboard VK codes. Stored in reserved byte 4; zero (old configs) means
+    /// keyboard.
+    pub fn input_is_gamepad(&self) -> bool {
+        self.reserved[4] != 0
+    }
+
+    pub fn set_input_is_gamepad(&mut self, gamepad: bool) {
+        self.reserved[4] = u8::from(gamepad);
     }
 
     fn decode(record: &[u8]) -> Self {
@@ -565,6 +576,7 @@ mod tests {
         settings.per_keyboard = true;
         settings.players[0].set_keyboard_id(0xdead_beef);
         settings.players[1].set_keyboard_id(0x0000_1234);
+        settings.players[0].set_input_is_gamepad(true);
 
         let encoded = settings.encode();
         assert_eq!(encoded[GLOBAL_OFFSET + 18], 1);
@@ -577,6 +589,8 @@ mod tests {
         assert_eq!(decoded, settings);
         assert_eq!(decoded.players[0].keyboard_id(), 0xdead_beef);
         assert_eq!(decoded.players[1].keyboard_id(), 0x0000_1234);
+        assert!(decoded.players[0].input_is_gamepad());
+        assert!(!decoded.players[1].input_is_gamepad());
     }
 
     #[test]
