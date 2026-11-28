@@ -1,3 +1,11 @@
+> **SUPERSEDED — DO NOT USE AS EVIDENCE (2026-11-27).**
+>
+> This document was written before the documentation-first rewrite. It contains
+> unverified claims and at least one accepted-as-wrong section (menu hover).
+> The authoritative, citation-backed reference is now `docs/original/`.
+> Keep this file only as a pointer; verify every claim against the decompiled
+> code before using it.
+
 # WurmieMania — UI, state machine, config and HUD specification
 
 Reverse-engineered from `WurmieMania.exe` (image base `0x00800000`), the Ghidra dump in

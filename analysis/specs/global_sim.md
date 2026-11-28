@@ -1,3 +1,11 @@
+> **SUPERSEDED — DO NOT USE AS EVIDENCE (2026-11-27).**
+>
+> This document was written before the documentation-first rewrite. It contains
+> unverified claims and at least one accepted-as-wrong section (menu hover).
+> The authoritative, citation-backed reference is now `docs/original/`.
+> Keep this file only as a pointer; verify every claim against the decompiled
+> code before using it.
+
 # WurmieMania — Global simulation, bonuses, entities and round flow
 
 Reverse-engineering notes for a faithful Rust port.
@@ -656,9 +664,9 @@ States:
 
 | State | Behaviour |
 |---|---|
-| 0 | Idle/cooldown. `timer = 1500/speed + Random(round(1500/speed))/10`; `state = 1`. At speed 50: **30.0–32.9 s**. |
+| 0 | Idle/cooldown. `timer = Random(round(speed))/10`; `state = 1`. At speed 50: **0.0–4.9 s**. (`_DAT_008a2310` is `0.0`, not 1500; the 1500 at `0x8a2308` is unused here.) |
 | 1 | Spawn. `state=2`, `timer=0`, choose type, position, show beam, set icon material, play `bonus.mp3`. |
-| 2 | Beam visible, icon hidden. `timer += dt`, `n = round(timer*100)`. If icon hidden and `n > 72` → show icon, `state=3`. While `n < 144`: beam material = zero-pad2(`n/3`) → `"00".."47"` (myst textures, 33.3 fps). Else: hide beam, `state=4`, `timer = 750/speed + Random(round(2500/speed))/10` (**15.0–19.9 s** at speed 50). |
+| 2 | Beam visible, icon hidden. `timer += dt`, `n = round(timer*100)`. If icon hidden and `n > 72` → show icon, `state=3`. While `n < 144`: beam material = zero-pad2(`n/3`) → `"00".."47"` (myst textures, 33.3 fps). Else: hide beam, `state=4`, `timer = 750/speed + Random(round(speed))/10` (**15.0–19.9 s** at speed 50). |
 | 3 | Icon visible, still `n < 144`. `timer += dt`; animate icon (random 4-frame, see below); same beam animation/expiry as state 2. |
 | 4 | Long visible phase. `timer -= dt`; animate icon; when `timer < 0` → `state=5`, `timer = 20/speed` (0.4 s), hide icon. |
 | 5 | `timer -= dt`; animate icon; when `<0` → `state=6`, timer=0.4 s, show icon. |
@@ -1167,7 +1175,7 @@ Other functions:
 `FUN_008be250`: `0x8be47c=30.0, 0x8be480=50.0, 0x8be484=640.0`.
 `FUN_008be488`: `0x8bf54c=100.0, 0x8bf564=ext 0.3, 0x8bf570=8.0, 0x8bf5b0=16.0,
 0x8bf5b4=40.0, 0x8bf5b8=7.0, 0x8bf5bc=0.5`.
-`FUN_008a1894`: `0x8a2308=1500.0 (base spawn cooldown), 0x8a230c=10.0,
+`FUN_008a1894`: `0x8a2308=1500.0 (unused by the bonus state machine), 0x8a230c=10.0, 0x8a2310=0.0 (cooldown threshold/base),
 0x8a2310=0.0, 0x8a231c="00", 0x8a2320=16.0, 0x8a232c="bonus.mp3",
 0x8a2338=100.0, 0x8a2344="0", 0x8a2348=2500.0, 0x8a234c=750.0, 0x8a2350=20.0`.
 `FUN_0089f610`: `0x8a0ca8=40.0, 0x8a0cc0=16.0, 0x8a0d14=π, 0x8a0d20=180.0,
@@ -1388,7 +1396,7 @@ cut_worms_in_radius(p, r, include_owner, skip_owner, skip_antivirus, return_hit)
 if not g.bonuses_enabled: return
 for slot in 0..g.player_count-1:
     switch slot.state:
-      0: slot.timer = 1500/speed + rnd(round(1500/speed))/10; slot.state=1
+      0: slot.timer = rnd(round(speed))/10; slot.state=1
       1: slot.timer=0; slot.state=2
          slot.type = rnd(11)
          if slot.type==9: ar++; if ar+av >= players/2: slot.type=rnd(9)
@@ -1401,12 +1409,12 @@ for slot in 0..g.player_count-1:
          if not icon.visible and n>72: icon.visible=true; slot.state=3; slot.t=now
          if n < 144: beam.material = zpad(dec(n/3),2)
          else: beam.visible=false; slot.state=4
-               slot.timer = 750/speed + rnd(round(2500/speed))/10
+               slot.timer = 750/speed + rnd(round(speed))/10
       3: slot.timer += dt; n=round(slot.timer*100)
          icon.material = icon_frame(slot.type, rnd(4))
          if n < 144: beam.material = zpad(dec(n/3),2)
          else: beam.visible=false; slot.state=4
-               slot.timer = 750/speed + rnd(round(2500/speed))/10
+               slot.timer = 750/speed + rnd(round(speed))/10
       4: slot.timer -= dt; icon.material=icon_frame(slot.type,rnd(4))
          if slot.timer<0: slot.state=5; slot.timer=20/speed; icon.visible=false
       5: slot.timer -= dt; icon.material=icon_frame(slot.type,rnd(4))

@@ -1,3 +1,11 @@
+> **SUPERSEDED — DO NOT USE AS EVIDENCE (2026-11-27).**
+>
+> This document was written before the documentation-first rewrite. It contains
+> unverified claims and at least one accepted-as-wrong section (menu hover).
+> The authoritative, citation-backed reference is now `docs/original/`.
+> Keep this file only as a pointer; verify every claim against the decompiled
+> code before using it.
+
 # WurmieMania — AI, timers, static tables and settings (port specification)
 
 Scope: exact behaviour of the CPU worm controllers, the per-frame input pipeline, every

@@ -1,0 +1,37 @@
+# Deliberate deviations from the original
+
+The port must first reproduce the original. Anything in this file is a
+**conscious** difference: it has a reason, and it must not be confused with a
+bug or a guess.
+
+## Approved / defensible deviations
+
+| Area | Original | Port | Why |
+|---|---|---|---|
+| Infernal flame rendering | two `TGLFireFXManager` particle emitters with GLScene particle properties | two small procedural particle clusters at the exact same angles/positions | Reproducing GLScene's runtime particle manager is out of scope; the gameplay geometry and damage are exact (`06_jobs.md`). |
+| Worm head rendering | two `TGLLightSource` objects plus attached glow sprites created at runtime | concentric white/player-colour circles of about 26 px | The 3D light/glow graph is GLScene-internal; the position/colour are matched (`10_hud_and_rendering.md`). |
+| Global frame dt | raw GLCadencer delta; only worm movement clamps `>0.1` to `0.01` | `App::tick` clamps the frame delta to 0.05 s | Prevents multi-second jumps after a window stall. Gameplay timers therefore never see the original's huge deltas. |
+| Positional audio | BASS 3D pan/attenuation from the effect position | plain stereo playback (no panning) | Audio backend limitation; see `13_audio_and_speech.md`. |
+| Music playback | live BASS module playback | offline libopenmpt render looped through rodio | Simpler dependency; track and loop length preserved. |
+| RNG seed | process startup seed | clock-derived seed | Replays cannot be bit-identical; the LCG itself is exact (`01_boot_and_frame.md`). |
+| 64-bit floats | x87 80-bit extended for some intermediates | Rust `f64` with `round_ties_even` where Dijkstra/Delphi rounds | Tiny long-run drift; documented in the old caveats. |
+| In-match Escape | aborts immediately to the main menu (state 4) | first Escape pauses and asks for a second Escape; any other input cancels | User request: a single accidental key press must not throw away a long match. |
+| Player count | 12 worm slots plus a 13th object | up to 14 players and 14 bonus slots | User request; the HUD has room for two more bottom mana bars. The loader still accepts the legacy 164-byte 12-player cfg and writes a 188-byte 14-player cfg. |
+| Xonix map value | `12` (the 13th palette entry) | `15`, because 12/13 are now player indices | Consequence of the 14-player extension. `0xFF` remains empty. |
+| Master volume | no volume setting in the original cfg | Setup `Volume:` 0..100 at `(295,430)`, stored in the cfg's first padding byte (`g[17]`) | User request; the game was too loud. The byte is otherwise unused. The title-case label is a port-only asset rendered in the label font (Cooper Black 22 px at the reference cap height; the exact Cooper Antique face is commercial) and embedded in the binary. |
+| Settings layout | 12 player rows at 16-px pitch | 14 player rows at 14-px pitch with a 0.9 label scale | Needed to fit 14 rows above the unchanged bottom section. |
+| Player numbers 13/14 | no such labels (12-player original) | composed, horizontally condensed, and height-normalized to the 15-px pre-rendered two-digit labels | Keeps the 14-player extension visually consistent with `1`..`12`. |
+| Ability menu order | original order (Traveller first) | Killer, Shooter, Laser Shooter, Infernal, Rocket Launcher, Atomic Bomber, Repeller, Reverser, Warper, Traveller, Teleporter, Speeder, Stopper, Pauser, Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector, Random | User-requested grouping by role; job ids/cfg encoding are unchanged. |
+| OEM key codes | `keys.dat` uses ASCII codes for punctuation, so `.`/`Del`, `` ` ``/Numpad0, `'`/Right and `,`/PrintScreen collide | Windows `VK_OEM_*` codes (`190`, `192`, `222`, `188`, ...) and port fallback names | Makes each physical key bindable and displayable; the original's first-match lookup mislabels period as DEL. |
+
+## Decisions still to make
+
+| Area | Port | Question |
+|---|---|---|
+| IQ10 AI hazards | simplified compared with `12_ai.md` | implement the full plan simulator or accept a weaker bot? |
+| Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
+| Network menu entries | absent | unreachable in v1.6; keep absent. |
+| Multiplayer joystick input | absent | original DXInput joystick support is not ported. |
+| Per-keyboard USB input | not implemented; macroquad/miniquad key events have no device id | user requested per-keyboard colour-coded binding. Deferred: needs an `evdev` backend (read access to `/dev/input`) or XInput2 (uncertain under Wayland). |
+| Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |
+| Atomic AI alarm | `+0xf80` is set only on the launch frame | `atomic_armed` stays true while the atomic entity is alive | only the simplified AI consumes it; recorded here so it is not mistaken for parity. |

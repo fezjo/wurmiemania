@@ -1,0 +1,84 @@
+# Known original quirks and bugs
+
+These are real behaviours of WurmieMania v1.6. A parity build keeps them unless
+`15_deviations.md` explicitly says otherwise. Each item cites the subsystem doc
+with the decompiled evidence.
+
+## Simulation
+
+1. `dt > 0.1` is replaced with `0.01` inside the worm update; effects use the
+   raw frame delta. (`05`, `01`)
+2. Worm head probes: own colour on the +3 px look-ahead kills, own colour on the
+   2x2 brush cells is ignored; other trails and xonix walls kill on the 2x2
+   cells. There is no head-to-head collision. (`05`)
+3. A branch deactivated by collision still paints its trail that frame; an
+   out-of-bounds branch is deactivated and skips the paint. (`05`)
+4. Multiplier branches 0-3 all spawn at the same `head − 5·dir(H)` point; only
+   their angles differ. Branch 4 is the round anchor and is created once per
+   round. (`06`)
+5. The multiplier b0 angle is `H+60`; using `H` makes it run down the parent's
+   trail and die on the look-ahead probe. (`06`)
+6. Repeller has no distance limit and no zero-distance guard; it pushes
+   teammates too. (`06`)
+7. Atomic bombs can kill their owner; bombs and killer fireballs have no owner
+   exclusion; the rocket impact explicitly excludes its owner; laser and virus
+   exclude only the owner, not teammates. (`07`, `09`)
+8. Stopper/pauser zero speed and turn flags but still run bounds, probes and
+   trail painting. (`06`, `05`)
+9. The thinner/thicker disc's y upper bound is `cy+R+1` while x is `cx+R−1`. (`06`)
+10. Fireball/laser animation frames wrap `2 → 0` in the same tick, so their
+    maximum sizes are 18 and 14 px, never 20/16. (`07`)
+11. Atomic clouds are 128×192 (2× the 64×96 textures) and the sprite is shifted
+    32 px up from the damage centre. (`07`)
+12. Xonix has no visible sprite; it writes one map byte per frame and the map
+    renderer paints value 12 white. (`09`)
+13. Digger sprite frames are random `digger1/2/3/2`, not an ordered walk. (`09`)
+14. Death rip shrinks from 16 to 8 px while drifting at 3 px/s. (`07`)
+15. Teleporter reticle frame is random every frame, not sequential. (`09`)
+
+## Bonuses
+
+16. Bonus cooldown is `Random(round(1500/speed))/10` = 0..2.9 s at speed 50.
+    (`08`)
+17. Icon frame is `round((now−reveal)·4) mod 4`: a deterministic 4 Hz loop, not
+    random and not 1 Hz. (`08`)
+18. Invisible blink states 5/7/9 are still pickable; the final visible state 10
+    is not. (`08`)
+19. One pickup can award the same bonus to every overlapping head/segment/worm
+    in the same frame. (`08`)
+20. Anti-bonus counters increment before the cap test and are not rolled back on
+    a re-roll; a picked anti-bonus never decrements its counter. (`08`)
+21. Poison clamps to exactly 1.0, not 0. (`08`)
+22. The beam sprite is 96×192 over a 48×96 texture. (`08`)
+
+## UI / HUD
+
+23. Hover is multiplicative and capped at 1.05×; the hit box never grows, and
+    every overlapping hoverable item grows while only the last id is returned.
+    (`03`)
+24. Hidden sprites are still hover-tested; only the hoverable flag gates it.
+    (`03`)
+25. The About screen has no hover; any click closes it. (`03`)
+26. `hit_the_fire_button` is a static label, hoverable 0. (`03`)
+27. The countdown is 0.5 s of `get_ready`, then 3/2/1/go at 0.6 s each, then a
+    further 0.5 s before play; worms already move during it. (`01`, `11`)
+28. The HUD “Game Number” is the number of remaining rounds, not a score limit.
+    (`10`, `11`)
+29. The real-time clock digits are placed at x 627/639 (minutes) and 596/608
+    (hours), with the colon at 611. (`10`)
+30. Mana bars are twelve: four per side and four below the playfield; fill
+    length is `min(mana,81)` pixels, not a percentage. (`10`)
+31. The playfield grid spacing, scroll speed and colour are random each round;
+    each colour channel is 0..63, giving a dark random tint. (`10`)
+32. Scores re-order the scoreboard rows each update (rank position, player
+    colour). (`10`)
+
+## Round flow
+
+33. Teams can be up to four; team mode skips same-team targets only for
+    fireball/bomb bonuses, not for other effects. (`08`, `07`)
+34. A draw or a win decrements the games counter; match-over replaces the
+    round-result screen when it reaches zero. (`11`)
+
+If a port change fixes one of these on purpose, record it in
+`15_deviations.md` with the reason.
