@@ -108,3 +108,9 @@ it fixed.
 | 2026-11-28 | Bonuses: digger | Bonus digger starts at entity x `-26` (sprite x `-10`), not `-10`. | `0089f610:1204-1224`, `08` |
 | 2026-11-28 | Bonuses: sound | `fireball.mp3` pickup sound is throttled (0.3 s) and silent without a target; spawn sound pans from `X - 1`. | `0089f610:512-523`, `008a1894:197` |
 | 2026-11-28 | Bonuses: speed | Speed bonus expires on `5.0 < now - start` (was `>=` of a precomputed end time); counters are no longer floored at zero; fireball with zero distance has a NaN direction instead of a heading fallback. | `00897ea8:331`, `0089f610:220-560` |
+| 2026-11-28 | Worm | Every lethal head probe calls the death routine again (no early exit): a crash into another colour plays `death.mp3` once per call (up to 4); after a probe promotion the later probes use the promoted head, and the promoted head is stamped. | `00897ea8:2646-2937`, `0089e114`; `05` |
+| 2026-11-28 | Worm | Death sprite and sound position use the previous head `+0x20` (was the new head for out-of-bounds deaths). | `0089e114:69-72` |
+| 2026-11-28 | Worm | Branches integrate from their current position (was `branch_prev`); positions and turns use one fused multiply-add as the x87 extended product does. `Worm::update` no longer clamps `dt`; `worm::physics_dt` is the single `0.1 -> 0.01` replacement. | `00897ea8` disassembly `0x89b5ea-0x89b8d1` |
+| 2026-11-28 | RNG | `DelphiRng::range(0)` advances the seed like `Random(0)`. Removed the unused `bool`, `f32` and `shuffle`. | `0080317c` |
+| 2026-11-28 | Spawn | The slot shuffle swaps the slots of two random worms 101 times and mode-4 placement walks players in index order, as the original. | `008a60e0` shuffle loop, `0089d998` mode 4 |
+| 2026-11-28 | Cleanup | Removed the unused demo `playfield.rs` and `config::MAX_FRAME_DT`. | - |

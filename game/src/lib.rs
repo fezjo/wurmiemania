@@ -18,7 +18,6 @@ pub mod keyboard;
 pub mod label_text;
 pub mod keymap;
 pub mod music;
-pub mod playfield;
 pub mod previews;
 pub mod render;
 pub mod sim;

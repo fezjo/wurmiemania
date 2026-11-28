@@ -47,3 +47,5 @@ bug or a guess.
 | Sprite positions | float32 sprite coordinates | `f64` | sub-pixel; only changes a carve edge at exact `.5` boundaries. |
 | Atomic cloud x | centred on the blast | drawn 8 px right | user-requested; damage and crater unchanged. |
 | Atomic of worm 1 after the slot-1 rocket bug | target sprite stays | the frame becomes a missing cloud material, so nothing is drawn | the damage/no-crater behaviour is reproduced. |
+| Worm spawn paint | `Worm::spawn` stamps the 2x2 brush at the spawn point | nothing is painted until the first update sweep | the sweep stamps the same cell on the first frame; only a worm that dies or is frozen before moving differs. |
+| Start position mode 4 | at most 200 random tries per worm, then the last try is kept | retries until no lower-numbered player is within 100 px | the original would hang on an impossible layout. |

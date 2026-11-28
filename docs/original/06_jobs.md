@@ -1242,12 +1242,12 @@ decompile (the decompiled fan has the same 1 + 7 vertex layout).
 
 ## Open questions
 
-* **Branch first-frame survival.** The code creates branches at
-  `head - 5*dir(H)` (multiplier) or ±25/50 px sideways (reproducer), then runs
-  branch bounds/probes in the same update. Own trail cells deactivate a
-  branch. Why the original's branches usually survive needs a frame-by-frame
-  capture or an annotated disassembly of the branch probe order; do not
-  "fix" this by ignoring own trail without documenting the deviation.
+* **Branch first-frame survival** (settled, `05_playfield_and_worms.md` "Original
+  branch survival analysis"). Branches are created in the job switch, then
+  moved and probed in the same update. Probes 2-5 ignore the worm's own colour
+  and only the +3 px look-ahead reacts to it; the look-ahead of every seeded
+  branch lands about 2.5 px beside the parent's trail, so branches survive
+  unless they spawn out of bounds or on another colour.
 * **`+0xefd` meaning.** Job 11 sets it to 1. `FUN_008b42cc` treats `0` as a
   25-frame launch/arming animation path and non-zero as the flight path
   (`008b42cc:1421-1540`). The exact design intent is not named.

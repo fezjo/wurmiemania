@@ -289,7 +289,8 @@ if (_DAT_0089d56c < (float10)(double)CONCAT44(param_5,param_4)) {
 
 So **if `dt > 0.1`, `dt` becomes `0.01`**, not `0.1`. A long frame (window
 drag, breakpoint) therefore moves worms *less* than a normal frame. This is an
-original quirk and must be reproduced.
+original quirk and must be reproduced (`worm::physics_dt`, applied by
+`sim/mod.rs` before the job and worm updates; `Worm::update` takes the result).
 
 ### 2. Speed and temporary speed bonus
 
@@ -371,11 +372,11 @@ Outside the `+0x59` gate, `0x897ea8` still runs:
 
 - job `0x10` reticle animation (lines 1881-1950);
 - job `0x11` repeller orbit/clear circle (lines 1951-2229);
-- job `0x12` dissolve radius (lines 2230-2318).
+- job `0x12` (thicker) radius and disc (lines 2230-2318).
 
-Those are job details; only their map writes matter here: the repeller/job
-`0x12` code writes `0xFF` with multi-cell circles/squares, and job `0x12` writes
-the player id into a circle (`00897ea8:2305`).
+Those are job details (see `06_jobs.md`); only their map writes matter here:
+the repeller code writes `0xFF` with multi-cell circles/squares, and job `0x12`
+writes the player id into a disc behind the head (`00897ea8:2305`).
 
 ### 5. Remote-control suppression
 
@@ -425,8 +426,10 @@ if (*(char *)(param_1 + 0x55) != '\0') {
 }
 ```
 
-`_DAT_0089d7bc` is f32 **400.0 deg/s**. The arithmetic is deliberately done in
-single precision (`(float)` casts), then stored back as f64.
+`_DAT_0089d7bc` is f32 **400.0 deg/s**. The `(float)` casts in the Ghidra
+output are an artefact: the disassembly (`0x89b5ea-0x89b61e`) is
+`fld dword 400.0; fmul qword dt; fsubr/fadd qword heading; fstp qword`, i.e. the
+heading stays a full double and the product is an exact extended temporary.
 
 Left (`+0x54`) subtracts, right (`+0x55`) adds. Since `+y` is down, decreasing
 the angle turns toward `-y` (counter-clockwise on screen).
@@ -470,7 +473,10 @@ y_new = y_prev + dt * speed * sin(heading)
 ```
 
 `FUN_00802b1c` is `fcos`, `FUN_00802b44` is `fsin`. There is no swept collision
-and no movement sub-stepping; a fast frame can tunnel between probes.
+and no movement sub-stepping; a fast frame can tunnel between probes. The base
+is the previous head `+0x20/+0x28`, not `+0x30/+0x38` (disassembly
+`0x89b67e-0x89b6c1`); the branches likewise add to their *current* position
+`+0x208/+0x230` (`0x89b85b`, `0x89b8bd`).
 
 ### 9. Move and turn every branch
 
@@ -606,6 +612,15 @@ if (((*(char *)(param_1 + 0x70) != '\x01') || (*(char *)(param_1 + 0x59) == '\0'
 The same guard exists in all five probe blocks. It suppresses death for job 1
 while fire is held and the timer is above 1.0.
 
+**There is no early exit between probes.** Every lethal probe calls
+`FUN_0089e114` again (`00897ea8:2646-2937`), and each call that finds no branch
+plays `death.mp3` again, so running into a wall of another colour stacks up to
+four death sounds (probes 2-5). For jobs 8/`0x0d` a promotion changes
+`+0x30/+0x38`, which the following probes re-read, so a promoted head that is
+still lethal promotes the next branch within the same frame, and the head paint
+below still runs for the promoted head (it only checks `+0x04`). The port
+counts the calls in `Worm::death_events`.
+
 The probes do not check the other worms’ heads. There is **no head-to-head
 collision** in `0x897ea8`; worms pass through each other. (Job-specific code,
 e.g. the atomic job, has its own distance checks.)
@@ -656,9 +671,8 @@ After painting:
 *(undefined4 *)(param_1 + 0x2c) = *(undefined4 *)(param_1 + 0x3c);
 ```
 
-**The head brush is always 2x2. No job-dependent thicker brush exists in
-`0x897ea8`.** The `thick` bonus / digger behaviour must be implemented by
-another function if it exists; it is not here.
+The head brush is always 2x2; the thicker job (`0x12`) paints a separate disc
+behind the head earlier in the same function (`06_jobs.md`).
 
 ### 13. Branch loop (`LAB_0089c8e5`)
 
@@ -1258,6 +1272,24 @@ Global values:
 - `DAT_0090855e`: spawn-placement mode `0..5`.
 - `DAT_008c8a4c/DAT_008c8a50`: current time as f64.
 
+## Legacy-matching complexity in the port
+
+Code that is more involved than a from-scratch design because the original's
+behaviour forces it:
+
+| Where | Why it is complicated | Simpler equivalent? |
+|---|---|---|
+| `Worm::update` probe loop, `Worm::hit`, `death_events` | The original calls the death routine once per lethal probe with no exit, re-reading the head after a promotion; the count drives stacked `death.mp3` plays. | No: breaking after the first hit changes the sound and the promotion chain. |
+| `turned`, `step.mul_add(..)` in `Worm::update` | x87 keeps products in extended precision before one store to a double. A fused multiply-add is the closest f64 form. | Plain `a + b * c` is within 1 ulp and visually identical, but not bit-stable against the original. |
+| `Worm::spawn_branches`, parallel `branch_*` arrays | Five fixed `TCerv` slots with the anchor branch created once per round, no clamping or reflection of seeds. | An array of `Branch` structs would be neater; it touches `ai`, `bonus`, `entities`, `jobs` and rendering, so it was left. |
+| `sweep` / `stamp` | The trail is a 2x2 brush of four independently rounded cells (`-1` applied before rounding), stepped at 0.5 px with `n = round(2d) + 1`. | No: other brush/line algorithms light different cells on diagonals. |
+| `probe_point` / `probe_lethal` | One probe reacts to own colour, four ignore it, each with its own rounding and the `0..607 / 0..407` clamp. | No. |
+| `Worm::update` warper block | The wrap checks run every frame while fire is held, with destinations 605/2 and 405/2 and both position fields set. | No. |
+| `physics_dt` | A long frame gets 0.01 s, not 0.1 s, in the worm/job update only. | No. |
+| `BonusSystem::tick_speed_bonuses` | The original expires the speed bonus inside the worm update after applying the factor; the port does it right after. | Moving it into `Worm::update` needs the scene clock passed in. |
+| `DelphiRng::range` | `Random(n)` always advances, even for `n == 0`, and multiplies unsigned. | No. |
+| `Worm::auto_press`, `Worm::drain` | IQ10 travellers/warpers press fire on their own at the moment of death and pay a frame of cost with an extended-precision product. | No. |
+
 ## Original quirks
 
 1. **Inverted `dt` clamp.** `dt > 0.1` becomes `0.01`, not `0.1`.
@@ -1301,8 +1333,8 @@ Global values:
     death sprite up to five times. For job 8/0x0d the later probes are
     recomputed from the new `+0x30/+0x40`, so probe 1 can promote the first
     branch and probe 2 can promote the second if the promoted point/heading is
-    still lethal, and so on. This is a substantial original quirk that a port
-    must decide about explicitly.
+    still lethal, and so on. The port reproduces this (`Worm::death_events`,
+    one `death.mp3` per call).
 
 ## Open questions
 
@@ -1312,15 +1344,14 @@ Global values:
    needs `10_hud_and_rendering.md` / a live capture.
 2. **Object 12.** Allocated, given white colour, never updated in the reviewed
    loops. Its purpose (dummy, effect slot, or leftover) is unproven.
-3. **`FUN_00802b60` rounding at `.5`.** The grid mode uses `round(sqrt(n))`;
-   Delphi `Round` is bank-to-even under the default x87 control word. A live
-   capture with 5 or 10 players would settle the exact grid.
-4. **No thicker trail found.** `0x897ea8` always uses the 2x2 brush. If the
-   shipped game has a thicker digger path, it is painted by another function
-   (possibly `0x8bdd54` or the xonix/digger code). Needs a live capture or a
-   review of those functions.
-5. **What sets `+0xf28/+0xf30/+0xf38`.** Usage is clear (5 s speed factor), but
-   the writer is in the bonus/effect code, not this function.
+3. **Grid-mode `round(sqrt(n))` at `.5`.** `FUN_00802b54` is `fistp` under
+   the default x87 control word, i.e. ties-to-even (the port uses
+   `round_ties_even` everywhere). `sqrt(n)` is never exactly `k + 0.5` for
+   integer `n`, so the grid is unaffected.
+4. **`+0xf28/+0xf30/+0xf38`** (5 s speed factor) are written by the speed-bonus
+   pickup (`08_bonuses.md`); the port expires the bonus in
+   `BonusSystem::update` right after the worm update, the same frame the
+   original clears it.
 6. **Random timers in `0x8a2354`.** The decompiler does not show the value
    rounded by `FUN_00802b54` before `FUN_0080317c`; the `rand()/100` range is
    therefore not fully proven.
@@ -1332,25 +1363,19 @@ Global values:
 Relevant Rust modules:
 
 - `game/src/sim/worm.rs`
-  - `Worm::update` — dt, speed, turn, move, bounds, head probes, paint.
+  - `Worm::update` — speed, turn, move, bounds, head probes, paint;
+    `physics_dt` is the `dt` replacement.
   - `Worm::update_branches` — branch bounds/probes/paint.
-  - `Worm::spawn_branches`, `kill_or_promote`, `paint_trail`, `paint_brush`.
+  - `Worm::spawn_branches`, `kill_or_promote`; free functions `turned`,
+    `probe_point`, `probe_lethal`, `sweep`, `stamp`.
 - `game/src/sim/jobs.rs`
   - `multiplier_branches`, `reproducer_branches`, branch seed creation.
 - `game/src/sim/grid.rs` — map bytes, `EMPTY`, xonix value.
 - `game/src/sim/bonus.rs` / `entities.rs` — code that reads `+0x30` for pickup
   or `+0x20` for weapon targeting.
 
-Current port deviations that matter for parity (each needs an explicit entry
-in `15_deviations.md` before changing):
-
-| Port | Original |
-|---|---|
-| `branch_grace = 2` frames | no grace; a branch can die on its first update |
-| branch probes ignore own colour on **all** five probes | own colour kills on probe 1 only |
-| branch spawn is clamped to `1..606/1..406` and angle reflected | no clamp/reflect; out-of-bounds kills silently |
-| multiplier branch 0 angle = `heading` | `heading + 60°` |
-| warper wrap x = `612.0` | `605.0` |
+The port follows the original in all of these; deliberate differences are in
+`15_deviations.md`.
 
 If the port reports “branch dies immediately”, compare it against the
 *Original branch survival analysis* below. The most common original causes are
@@ -1382,12 +1407,13 @@ Exact order and constants for a parity implementation:
     `rx < 2 → x = 605`, `rx >= 606 → x = 2`, `ry < 2 → y = 405`,
     `ry >= 406 → y = 2`, and sets both prev and current. Otherwise call death
     and skip the head paint.
-11. Five head probes in order:
+11. Five head probes in order, **without stopping after a hit**:
     `P0 = Round(x-1+3cos(H)), Round(y-1+3sin(H))` — own id kills.
     `P1..P4 = Round(x,y), Round(x-1,y), Round(x,y-1), Round(x-1,y-1)` —
     `cell != 0xFF && cell != own id` kills.
     Apply the job-1 invulnerability guard to every probe.
-12. If alive: paint the head trail from `prev` to current with a 2x2 brush,
+12. If alive (also right after a probe promotion; an out-of-bounds death or
+    promotion skips steps 11-12): paint the head trail from `prev` to current with a 2x2 brush,
     0.5 px samples, then set `prev = current`.
 13. For each active branch:
     - bounds: `Round(bx)` in `1..606`, `Round(by)` in `1..406`; on failure

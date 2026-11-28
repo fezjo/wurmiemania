@@ -44,71 +44,83 @@ with the decompiled evidence.
 18. Lasers stay active until the farthest of the four tips leaves the screen,
     so a laser aimed near an edge blocks the next cast for seconds. (`07`)
 
+19. Every lethal head probe calls the death routine again: running into a
+    wall of another colour plays `death.mp3` up to four times at once, and a
+    multiplier/reproducer whose promoted head is still lethal promotes the
+    next branch in the same frame. A promoted head is still stamped that
+    frame. (`05`)
+20. A death or branch promotion caused by the bounds test skips the head
+    probes and the head paint, and the death sprite sits at the previous
+    head, one step behind the visible worm. (`05`)
+21. The spawn shuffle swaps the slot of two random *worms* 101 times; the
+    mode-4 rejection test only compares against lower-numbered players'
+    anchors. (`05`)
+
 ## Bonuses
 
-16. Bonus cooldown is `Random(round(1500/speed))/10` = 0..2.9 s at speed 50.
+22. Bonus cooldown is `Random(round(1500/speed))/10` = 0..2.9 s at speed 50.
     (`08`)
-17. Icon frame is `round((now−reveal)·4) mod 4`: a deterministic 4 Hz loop, not
+23. Icon frame is `round((now−reveal)·4) mod 4`: a deterministic 4 Hz loop, not
     random and not 1 Hz. (`08`)
-18. Invisible blink states 5/7/9 are still pickable; the final visible state 10
+24. Invisible blink states 5/7/9 are still pickable; the final visible state 10
     is not. (`08`)
-19. One pickup can award the same bonus to every overlapping head/segment/worm
+25. One pickup can award the same bonus to every overlapping head/segment/worm
     in the same frame. (`08`)
-20. Anti-bonus counters increment before the cap test and are not rolled back on
+26. Anti-bonus counters increment before the cap test and are not rolled back on
     a re-roll; a picked anti-bonus never decrements its counter. (`08`)
     The fireball pickup sound is throttled to once per 0.3 s and only plays
     when a target exists; a zero fireball distance gives a NaN direction. (`08`)
-21. Poison clamps to exactly 1.0, not 0. (`08`)
-22. The beam sprite is 96×192 over a 48×96 texture. (`08`)
+27. Poison clamps to exactly 1.0, not 0. (`08`)
+28. The beam sprite is 96×192 over a 48×96 texture. (`08`)
 
 ## UI / HUD
 
-23. Hover is multiplicative and capped at 1.05×; the hit box never grows, and
+29. Hover is multiplicative and capped at 1.05×; the hit box never grows, and
     every overlapping hoverable item grows while only the last id is returned.
     (`03`)
-24. Hidden sprites are still hover-tested; only the hoverable flag gates it.
+30. Hidden sprites are still hover-tested; only the hoverable flag gates it.
     (`03`)
-25. The About screen has no hover; any click closes it. (`03`)
-26. `hit_the_fire_button` is a static label, hoverable 0. (`03`)
-27. The countdown is 0.5 s of `get_ready`, then 3/2/1/go at 0.6 s each, then a
+31. The About screen has no hover; any click closes it. (`03`)
+32. `hit_the_fire_button` is a static label, hoverable 0. (`03`)
+33. The countdown is 0.5 s of `get_ready`, then 3/2/1/go at 0.6 s each, then a
     further 0.5 s before play; worms already move during it. (`01`, `11`)
-28. The HUD “Game Number” is the number of remaining rounds, not a score limit.
+34. The HUD “Game Number” is the number of remaining rounds, not a score limit.
     (`10`, `11`)
-29. The real-time clock digits are placed at x 627/639 (minutes) and 596/608
+35. The real-time clock digits are placed at x 627/639 (minutes) and 596/608
     (hours), with the colon at 611. (`10`)
-30. Mana bars are twelve: four per side and four below the playfield; fill
+36. Mana bars are twelve: four per side and four below the playfield; fill
     length is `min(mana,81)` pixels, not a percentage. (`10`)
-31. The playfield grid spacing, scroll speed and colour are random each round;
+37. The playfield grid spacing, scroll speed and colour are random each round;
     each colour channel is 0..63, giving a dark random tint. (`10`)
-32. Scores re-order the scoreboard rows each update (rank position, player
+38. Scores re-order the scoreboard rows each update (rank position, player
     colour). (`10`)
 
 ## Round flow
 
-33. Teams can be up to four; team mode skips same-team targets only for
+39. Teams can be up to four; team mode skips same-team targets only for
     fireball/bomb bonuses, not for other effects. (`08`, `07`)
-34. A draw or a win decrements the games counter; match-over replaces the
+40. A draw or a win decrements the games counter; match-over replaces the
     round-result screen when it reaches zero. (`11`)
 
 ## AI
 
-35. IQ10 executes the best plan's steps with the *last built* plan's step count
+41. IQ10 executes the best plan's steps with the *last built* plan's step count
     and start time, so fixed manoeuvres run on into leftover steps and long
     random winners are cut short. (`12`)
-36. The planner scores survival up to plan end or horizon + 10 s, and always
+42. The planner scores survival up to plan end or horizon + 10 s, and always
     draws all 200 random plans even after a bonus stopped the search. (`12`)
-37. The atomic bomber CPU is not held off by its cooldown: it presses fire every
+43. The atomic bomber CPU is not held off by its cooldown: it presses fire every
     other frame while an enemy is within 32 px or the path is blocked. (`12`)
-38. CPU infernal/pauser use the blocked-path timer even when an enemy was found
+44. CPU infernal/pauser use the blocked-path timer even when an enemy was found
     first; the planner treats its own atomic bomb as a hazard. (`12`)
-39. AI commands are produced after the frame's movement, so they take effect one
+45. AI commands are produced after the frame's movement, so they take effect one
     frame late, and the stopper alarm `+0xf80` lives for one frame only. (`12`)
-40. The erector wall stamps by linear map index without a per-axis check, so a
+46. The erector wall stamps by linear map index without a per-axis check, so a
     stamp at `x == 0` writes the last cell of the previous row. (`06`)
-41. Infernal, thicker and erector share one press-sound gate per job across all
+47. Infernal, thicker and erector share one press-sound gate per job across all
     worms; because it needs a re-arming press, spaced presses alternate between
     sound and silence. (`06`)
-42. A press at the mana floor edge still plays the thicker/infernal sound even
+48. A press at the mana floor edge still plays the thicker/infernal sound even
     though the same frame's cost ends the effect. (`06`)
 
 If a port change fixes one of these on purpose, record it in

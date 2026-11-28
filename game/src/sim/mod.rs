@@ -404,20 +404,18 @@ impl Game {
 
     fn place_worms(&mut self, active: &[usize]) {
         let n = active.len().max(1);
-        // Assign order slots and shuffle them with the original 101 swaps.
-        let mut order: Vec<usize> = active.to_vec();
+        // `+0xf24`: each active worm gets a slot; 101 random pairs of worms
+        // swap slots (`008a60e0`).
+        let mut slots: Vec<usize> = (0..active.len()).collect();
         for _ in 0..101 {
-            if order.len() < 2 {
-                break;
-            }
-            let a = self.rng.range(order.len() as u32) as usize;
-            let b = self.rng.range(order.len() as u32) as usize;
-            order.swap(a, b);
+            let a = self.rng.range(active.len() as u32) as usize;
+            let b = self.rng.range(active.len() as u32) as usize;
+            slots.swap(a, b);
         }
 
         let mode = self.settings.start_position;
         let mut used: Vec<(f64, f64)> = Vec::new();
-        for (slot, &index) in order.iter().enumerate() {
+        for (&index, &slot) in active.iter().zip(&slots) {
             let (x, y, mut heading) = match mode {
                 0 => {
                     let a = 360.0 * slot as f64 / n as f64;
@@ -561,8 +559,8 @@ impl Game {
     /// player input. Worms therefore advance along their initial heading during
     /// the countdown.
     fn tick_countdown_worms(&mut self, dt: f64) {
-        let dt = if dt > 0.1 { 0.01 } else { dt };
-        let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
+        let dt = worm::physics_dt(dt);
+        let mut new_deaths: Vec<(usize, f64, f64, u8)> = Vec::new();
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -573,23 +571,24 @@ impl Game {
             w.fire = false;
             w.speed = self.speed;
             if w.update(&mut self.grid, dt) {
-                new_deaths.push((i, w.prev_x, w.prev_y));
+                new_deaths.push((i, w.prev_x, w.prev_y, w.death_events));
             }
         }
-        for (index, x, y) in new_deaths {
+        for (index, x, y, calls) in new_deaths {
             if let Some(worm) = self.worms.get(index) {
                 self.entities.spawn_rip(index, x, y, worm.heading);
             }
             self.deaths.push((index, x, y, 0.0));
             self.deaths_total += 1;
-            self.cue_at("death.mp3", x);
+            for _ in 0..calls {
+                self.cue_at("death.mp3", x);
+            }
         }
     }
 
     fn tick_playing(&mut self, dt: f64, input: &InputSnapshot) {
-        // The original clamps a long frame delta to 0.01 s before physics.
         let global_dt = dt;
-        let dt = if dt > 0.1 { 0.01 } else { dt };
+        let dt = worm::physics_dt(dt);
         self.game_time += dt;
 
         // Speed interpolation per the original 10-second accelerating ramp.
@@ -609,7 +608,7 @@ impl Game {
             fx.2 += dt * self.speed / 50.0;
         }
         self.teleport_fx.retain(|fx| fx.2 <= 1.0);
-        let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
+        let mut new_deaths: Vec<(usize, f64, f64, u8)> = Vec::new();
         let others_snapshot = self.worms.clone();
 
         // --- input pass ----------------------------------------------------
@@ -683,7 +682,7 @@ impl Game {
             }
             let w = &mut self.worms[i];
             if w.update(&mut self.grid, dt) {
-                new_deaths.push((i, w.x, w.y));
+                new_deaths.push((i, w.prev_x, w.prev_y, w.death_events));
             }
         }
         // Warper: `00897ea8:2554,2566,2578,2590` plays `teleport.mp3` once for
@@ -698,13 +697,15 @@ impl Game {
                 self.cue_at("teleport.mp3", self.worms[i].x);
             }
         }
-        for (index, x, y) in new_deaths {
+        for (index, x, y, calls) in new_deaths {
             if let Some(worm) = self.worms.get(index) {
                 self.entities.spawn_rip(index, x, y, worm.heading);
             }
             self.deaths.push((index, x, y, 0.0));
             self.deaths_total += 1;
-            self.cue_at("death.mp3", x);
+            for _ in 0..calls {
+                self.cue_at("death.mp3", x);
+            }
         }
 
         self.update_effects(dt);
@@ -1170,7 +1171,7 @@ mod tests {
         // Regression anchor: update deliberately if simulation behaviour
         // changes. `eprintln!` shows the new value under `--nocapture`.
         eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
-        assert_eq!(first, (0xe8f3_f2ed_fa26_2b1e, 360));
+        assert_eq!(first, (0x651a_85cc_ac13_db20, 360));
     }
 
     #[test]

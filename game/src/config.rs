@@ -47,9 +47,6 @@ pub const DEFAULT_WINDOW_HEIGHT: i32 = FRAME_HEIGHT as i32 * DEFAULT_WINDOW_SCAL
 
 pub const WINDOW_TITLE: &str = "WurmieMania — Rust Port";
 
-/// Seconds per fixed-ish demo update. The demo renderer uses frame time, so
-/// this is only a clamp for very long stalls.
-pub const MAX_FRAME_DT: f32 = 0.05;
 
 /// Path to `game/assets`, overridable with `WURMIEMANIA_ASSETS`.
 pub fn assets_root() -> PathBuf {
