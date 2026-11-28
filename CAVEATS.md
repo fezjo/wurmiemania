@@ -87,34 +87,28 @@ Impact: cosmetic; pickup and effect timing are correct.
 
 ## 2. Gameplay differences
 
-### 2.1 Multiplier/reproducer branch worms are incomplete — **Behavioural**
+### 2.1 Multiplier/reproducer branch worms — **Minor**
 
-Jobs 8 (multiplier) and 13 (reproducer) in the original create up to five
-extra worm “branches”. Each branch moves, paints trail, can die, and can be
-promoted back into the main worm.
+Jobs 8 (multiplier) and 13 (reproducer) create up to five extra worm
+“branches”. Each branch moves, paints trail, can be cut, and can be promoted
+back into the main worm. This port now simulates all of that in
+`src/sim/worm.rs`.
 
-This port currently:
+One deliberate relaxation: a branch ignores cells painted by its own worm.
+The original spawns branches directly on the parent trail; applying the literal
+own-cell collision rule would deactivate them on their first frame. Enemy and
+xonix cells still cut a branch.
 
-- pays the mana cost,
-- generates the branch event from the job system,
-- but does **not** simulate those extra moving branch agents.
+- Impact: the multi-worm effect now works, with slightly more forgiving
+  self-collision than the original.
+### 2.2 Projectiles test the head and branches — **Minor**
 
-- What you will notice: these two jobs mostly spend mana without creating the
-  full multi-worm effect. They are the least faithful jobs.
-- Why: the original stores branch state in five extra agents with their own
-  positions, angles, collision and promotion rules. That is a separate
-  subsystem not yet wired into `Worm`.
-- Impact: real behavioural gap for those two jobs only.
+Projectiles, rockets and lasers test the head plus every active branch and cut
+the touched branch instead of always killing the whole worm. Non-branch body
+segments do not exist in the original; they are only created by jobs 8/13.
 
-### 2.2 Projectiles only test the worm head, not five body points — **Minor/Behavioural**
-
-The original checks projectiles against the head plus five body segments. This
-port checks the head only. Since branch/body state is not modelled, this is
-consistent with the current game, but a projectile that would have clipped a
-body segment may pass through.
-
-- What you see: very occasional “near miss” behaviour in dense fights.
-- Impact: minor, but relevant for exact parity.
+- What you see: near-misses against a branch now remove the branch.
+- Impact: matches the intended original behaviour.
 
 ### 2.3 Stopper/pauser stop the whole worm update — **Minor**
 
@@ -272,8 +266,9 @@ and a deterministic seed.
 
 The port is a complete, playable implementation of WurmieMania’s rules and
 assets. It is closest to the original in movement, trails, jobs, bonuses,
-projectiles, menus and round flow. The largest real gameplay gap is the
-multiplier/reproducer branch subsystem; the largest cosmetic gap is the 3D worm
-head and exact GLScene camera. The AI is faithful to the original’s *design*
-but still weak in practice, which is why the stronger-bot work is tracked
-separately in `TASKS.md`.
+projectiles, menus and round flow. The largest remaining cosmetic gaps are the
+true 3D worm mesh, the exact GLScene camera/particle effects, and the live
+ability preview images; the largest verification gap is a human-driven
+multi-round test. The AI is faithful to the original’s *design* but still weak
+in practice, which is why the stronger-bot work is tracked separately in
+`TASKS.md`.

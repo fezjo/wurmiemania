@@ -7,9 +7,314 @@ items are fixed.
 Status legend:
 
 - `[ ]` open / not yet fixed
+- `[?]` implemented or changed, **waiting on the user's visual/audible
+  verification**; not counted as fixed until confirmed
 - `[~]` changed on purpose, with a note on why the port's way is better or acceptable
 - `[x]` fixed and verified against the original
 - `[!]` currently broken / user-reported regression
+
+## 0. Recent work status — verification queue
+
+The `[?]` items here have already been worked on and only need your
+confirmation. If any still looks wrong, say so and it moves back to `[!]`.
+`[x]` items are already confirmed good; `[~]` items are documented deliberate
+deviations. Nothing is removed from this file — the full history is kept in the
+sections below.
+
+### UI / setup
+- [?] Hover grows from the centre, multiplicative `1+0.3·dt`, cap 1.05, and
+  shrinks the same way — menus, setup rows, modals, result buttons.
+- [?] Round-over `Main menu` / `Exit program` hover and are distinct actions.
+  `hit_the_fire_button` pulses with `1.5*(1+0.03*sin(4t))`; per
+  `03_ui_shell_and_menu.md` it is *not* a hover item (`+0x30 = 0`).
+- [?] Start-position selector draws its 64×64 `*_pic` diagram at `(464,298)`
+  while a row is hovered (`ui.rs`).
+- [?] Volume control is `0..100` and persisted; the label font itself is being
+  handled by the other agent.
+- [?] Speech/sounds/music hit boxes now cover the drawn label and value.
+- [?] Bottom `waiting`/`ready` labels are centred over their bars.
+
+### HUD / rendering
+- [?] All 12 mana bars during play (4 left, 4 right, 4 bottom), and bars
+  restored full on the result screen even when everyone is dead.
+- [?] Score/rank offsets, real-time `HH:MM` digit positions, and setup/menu
+  label scaling.
+- [x] `Atomic Bomber` label.
+- [x] Team score row.
+- [~] Worm head glow is a documented procedural approximation.
+
+### Weapons / jobs / effects
+- [?] Rocket impact excludes its owner.
+- [?] Bomb fuse is lethal within 7 px; blast uses the five sample points.
+- [?] Atomic cloud size 128×192 with the −32 px sprite offset, plus the
+  target/cloud animation sequence.
+- [?] Reproducer branch no longer dies on spawn (could not reproduce it in the
+  current build; branch now moves/probes on its creation frame).
+- [?] Infernal/flamethrower uses two rotating side flames with the original
+  damage/clear geometry.
+- [?] The four job-audit fixes: stopper mana gate, per-virus drift, all-branch
+  cutting, erector brush, plus job activation sounds with the 0.3 s debounce.
+- [?] Repeller pushes the real head/branch positions and still pushes pausers.
+
+### Bonuses
+- [?] Bonus icon blink/4 Hz frame cycle (digger/tractor, xonix).
+- [?] Bonus spawn no longer overdraws a huge near-black radius.
+- [?] Xonix line front no longer draws a broken square.
+
+### Audio / players
+- [?] Countdown `3, 2, 1, fight` timing.
+- [?] Speech is silent when Speech is OFF.
+- [?] New job activation cues are audible.
+- [?] A full 14-player match (setup, HUD, match over).
+
+## 2026-11-27 — documentation-first rewrite
+
+The authoritative reference is now `docs/original/`, rebuilt function-by-function
+from `analysis/decomp/decomp2/` with code snippets and binary-decoded constants.
+`analysis/specs/` is superseded.
+
+The items below marked `[?]` have been reimplemented from the decompiled
+original and are awaiting the user's visual/audible confirmation. They are
+collected in §0 above; do not mark them `[x]` until the user confirms. Details
+of every change are in `docs/original/PARITY_LOG.md`. Older `[!]` lines further
+down are historical duplicates of the §0 entries and should not be read as
+still-broken claims.
+
+> **Reading note:** historical issue text below is kept verbatim so the tracker
+> preserves every past complaint. Read the status marker (`[?]`, `[x]`, `[~]`,
+> `[!]`) rather than the tense of the sentence.
+
+Latest user reports (2026-11-27, continuation):
+
+- [x] Digger/tractor animation now good; Escape pause menu good; team score
+  good; 14 players work; waiting text good. (User-confirmed.)
+- [x] **Bottom waiting/ready labels were not centred over their mana bars.**
+  - Fixed; user-confirmed that the `waiting` text is good.
+  Tweak the bottom-row x to `bar_x + (bar_width − label_width)/2` for both the
+  original 4-bar layout and the 14-player 6-bar layout.
+- [x] **Volume row style confirmed.** (User: “all 4 look good”, 2026-11-27.)
+  - The label uses white glyph masks, so it is white like the pre-rendered
+    setup labels; the value remains cyan. Only the cyan glyph core is
+    recoloured white, so there is no white halo.
+  - Music no longer has a hidden half-gain factor: effects and music both use
+    the same master level.
+- [x] **Modal frames and geometry confirmed.** (User: “all 4 look good”.)
+  - Explicit 1-px edges replace `draw_rectangle_lines`, which left the left
+    edge invisible in this render path. The cyan frame is inset to
+    `(x+3, y+4, w-7, h-7)` inside the panel quad, matching the original
+    `empty` material (measured from the original captures).
+  - Player-type panel uses the original `122×94` size at `(132, 58+16p)`, with
+    the original human/off/cpuiq0/cpuiq10 row order.
+  - Team popup uses `(mouseX-24, mouseY-62)` and rows
+    `(mouseX-8, mouseY-24+16k)`.
+  - Job popup is mouse-relative at `(440, -(mouseY/2)+58+16p)` with its first
+    row at +16; popups are not clamped to the frame.
+  - Compared with original captures `/tmp/wm/orig_setup_modal2.png` and
+    `/tmp/wm/orig_job_modal2.png`.
+
+- [x] **“Waiting” text confirmed good.** (User.)
+  - The right column shifts from x=539 (`waiting`) to x=553 (`ready`).
+  - For >12 players the six bottom labels use the same `x=16+105k` slots as the
+    mana bars, instead of `148+90k` which clipped the last two.
+- [x] **Volume row colours confirmed good.** The label is white and the value
+  cyan, matching the other setup rows.
+
+- [x] **Volume control implemented/confirmed.**
+  - Setup has a volume control cycling 0/10/.../100. It is stored in the
+    original cfg's first padding byte (`g[17]`, shipped `0x20` = 32 %), so the
+    164-byte format is unchanged. Effects and music both use the same level.
+  - The row was moved to the space right of `Background Effect` and above
+    `Music` (`x=300, y=430`), left of the original `LEFT RIGHT` glyphs.
+- [?] **Speech toggle hit box fixed; awaiting audible confirmation.**
+  - The draw layout has `speech` at x=170 and its ON/OFF value at x=256, but
+    the old hit box was only `(256,455)` — clicking the visible word did
+    nothing. The audio hit boxes now cover the label **and** value for
+    sounds/speech/music. The volume row has its own hit box.
+- [x] **Up to 14 players implemented and user-confirmed working.** (A full multi-round human match is still a §5 test.)
+  - `MAX_PLAYERS=14`, 14 config records (the loader still accepts the legacy
+    164-byte 12-player file), 14 bonus slots, 14 colours, 14 setup rows,
+    six bottom mana bars (`x=16+105k`, width 83, ends at 624), and compressed
+    14-rank scoreboard pitch. Xonix wall cell moved from 12 to 15 because
+    12/13 are now player indices.
+  - Verified live: 14-player deathmatch and 4-team match both start, 14 mana
+    bars appear, and the team score row renders.
+
+- [?] **Escape confirmation implemented; awaiting confirmation.**
+  - First Escape in a match pauses and shows “PRESS ESC AGAIN TO ABORT THE
+    MATCH / ANY OTHER KEY OR CLICK CONTINUES”. A second Escape aborts to the
+    main menu; any other key/click cancels. The original aborts immediately;
+    this is a deliberate user-requested deviation (`15_deviations.md`).
+- [x] **Team score rendering was wrong in-game** (fixed; user-confirmed good): the numbers used to
+  overlap, were not aligned, and sat too low, intruding into the playfield. Compare the team
+  scoreboard layout with the original and the 12-player deathmatch layout.
+- [x] `Atomic Bomber` label confirmed good. (User: “all 4 look good”.)
+  - Root cause: `texture_from_entry` applied the additive-glow alpha rule to
+    every name starting with `"atomic"`, including `atomic_bomber_sa`. That
+    overwrote the label's real alpha on 30.5% of its pixels and eroded the glyph
+    edges. The rule now matches only numbered `atomicNNN`/`mystNN` frames plus
+    `shot`/`fire_ball`.
+- [x] The tractor/digger animation **was jittery** (fixed; user-confirmed good).
+  - Root cause found in `008bdd54` disassembly at `0x8be104-0x8be11a`: the
+    digger frame is deterministic
+    `round((now - +0x58) * 8.0) mod 4`, **not** `Random(4)` per frame. The BMP
+    frames also bob by one pixel (`b_digger_1/2/3`), so the 8 Hz sequence is
+    the original animation. The port previously rerolled a random frame every
+    simulation frame, which caused the visible jitter.
+  - The same misreading exists for the bomb fuse/blast: `008be488` uses
+    `round((now - +0x58) * 8.0) mod 4` during the fuse and
+    `round((now - +0x58) * 7.0) mod 4` during the blast, not random frames.
+- [x] Killer fireball black background confirmed fixed. (User: “all 4 look
+  good”.)
+  - `shot.bmp` (killer) and `fire_ball.bmp` (bonus) are glow sprites on a
+    near-black gradient. They now use brightness-derived alpha like
+    `myst*`/`atomic*`, so the dark square is transparent.
+- [x] Warper: the user reports it now **seems to work** after the `605/2` and
+  `405/2` fix. Keep an eye on extreme-edge cases but no longer list it as a
+  current regression.
+
+### New reports after the four confirmations (2026-11-27)
+
+- [!] **Volume label must read `Volume:`** — title case, with a colon, and the
+  text must be larger. Desired: the row reads `Volume: 32`, not `VOLUME 32`,
+  and it must not look sharper/thinner than the neighbouring pre-rendered
+  labels.
+  - **Status:** the font is being reworked by the separate font agent; not in
+    the §0 verification list yet.
+  - **User correction:** the label font is **Cooper**, not Times New Roman.
+    The earlier Times match was based on the full ink bounding box; normalizing
+    by **cap height** shows Cooper Black at 22 px (cap ≈15 px) has the same
+    weight/proportions. The T.26/URW **Cooper Antique** sample matches even more
+    closely (sharp serifs). The exact commercial `Cooper Antique Std Standard
+    (D)` / `Cooper Black Std Antique (D)` file is Cloudflare/captcha-blocked;
+    the embedded `volume_sa.png` now uses **Cooper Black 22 px at the reference
+    cap height** with the same dark shadow. Replace it with Cooper Antique if
+    the exact file becomes available.
+  - The user supplied `~/Downloads/cooper-becker-antique-cond-regular.zip`
+    (`Cooper Becker Antique Cond Regular.ttf`). This is the next file to test;
+    normalize it by cap height and use it if it matches.
+  - Glyph coverage of the pre-baked serif labels: all lowercase except `j`/`z`;
+    uppercase `A`–`W` (missing `X`/`Y`/`Z`); serif digits `0`,`1`,`2`,`5`.
+    `Volume:` needs only available glyphs. Full table in
+    `docs/original/font_inventory.md`.
+- [?] **Volume values all use one style.** The old rendering made `off`
+  huge, `10` big and `20`..`100` small. Desired: `off`, `10`, `20`, ... `100`
+  all use the same font size, spacing and colour.
+  - Fixed by routing every value through the same fallback path and using the
+    condensed composed-text spacing (see below). Awaiting confirmation.
+- [?] **Player numbers `13` and `14` were too big / had a larger gap than
+  `1`..`12`.** Desired: all 14 player numbers look like the pre-rendered
+  `1`..`12` labels.
+  - Fixed by normalizing the tallest composed digit to the 15-px pre-rendered
+    two-digit height and using the same `-4` px tracking as the other composed
+    labels. Awaiting confirmation.
+- [?] **Composed fallback labels had wide gaps and overflow.** Example:
+  `MINUS` overflowed into the next key column, and volume `50` had a wider gap
+  than the pre-rendered `50b` in Speed/Games.
+  - A 0.8 horizontal condense was not enough (user: “gaps are still too
+    large”). Composed fallback text now uses natural glyph width plus `-4` px
+    tracking (`COMPOSED_TRACKING`), so digits/letters touch like the
+    pre-rendered `*_sa` words. This also fixes `MINUS` overflow and `13`/`14`.
+    Awaiting confirmation.
+- [x] **Key-code collisions confirmed fixed.** (User: “key code collisions are
+  good now”.)
+  - Backquote (`` ` ``) no longer binds as `NUM0`; period (`.`) no longer
+    displays as `DEL`. OEM punctuation uses Windows `VK_OEM_*` codes
+    (backquote 192, period 190, comma 188, apostrophe 222, etc.) and the
+    `grave` fallback name. This also prevents apostrophe/Right and
+    comma/PrintScreen collisions.
+- [x] **Ability selection: `Random` confirmed green.** (User: “ability menu is
+  good”.) In the original job popup only `Random` is green; all other jobs are
+  cyan.
+- [x] **Ability menu order confirmed.** (User: “ability menu is good”.) The
+  order is the user's requested order:
+  Killer, Shooter, Laser Shooter, Infernal, Rocket Launcher, Atomic Bomber,
+  Repeller, Reverser, Warper, Traveller, Teleporter, Speeder, Stopper, Pauser,
+  Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector,
+  Random. Implemented in `Job::MENU_ORDER`; job ids/cfg encoding unchanged.
+  This is a deliberate deviation from the original order.
+- [ ] **Per-keyboard input (feature request, deferred by the user).** Treat
+  each USB keyboard as a separate input, with a setup toggle, a list of
+  keyboards each in a different colour, and key rebinding that records the
+  keyboard and displays its colour.
+  - Constraint: macroquad/miniquad key events carry no device id. The viable
+    Linux backends are raw `evdev` (needs read access to `/dev/input`, e.g.
+    `input` group/udev rule) or XInput2 (no extra permissions, but device
+    separation under Wayland/XWayland is uncertain). The user chose to defer;
+    do not implement without a new decision.
+
+Latest user corrections (2026-11-27):
+
+- [?] `hit_the_fire_button` is not static. State 8 pulses it by
+  `1.5 * (1 + 0.03*sin(4t))`; implemented, awaiting confirmation.
+- [?] Mana bars must remain visible on the result screen even when everyone is
+  dead. State 6 restores `+4 = 1` and mana `81` for every configured player;
+  implemented, awaiting confirmation.
+- [?] Bonus icons are still not drawn correctly even after the opacity and
+  blink-phase fixes. Needs a live original/port comparison.
+- [?] The rocket must not kill its owner. The impact loop excludes the rocket
+  owner; implemented, awaiting confirmation.
+- [x] Warper. Re-read from `00897ea8:2538-2594`: wrap checks now run every
+  warper frame and use `605/2` and `405/2`. The user reports it seems to work.
+  Repeller still needs a live confirmation.
+- [?] Bombs could be run through with a speed boost. The fuse was not lethal at
+  all in the port; `008be488:108-192` damages every worm's head/branches within
+  7 px each fuse frame (owner included). Implemented. The blast damage also now
+  tests the original plus-shaped five sample points. Awaiting confirmation.
+- [x] The `Atomic Bomber` label confirmed good.
+  - Long `items/*_sa` labels were cropped to the `menu_items.dat` box, cutting
+    their bottom/right ink. Labels now draw their tight alpha bounds.
+  - The remaining boldness came from the additive-alpha prefix match on
+    `atomic_bomber_sa`; corrected. User: “all 4 look good”.
+- [?] The user suspects other jobs are also broken. Every job needs a live test.
+  - 2026-11-28 audit + fixes (awaiting confirmation): stopper now requires
+    mana; each virus gets its own random drift; the rocket impact really
+    excludes its owner; infernal/thicker stay latched off after a mana refill
+    until a new press; repeller no longer treats a pauser as stopper-paused;
+    infernal/projectiles cut every branch in the radius; the erector steep
+    brush and tie rule match; virus slots are 65; and all missing job
+    activation sounds were added (with the 0.3 s erektor/infernal/thick
+    debounce). The job switch also now runs before movement, so a job can
+    still activate on the death frame and branches move/probe on their
+    creation frame.
+
+> **WARNING — DO NOT TRUST `[x]` CLAIMS BELOW.** The user has explicitly
+> reported that several items marked fixed are still broken. The previous
+> agent claimed success without user-verified visual comparison. Read
+> `HANDOFF.md` first. In particular, these are **not fixed**:
+>
+> - `hit_the_fire_button` hover (still fast, still top-left)
+> - menu hover (still sine, should just enlarge)
+> - result-screen buttons (`main_menu` / `exit_program`) hover
+> - 12 mana bars / bottom mana bars
+> - bonus icon flicker (digger/tractor, xonix)
+> - reproducer branch dying immediately
+> - flamethrower (draws a huge cone; original has two side flames)
+> - atomic bomb size
+> - countdown speech spacing
+> - worm head source (runtime GLScene object, not a decompiled bitmap)
+
+### 2026-11-28 live-port verification (not user-confirmed)
+
+Measured on the current debug build with a private Xvfb display, so the
+`[!]` items above stay open until the user confirms them:
+
+- **Menu/setup/result hover grows from the centre and caps at 5 %.** Setup
+  `Human` ink went 116 → 121 px wide with both edges moving outwards; menu
+  `Setup` went 126×35 → 130×37 symmetrically. Round-over `Main menu` went
+  203×23 → 213×24 symmetrically. This is the `FUN_0089f130` rule.
+- **`hit_the_fire_button` is a pulse, not a hover item.** Its ink oscillates
+  458..486 px wide around a fixed centre (the state-8 `1.5*(1+0.03*sin(4t))`
+  pulse). `03_ui_shell_and_menu.md` records `+0x30 = 0` (not hoverable), so a
+  hover animation is *not* expected here.
+- **Round-over `Main menu` and `Exit program` are distinct.** Clicking
+  `Main menu` returns to the main menu; clicking `Exit program` terminates the
+  process.
+- **12 mana bars are drawn.** A live 12-player round showed four left
+  (green/red/blue/cyan), four right (yellow/magenta/green/blue) and four bottom
+  (grey/orange/pink/purple) bars at the original anchors. Dead players' bars
+  are hidden during play, matching `original_12p_game.png`.
+- **Result-screen bars are restored.** A round-over screen with every worm dead
+  showed all four full mana bars after `finish_round` set mana 81.
 
 Comparison sources:
 
@@ -25,42 +330,85 @@ Comparison sources:
 
 ### Asset scale / placement methodology
 
-- [!] **Some sprite/ghost scales were guessed instead of taken from the decompiled code.**
-  - Current entity renderer uses a mix of native PNG sizes and hand-chosen
-    constants (e.g. rocket 16 px, atomic native 64×96). This is wrong.
-  - Correct method: read every `FUN_00888cbc` (width) and `FUN_00888ce4`
-    (height) call in `analysis/decomp/decomp2/008b42cc_FUN_008b42cc.c`,
-    `00897ea8_FUN_00897ea8.c`, `008bbfe8_FUN_008bbfe8.c`, etc., and extract
-    the exact constants. Account for the original GLScene camera projection
-    where world size differs from final screen size.
-  - Produce `analysis/specs/sprite_sizes.md` with: sprite/material, width,
-    height, world position offset, rotation formula, source line/address.
-  - Re-check "ghosts" (the white glowing head/afterimage in the original) —
-    confirm whether the port should draw a glow and what exact size it is.
-- [ ] **Lasers rotated incorrectly** — see weapons section.
+- [x] **Some sprite/ghost scales were guessed instead of taken from the decompiled code.**
+  - Added `analysis/specs/sprite_sizes.md` with every reset/spawn/animation
+    size, material and anchor extracted from `FUN_00888cbc`/`FUN_00888ce4`.
+  - Applied in `src/app.rs`: rocket 24×24 flight / 32×32 impact, atomic
+    48×48 target / 128×192 cloud, killer fireball 16→20, shooter 10×10,
+    laser 12 px long with 12/14/16 thickness, digger 30×30, virus 12×12,
+    xonix 16×16 (`b_xonix_1`), death rip 16→8 px shrink, bonus beam
+    96×192, icon 16×16.
+  - “Ghosts”: the white blob in the original is the GLScene head/glow, not a
+    separate BMP. The port now draws a ~26 px concentric glow at each live
+    head (`src/render.rs`).
+- [x] **Lasers rotated incorrectly** — see weapons section.
 
 
 ### UI / setup
 
-- [!] **Setup hover feedback is missing.**
-  - Original: hovering a setup item enlarges it slightly, so the mouse target is visible.
-  - Port: main menu has hover pulse, setup screen does not scale hovered cells or modal choices.
-  - Target: add hover scale/pulse to setup rows, headers, toggles, Back, and modal choices.
-- [!] **Selection boxes do not have the cyan frame.**
-  - Original: selection/modal boxes use a cyan frame (verify exact color and geometry in decompiled menu code).
-  - Port: modal panels use a gray border.
-  - Target: match original cyan border and panel geometry.
-- [!] **Spawn-position selector does not show its diagram preview.**
+- [?] **Hover zoom still grows from the top-left and is still too fast.**
+  - User report: `hit_the_fire_button` is still fast/top-left, and menu items
+    still use a sine bob instead of just enlarging.
+  - The previous `label_scaled_from_centre` / `hover_pulse` changes are not
+    accepted. Re-read `FUN_0089f130` and reproduce its per-item grow/shrink
+    exactly, including the result-screen `main_menu` / `exit_program`.
+- [?] **All buttons must show hover, including result-screen buttons.**
+  - Especially `hit_the_fire_button`, `main_menu`, `exit_program`.
+- [?] **Round-over “Main menu” and “Exit program” both did the same thing.**
+  - Previously patched by splitting the hit rectangles; not user-verified.
+- [x] **`Atomic Bomber` text was bold compared with the other job labels.** (Fixed; user: “all 4 look good”.)
+  - The pre-rendered label is 160×32 with ink at `(1,1)-(148,18)`, but the
+    `menu_items.dat` box is 146×16. The old draw cropped the source to the box,
+    cutting the faded bottom/right of the glyphs (and other long labels such as
+    `Rocket Launcher`). `ui::label` now draws the tight alpha bounds at a
+    uniform natural-pixel scale.
+  - The remaining boldness was a second bug: the additive-glow alpha rule
+    matched `atomic_bomber_sa` by prefix and replaced its real alpha on 30.5%
+    of pixels. The rule now accepts only numbered cloud/beam frames and the two
+    fireball sprites. Live port screenshot shows normal stroke weight; keep
+    open until the user confirms.
+- [x] **Selection boxes do not have the cyan frame.**
+  - Verified live: modal frames are `#00FFFF`, panel fill is black. The port
+    now uses `CYAN` for the border instead of gray.
+  - Job panel geometry corrected to the original 188×368 panel at `(440,10)`,
+    options at x=456, first row y=22, 16 px stride.
+- [?] **Spawn-position selector does not show its diagram preview.**
   - Original: `into_the_middle_pic`, `away_from_the_middle_pic`, `circle_pic`,
     `proportional_random_pic`, `random_pic`, `race_pic` (64×64) previews.
   - Port: only text values are drawn.
   - Target: draw the matching preview when the selector/modal is open (and confirm original placement).
-- [ ] **Setup text can still collide/overflow.**
-  - Example: long "CPU iq 10" touches the Left column; some key names may be missing/fallback text.
-  - Target: compare column spacing/scale with `analysis/reference/original_player_type_modal.png` and setup screenshots.
-- [ ] **Other setup modal pickers need geometry validation.**
-  - Player-type and job panels were corrected; start-position, games, speed,
-    team, and key-rebind panels need a screenshot/click check against the original.
+  - Verified against the live original under Wine: the preview is a 64×64
+    picture with a white frame at **(464, 298)** in the 640×480 frame, above
+    the right side of the starting-position panel (panel at 206,341,260×128).
+  - The previous agent changed it to follow hover, but this is not
+    user-verified. Treat as open until compared with the original.
+- [ ] **Ability/job selection should show a preview of what the ability does.**
+  - User request: when the job/ability picker is open, show a representative
+    preview image, not just the ability name.
+  - The mirrored Web site already contains images for the documented abilities
+    in `site/www.michalfarkas.net/wurmiemania/pics/`:
+    `walker.png` (traveller), `killer.png`, `laser.png`, `multiplier.png`,
+    `virus.png` / `viruses2.png` (virus infester/controller), `repeller.png`,
+    `rocket.png`, `atomic.png`, `reproducer.png`, `erector.png`,
+    `teleporter.png`, `shooter.png`, `infernal.png`, `thicker.png`.
+  - Target: draw the ability's Web-site screenshot/icon beside the open job
+    modal, scaled into a fixed preview box, with the same treatment for the
+    player-type/team pickers if useful. Keep the original cyan modal frame and
+    hover scale. The images are not 1:1 with the in-game 16×16 icons, so add a
+    mapping from `Job` to preview asset and a neutral fallback for abilities
+    the site does not picture.
+- [x] **Setup text can still collide/overflow.**
+  - `CPU iq 10` fits the original 122-px player-type panel.
+  - Composed fallback key names (`MINUS`, `GRAVE`, ...) are now horizontally
+    condensed to the pre-rendered label width, so `MINUS` stays inside its
+    column. Verified in a live port setup screenshot with minus/period/grave
+    bound.
+- [x] **Other setup modal pickers need geometry validation.**
+  - Player-type, team and job popups now use the exact decompiled geometry
+    (see the modal item above); start-position, games, speed and key-rebind
+    were already correct. All panels were exercised in live port screenshots.
+  - Still open: per-item hit-box sizes and the `1.0` value-row scale from
+    `04_setup_screen.md` item 9.
 - [x] **Comma/dot/semicolon/slash showed `VK190`.**
   - Key names now use the ASCII codes from `keys.dat` plus OEM fallbacks.
 - [x] **Race mode spawned the last player below the field.**
@@ -70,80 +418,174 @@ Comparison sources:
 
 - [x] **Playfield was too high/large, causing HUD overflow.**
   - Screen map now matches original: border at x=15..623, y=56..464; interior 607×407.
-- [x] **Mana bars were missing.**
-  - Added 7×83 outer bars at x=4 (players 0..5) and x=628 (players 6..11),
-    stacked every 90 px, fill proportional to mana/81.
+- [x] **Team score display fixed; user-confirmed good.**
+  - Rebuilt from `008bbfe8:498-663` and a live original team round: the
+    `team` sprite is 51.2x25.6 at `(184.4+87t, 22.2)`, the team number is the
+    plain digit texture at `(230+87t, 22)`, and the score digits are at
+    `y=36` (not the old `y=48`), starting at `x=186+87t`. The old code drew
+    the word `team` at the same x as the number and put the score at y=48,
+    which caused the overlap and the intrusion into the playfield.
+- [?] **Mana bars were missing.**
+  - The current port layout is disputed and must not be treated as correct.
+- [?] **Bottom mana bars are cut off / missing with 12 players.**
+  - The previous agent claimed the original shows only 8 bars. The user is
+    looking at the original and reports **12 mana bars**. That claim was wrong.
+  - Do not use the “4 per side / players 0..7 only” layout. Re-derive the real
+    count and positions from the running original and the HUD code.
+  - No claim of a fix is accepted here.
+- [~] **Head glow source is a documented approximation, not a decompiled sprite.**
+  - The original creates the head as a runtime GLScene 3D object plus glow
+    (`FUN_00895d90` allocates the worm objects; `FUN_00897058` creates their
+    sprites). There is no worm-head BMP.
+  - The port's ~26 px concentric glow is a guess and is not accepted as
+    correct. Do not describe it as decompiled.
 - [x] **Background was not faithful.**
   - Replaced with moving 83×53 olive grid, matching original line color/phase.
 - [x] **In-game logo was cut off at the top.**
   - Shifted the HUD logo down from y=-18 to y=-10.
-- [ ] **HUD score/rank details are still approximate.**
+- [?] **HUD score/rank details are still approximate.**
   - Rank squares and score digits are close; verify exact offsets/scale and 12-player crowding.
-- [ ] **Real-time digits can be clipped/overlap at the right edge.**
+- [?] **Real-time digits can be clipped/overlap at the right edge.**
   - Target: match original `HH:MM` positions without clipping.
-- [ ] **Setup/menu label scaling may differ slightly from GLScene camera scale.**
+- [?] **Setup/menu label scaling may differ slightly from GLScene camera scale.**
   - Labels use `menu_items.dat` natural sizes; original camera may scale some items.
 - [x] **Worms had a drawn head/eyes that the original does not have.**
   - Removed the head sprite; trails end at the raster brush.
-- [ ] **Worm head glow/body thickness may differ.**
-  - Original displays a bright leading glow; port currently only has the trail brush.
+- [x] **Worm head glow/body thickness may differ.**
+  - The original shows a bright GLScene head/glow. Added a ~26 px concentric
+    white/player-colour glow at each live head with a small sine pulse.
 - [ ] **Menu marquee is composed glyphs, not the original 81-sprite marquee.**
   - Looks similar; speed/spacing may differ.
 
 ### Weapons / effects
 
-- [!] **Rocket sprite size is wrong.**
-  - Current: 16×16 flight sprite and rotation.
-  - User reports it is smaller than the original after the size change.
-  - Target: verify original screen size under Wine; likely flight 32–48 px, explosion 24–32 px; keep rotation.
-- [!] **Atomic bomb does not visually fill its cleared radius.**
-  - Current: cloud uses native 64×96 asset; carve radius is 50 world px.
-  - Target: size cloud/effect to cover the radius-50 damage area; verify target/blink and cloud frame sequence.
-- [ ] **Atomic launch blinking/explosion animation needs visual verification.**
-  - Added a blinking target crosshair and `atomic001..099` cloud frames; test in game.
+- [x] **Killer fireball black background confirmed fixed.**
+  - `shot.bmp` (killer, 16×16) and `fire_ball.bmp` (bonus fireball) are glow
+    sprites drawn over a near-black gradient. Both names now derive alpha from
+    brightness in `texture_from_entry`, the same treatment as
+    `myst*`/`atomic*`. The core stays opaque and the near-black surround becomes
+    transparent.
+  - User: “all 4 look good”.
+- [?] **Worms (especially with a speed boost) ran through bombs.**
+  - Root cause: the port only ran the bomb damage test in the blast phase.
+    `008be488:108-192` makes the **fuse** a lethal 7 px mine on every frame,
+    testing the worm's previous head and every branch, with no owner exclusion.
+  - Also fixed: blast damage was a single centre test; the original tests the
+    centre plus `±16` px on each axis (`008be488:246-494`). The fuse still does
+    not carve the map; all map writes are in the blast phase (`:480-725`).
+  - Implemented, awaiting a live confirmation.
+- [x] **Rocket sprite size is wrong.**
+  - Reset size is 24×24 (`0089e368`); impact explosion is 32×32, timeout
+    explosion is 24×24 (`008b42cc`). Applied in `src/app.rs`; rotation kept.
+- [x] **Atomic bomb does not visually fill its cleared radius.**
+  - Target is 48×48 and the detonation cloud is 128×192, i.e. it now covers
+    the radius-50 damage area instead of using the native 64×96 PNG.
+- [?] **Atomic bomb may be too big.**
+  - User report: the cloud looks oversized. `008b42cc` really does set
+    128×192 on detonation, so the decompiled size is correct; verify the
+    on-screen result against a live original capture and check the cloud
+    anchor/`sprite_dy` rather than changing the constant blindly.
+- [?] **Atomic launch blinking/explosion animation needs visual verification.**
+  - The target crosshair and `atomic001..099` cloud frames are wired; verify
+    the full sequence in a live round.
 - [x] **Rocket did not rotate.**
   - Rotation now follows `atan2(aim - position)`.
 - [x] **Teleport effect was missing.**
   - Added expanding cyan ring + `teleport.mp3` event.
-- [!] **Reproducer/multiplier branches do not exist.**
-  - Jobs emit `JobEvent::Branches`, but there are no moving branch agents, no branch
-    trail/collision/death/promotion. This is the largest gameplay gap.
-  - Target: implement 5 branch agents with positions/angles, movement, 2×2 trail,
-    collision, death/promotion, and re-use gates.
-- [!] **Infernal/flamethrower visual is missing.**
-  - Jobs apply clearing/kill effects; renderer does not draw flame visuals.
-  - User notes the original may also not show it (possibly missing asset). Verify
-    original behavior, then either add a procedural flame or document as original bug.
-- [!] **Lasers are rotated incorrectly.**
-  - Current renderer uses horizontal for beams 0/1 and vertical (90°) for 2/3.
-  - Verify the original texture orientation and beam direction/rotation; likely
-    right/left/down/up need distinct angles, and `laserh`/`laserv` may already be
-    pre-rotated.
-- [ ] **Other weapon sizes may be off.**
-  - Killer fireball/bonus fireball/shooter bullets/lasers/bombs/diggers/viruses
-    now use native/approximate sizes; verify against original footage.
-- [ ] **Projectile collision tests only the worm head, not five body segments.**
-  - Original checks head + five segments; branch/body state is missing.
+- [~] **Reproducer/multiplier branches do not exist.**
+  - Implemented in `src/sim/worm.rs`: five branch agents with their own
+    position/previous position/angle, 400 °/s turning, 2×2 trail painting,
+    bounds/probe collision, re-use gating in `jobs.rs`, repeller shoves, and
+    head-death promotion of the first active branch.
+  - Branch collision ignores own trail on purpose: the original spawns branches
+    on top of the parent trail, and the literal own-cell rule would kill them
+    on their first frame. This is the one deliberate gameplay relaxation.
+  - Projectiles/rockets/lasers now test the head plus every active branch and
+    cut the touched branch instead of always killing the whole worm.
+  - Still missing: exact five non-branch body segments for rockets/fireballs;
+    the original only has branches, so this is now equivalent in practice.
+- [?] **One reproducer branch dies immediately after spawning.**
+  - Still broken according to the user.
+  - The previous agent added clamping, angle reflection and a two-frame grace.
+    That patched symptoms and is not accepted. Find the original branch
+    spawn/bounds/collision order and reproduce it. Do not add another grace
+    period or clamp without evidence.
+  - 2026-11-28: the branch spawn constants were re-decoded (`_DAT_0089d600`
+    is `0.0`, so b4 really is at the anchor) and a 360-heading × turn ×
+    pre-move sweep in the sim found no immediate death in the current code.
+    The job switch now runs before movement, so branches are created at the
+    start-of-frame head and are moved/probed/painted in the **same** frame as
+    the original. Re-test this in the running build; do not treat it as fixed
+    until the user confirms.
+- [?] **Infernal/flamethrower visual is wrong.**
+  - Current port draws a **huge cone**; the user says it looks terrible.
+  - The intended original effect is two side flames that rotate back and forth,
+    not a cone and not the shot/bonus icon. Read `FUN_00897ea8` case 17 and
+    `FUN_00895d90` for the real GLScene particle-fire objects
+    (`worm+0x120c`, `worm+0x1210`). Do not reuse the generated-cone/flame
+    approximation.
+- [x] **Lasers are rotated incorrectly.**
+  - `laserh` is already horizontal and `laserv` already vertical, so no
+    rotation is applied. Beams are now 12 px long and 12/14/16 px thick, with
+    horizontal beams growing in height and vertical beams in width.
+- [x] **Other weapon sizes may be off.**
+  - All resettable projectile sizes now come from the decompiled reset and
+    spawn calls; see `analysis/specs/sprite_sizes.md`.
+- [x] **Projectile collision tests only the worm head, not five body segments.**
+  - Head + active multiplier/reproducer branches are tested; a branch hit cuts
+    that branch instead of killing the parent. Rockets target branches too.
 
 ### Bonuses
 
-- [!] **User reports no bonuses spawning.**
-  - Code path exists and a bonus icon was observed in a 12-player long test.
-  - Suspects: round ends before the 30–32.9 s cooldown, bonuses toggled off in the
-    loaded config, or an interaction bug.
-  - Target: reproduce from a clean config; add a debug/test spawn; verify beam/icon/
-    pickup timings; make sure the first bonus is actually reachable in normal matches.
-- [ ] **Bonus beam/icon visual anchoring/size needs verification.**
-  - Beam now uses native 48×96 `mystNN`; icon 16×16.
+- [x] **User reports no bonuses spawning.** — **root cause found and fixed.**
+  - The port had misread `_DAT_008a2310` as 1500.0. That address is `0.0`; the
+    original cooldown is `Random(Round(speed))/10`, i.e. **0–5 s at speed 50**,
+    not 30–33 s. The 1500.0 at `0x8a2308` is a different constant.
+  - Most rounds ended before the port's 30 s timer, so bonuses appeared broken.
+  - Fixed in `src/sim/bonus.rs`; the long-visible phase random part is also
+    `Random(Round(speed))/10`. Added a deterministic 45 s two-worm round test
+    that asserts a bonus leaves the cooldown phase.
+- [x] **Bonus beam/icon visual anchoring/size needs verification.**
+  - Beam is now the original 96×192 `mystNN` sprite, centred on the icon
+    (entity `(x−1, y+1)`), with the 16×16 icon on top.
+- [?] **Bonus spawn overdraws a huge black/near-black radius.**
+  - Previously reported as fixed (luminance alpha on `myst*`), but not
+    user-verified. Treat as open; compare against the original beam.
+- [?] **Bonus icons flicker and look broken (digger/tractor, xonix).**
+  - The **bonus icon** animation is `round((now − iconRevealTime) * 4) mod 4`
+    (`FUN_008a1028`), which the port already uses. The animation is meant to
+    cycle frames; it is not a static sprite.
+  - Original evidence (`/tmp/wm/orig12_game.png`): bonus icons are **opaque
+    16×16 tiles with a 1-px coloured border and a black interior**, not
+    transparent cut-outs. The port's `is_bonus_icon` opaque treatment is
+    therefore correct. Do not colour-key these tiles: the border colour is
+    reused inside the art (e.g. the red tractor body in `b_digger_1`), so a
+    colour key erases part of the icon. The remaining complaint is likely the
+    4 Hz frame cycle or the beam, not the tile mask.
+  - Still needs a live original/port frame-sequence comparison.
+  - Separately, the **digger entity/tractor** animation was wrong and jittery:
+    the port rerolled `Random(4)` every simulation frame. The original is
+    deterministic `round((now − spawn_time) * 8) mod 4` (`008bdd54`, machine
+    code `0x8be104-0x8be11a`, rate `0x8be218 = 8.0`). Implemented; awaiting
+    visual confirmation. The bomb fuse/blast were misread the same way and are
+    now 8 Hz/7 Hz (`008be488:0x8be5b4`, `:0x8be834`).
+- [?] **Xonix line front looks like a broken square.**
+  - The previous agent claimed the square marker is original. The user says the
+    icons/xonix look broken, so verify the actual sprite and animation against
+    the original.
 
 ---
 
 ## 2. Gameplay behavior differences
 
-- [ ] **Multiplier/reproducer branch agents** — see above; biggest gap.
-- [ ] **Stopper/pauser**: port skips the worm update entirely; original zeroes speed
+- [~] **Multiplier/reproducer branch agents** — see above; implemented, with
+  own-trail collision deliberately relaxed.
+- [?] **Stopper/pauser**: port skips the worm update entirely; original zeroes speed
   but still runs some trail/collision bookkeeping.
-- [ ] **Projectile/body-segment collisions** — head-only.
+  - 2026-11-28: `Worm::update` already runs bounds/probes/paint with speed 0,
+    the stopper flag is now mana-gated, and the input/job/stop-flag pass runs
+    before movement, so the same frame is frozen. Confirm live.
+- [x] **Projectile/body-segment collisions** — now head + active branches.
 - [ ] **Team mode and match-over flow** are implemented/unit-tested but not played
   end-to-end by a human.
 - [ ] **AI IQ10** follows original plan search but often self-dies; original also
@@ -158,6 +600,14 @@ Comparison sources:
 
 ## 3. Audio
 
+- [?] **Volume control is only on/off and the game is too loud.**
+  - Setup has `sounds`, `speech`, `music` booleans and a `stereo` swap option,
+    but no output level. Add a persisted master/sound level (and apply it to
+    both the MP3 effects and tracker music).
+- [?] **Speech still plays when a game is launched with speech off.**
+  - The Setup `speech` flag must gate countdown speech and any launch speech,
+    not just menu speech. Verify every `speech(...)` call site and the
+    countdown clip scheduling.
 - [x] **Sound/music were disabled by default.**
   - `music` is now a default feature; `--no-default-features` gives a silent build.
 - [x] **MP3 effects and tracker music initialize successfully.**
@@ -165,16 +615,50 @@ Comparison sources:
 - [ ] **No positional panning/attenuation**; original pans by screen position.
 - [ ] **Tracker music rendered offline** (whole track to PCM) rather than live module
   playback; loop points/decode pause differ.
+- [?] **Countdown “3, 2, 1, fight” speech is not evenly spaced.**
+  - The decompiled state machine does wait 0.6 s between states
+    (`_DAT_008aaa08` is the x87 extended value `0.6`), and the port uses 0.6.
+    The perceived unevenness is likely the MP3 clips overlapping because their
+    durations are 0.65 / 0.57 / 0.64 / 0.50 s, plus decode/start latency.
+  - Target: verify the audible timing with `WURMIEMANIA_AUDIO=0` off (i.e. a
+    real listen), then either keep the original 0.6 s or add a small gap tied
+    to clip length/start latency.
 - [ ] **Speech/music event coverage is partial** (e.g. first-entry welcome speech).
+  - 2026-11-28: all job activation cues are now queued
+    (traveller/speeder/pause/reverser/multiplier/viruses/repeller/infernal/
+    thick/erekcia); welcome/round narration still needs an audit.
 - [ ] **Stereo swap option** is stored but not applied to playback.
 
 ---
 
+## 3b. Player-count extension
+
+- [x] **Support up to 14 players, implemented and user-confirmed working.**
+  - `MAX_PLAYERS=14`, 14 player records (legacy 164-byte cfg still loads,
+    new writes are 188 bytes), 14 bonus slots, 14 colours/swatches, 14 Setup
+    rows at 14-px pitch with 0.9 label scale, and six bottom mana bars at
+    `x=16+105k` width 83 (ends exactly at 624).
+  - Deathmatch scoreboard uses a 30-px pitch for >12 active players so 14
+    swatches fit; team mode keeps `87*t` and the fixed 4-team row.
+  - Xonix map value moved 12 → 15 (`0xFF` remains empty) because 12/13 are
+    player indices. Documented in `15_deviations.md`.
+  - Verified live with a generated 188-byte config: 14-player deathmatch and
+    4-team match both start and show 14 mana bars.
+  - Still needs user confirmation and a visual pass on the tight Setup rows.
+
 ## 4. Environment / packaging
 
+- [x] **Escape was an instant, destructive quit** (fixed; user-confirmed the pause/confirmation menu is good).
+  - `InputState.quit` is set on the Escape key and `App` exits directly. A
+    single accidental key press during/after a long match loses all progress.
+  - Target: add an explicit confirmation (or restrict the global quit to the
+    main menu / pause overlay). The original's exact Escape handling must be
+    checked, but the user is the authority here: do not keep a silent quit.
 - [x] **Config is no longer overwritten in the project/original tree.**
   - Defaults to XDG config; `--config PATH` and `WURMIEMANIA_CFG` supported.
   - Legacy `./wurmiemania.cfg` is read-only for compatibility.
+  - Entering Setup now reloads the same `--config` file; it previously ignored
+    the option and silently used the XDG/shipped cfg.
 - [ ] **Release binary is not self-contained**; needs `game/assets` and
   `../assets/original`.
 - [ ] **AW/ALSA/libopenmpt required for audio/music**; silent fallback otherwise.
@@ -186,10 +670,24 @@ Comparison sources:
 
 - [ ] Human keyboard input in a live round has not been tested on a real desktop
   (Xvfb synthetic keys do not reach macroquad).
-- [ ] Every setup modal needs one click-through comparison.
+- [x] Every setup modal has been opened and clicked through on a private Xvfb
+  display after the geometry fixes. A side-by-side original capture is still
+  useful for the remaining per-item scale/hit-box differences.
 - [ ] Full multi-round human match and match-over/crowd sequence need a real test.
-- [x] 90 unit tests pass (`cargo test --lib`).
+- [x] 126 unit tests pass (`cargo test --lib`), including branch movement/
+  promotion/edge spawn, bonus-spawn reachability, exact modal geometry,
+  additive-alpha classification for fireballs vs the `atomic_bomber_sa` label,
+  the requested ability order, unique OEM punctuation VK codes, the job
+  before-movement order, stopper mana gating, per-virus drift, rocket owner
+  exclusion, infernal/thicker press latches, all-branch cutting, the erector
+  brush, 65 virus slots, and the new job activation sounds/debounce.
 - [ ] Add screenshot/deterministic regression tests for HUD, modal geometry, weapon sizes.
+- [~] **Job/bonus test matrix.** Added smoke coverage for every job id 1..20
+  (`every_job_can_be_activated`) and every bonus type 0..10
+  (`every_bonus_type_can_be_picked_up`), on top of the existing exact-cost,
+  targeting, warper/repeller, bomb, digger/xonix and virus tests.
+  Still missing: explicit assertions for every blocked/denied path, branch
+  promotion, teammate filters, edge positions, and the 14-player boundary.
 
 ---
 

@@ -5,7 +5,7 @@ freeware 2D worm deathmatch game built with Delphi and GLScene.
 
 The port uses the original freeware assets (menu labels, sprites, sounds and
 tracker music) and reproduces the original 640×480 frame, menu/setup layout,
-608×408 raster playfield, jobs, bonuses, AI and round flow.
+608×408 raster playfield at (16,56), jobs, bonuses, AI and round flow.
 
 ## Build and run
 
@@ -53,7 +53,7 @@ Click the header “Active”/“Job” cells to apply a value to every player.
 
 ## What is implemented
 
-- Original 640×480 frame, playfield `(16,40)` size `608×408`, scanline grid.
+- Original 640×480 frame, playfield `(16,56)` size `608×408`, scanline grid.
 - Exact raster worm movement: 400°/s turn rate, 2×2 trail brush, 5-probe
   collision, traveller ghosting, warper wrap, reverser anchor swap.
 - Mana model from the original: initial **81**, floor 1, subtract-before-check.
@@ -84,8 +84,9 @@ post-parity work, including stronger AI bots.
 - `assets/original/` — extracted original `dat`, `gfx`, `items`, `music`, `snd`.
 - `site/` — mirrored WurmieMania website.
 - `docs/manual_html/` — extracted CHM manual.
-- `analysis/specs/` — reverse-engineering specifications (worm update, global
-  effects, UI/state machine, AI/data tables).
+- `docs/original/` — authoritative, citation-backed behaviour reference
+  (supersedes `analysis/specs/`).
+- `analysis/specs/` — older notes; superseded, may contain unverified claims.
 - `analysis/decomp/` — Ghidra decompilation used for the port.
 
 The original game is freeware and its assets remain the work of their original

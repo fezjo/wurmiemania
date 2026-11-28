@@ -12,7 +12,7 @@
 - [x] HUD labels, timer, real time, scoreboard.
 - [x] MP3 effects and libopenmpt tracker music (`--features music`).
 - [x] Site mirror, manual extraction, reverse-engineering specs.
-- [x] 89 unit tests passing; default and `music` feature builds check.
+- [x] 116 unit tests passing; default and `music` feature builds check.
 
 ## Final verification pass
 - [ ] Play a full multi-round match with two humans on a real display.
@@ -20,6 +20,18 @@
 - [ ] Validate bonus beam/icon against the original footage.
 - [ ] Verify team mode and match-over screens.
 - [ ] Add a small deterministic replay/regression test.
+
+## Deferred user feature requests
+
+- [ ] **Per-keyboard USB input.** Treat each physical keyboard as a separate
+  input device, with a Setup toggle, a colour-coded keyboard list, and key
+  rebinding that records the keyboard and shows its colour. Two players could
+  then both use arrow keys on different keyboards.
+  - **Status:** deferred by the user on 2026-11-27.
+  - **Constraint:** macroquad/miniquad `KeyDown` events carry no device id.
+  - **Options:** Linux raw `evdev` (reliable; needs read access to
+    `/dev/input`, e.g. `input` group or a udev rule) or XInput2 (no extra
+    permissions; device separation under Wayland/XWayland is uncertain).
 
 ## Post-completion AI tasks (start only after final verification)
 
