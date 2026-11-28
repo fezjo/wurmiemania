@@ -244,9 +244,11 @@ The port-only `Keyboards: MULTI` mode first tries Linux `evdev`, so the process
 must be able to open `/dev/input/event*`. On most distributions that means
 membership in the `input` group (or a udev rule for the seat user). Without
 permission it falls back to XInput2 raw key events, which needs no extra
-permission on X11 but may be merged by a Wayland compositor. Without either
-backend the Setup hover list says `No access` and the game keeps the original
-merged keyboard input. The game never fails to start. Set
+permission on a pure X11 session. Under Wayland, XWayland gives X11 clients a
+single synthetic keyboard, so that fallback cannot separate physical keyboards;
+evdev or a pure X11 session is required. XTEST is not listed as a physical
+keyboard. Without either backend the Setup hover list says `No access` and the
+game keeps the original merged keyboard input. The game never fails to start. Set
 `WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0` or `WURMIEMANIA_MULTIKEYBOARD=0` to
 skip a backend.
 

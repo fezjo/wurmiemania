@@ -31,8 +31,10 @@
   keyboards.
   - **Backends:** Linux raw `evdev` (`/dev/input/event*`) first; automatic
     **XInput2** raw-event fallback when evdev is unreadable. XInput2 needs no
-    extra permission but device identity is name-based. `WURMIEMANIA_EVDEV=0`,
-    `WURMIEMANIA_XI2=0` and `WURMIEMANIA_MULTIKEYBOARD=0` control them.
+    extra permission on X11 but cannot separate keyboards under Wayland
+    (XWayland exposes one synthetic `xwayland-keyboard`). XTEST is filtered
+    out. `WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0` and
+    `WURMIEMANIA_MULTIKEYBOARD=0` control them.
   - **Identity:** an FNV-1a fingerprint of the kernel name/physical path/unique
     id (evdev) or the XInput2 device name, stored in the player record's
     reserved cfg bytes. The 164/188-byte file size is unchanged.

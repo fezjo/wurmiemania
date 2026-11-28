@@ -276,9 +276,22 @@ fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
 fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardManager) {
     let devices = keyboards.devices();
     let rows = devices.len().clamp(1, 8);
-    let keyd = keyboards.keyd_detected();
+    let mut warnings: Vec<&str> = Vec::new();
+    if keyboards.keyd_detected() {
+        warnings.push("keyd merges physical keyboards.");
+        warnings.push("Exclude a device in /etc/keyd to separate them.");
+    }
+    if keyboards.xwayland_merged() {
+        warnings.push("XWayland merges physical keyboards.");
+        warnings.push("Use evdev or a pure X11 session to separate them.");
+    }
     let (x, y, w) = (26.0, 56.0, 380.0);
-    let h = 22.0 + rows as f32 * 16.0 + if keyd { 26.0 } else { 0.0 };
+    let h = 22.0 + rows as f32 * 16.0
+        + if warnings.is_empty() {
+            0.0
+        } else {
+            warnings.len() as f32 * 12.0 + 2.0
+        };
     draw_rectangle(x, y, w, h, MODAL_BG);
     let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
     draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
@@ -346,19 +359,12 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
             }
         }
     }
-    if keyd {
-        let warning_y = y + 5.0 + rows as f32 * 16.0;
+    let warning_y = y + 5.0 + rows as f32 * 16.0;
+    for (index, line) in warnings.iter().enumerate() {
         font.draw_text_dyn(
-            "keyd merges physical keyboards.",
+            line,
             x + 6.0,
-            warning_y,
-            0.55,
-            YELLOW,
-        );
-        font.draw_text_dyn(
-            "Exclude a device in /etc/keyd to separate them.",
-            x + 6.0,
-            warning_y + 12.0,
+            warning_y + index as f32 * 12.0,
             0.55,
             YELLOW,
         );

@@ -71,11 +71,13 @@ sudo usermod -aG input "$USER"
 Alternatively install a udev rule that grants your seat user access.
 
 When evdev is not readable, the port automatically falls back to **XInput2**
-raw key events. That needs no extra permission on X11 and usually works through
-XWayland, but device identity is name-based and a compositor may merge physical
-keyboards. Without either backend the game keeps the original merged input and
-never fails to start. Set `WURMIEMANIA_EVDEV=0` or `WURMIEMANIA_XI2=0` to skip
-one backend, and `WURMIEMANIA_MULTIKEYBOARD=0` to disable the feature entirely.
+raw key events. That needs no extra permission on a real X11 session, but it
+does **not** separate keyboards on Wayland: XWayland exposes one synthetic
+`xwayland-keyboard` for every device the compositor owns. Use evdev (or a pure
+X11 session) there. Without either backend the game keeps the original merged
+input and never fails to start. Set `WURMIEMANIA_EVDEV=0` to force the XInput2
+fallback, `WURMIEMANIA_XI2=0` to skip it, and
+`WURMIEMANIA_MULTIKEYBOARD=0` to disable the feature entirely.
 
 **keyd:** keyd grabs every physical keyboard and re-emits all of them through a
 single `keyd virtual keyboard` device. Neither evdev nor XInput2 can separate

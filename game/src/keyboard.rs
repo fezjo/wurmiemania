@@ -153,11 +153,11 @@ impl KeyboardManager {
     /// Short, user-facing text for the Setup hover panel.
     pub fn short_status(&self) -> String {
         if !self.devices.is_empty() {
+            if self.xwayland_merged() {
+                return format!("{} keyboard(s); XWayland merges them", self.devices.len());
+            }
             if self.keyd_detected() {
-                return format!(
-                    "{} keyboard(s); keyd merges devices",
-                    self.devices.len()
-                );
+                return format!("{} keyboard(s); keyd merges devices", self.devices.len());
             }
             return format!(
                 "{} keyboard(s) via {}",
@@ -184,6 +184,15 @@ impl KeyboardManager {
     /// `/etc/keyd/*.conf`.
     pub fn keyd_detected(&self) -> bool {
         self.devices.iter().any(|device| is_keyd_name(&device.name))
+    }
+
+    /// XWayland exposes one virtual keyboard for every physical keyboard the
+    /// Wayland compositor owns, so XInput2 cannot separate them there. evdev
+    /// (or a pure X11 session) is required.
+    pub fn xwayland_merged(&self) -> bool {
+        self.devices
+            .iter()
+            .any(|device| is_xwayland_name(&device.name))
     }
 
     pub fn devices(&self) -> &[KeyboardDevice] {
@@ -443,11 +452,14 @@ impl KeyboardManager {
     }
 
     fn keyd_aware(&self, detail: String) -> String {
+        let mut status = detail;
         if self.keyd_detected() {
-            format!("{detail}; keyd virtual keyboard merges physical devices")
-        } else {
-            detail
+            status.push_str("; keyd virtual keyboard merges physical devices");
         }
+        if self.xwayland_merged() {
+            status.push_str("; XWayland merges physical keyboards");
+        }
+        status
     }
 }
 
@@ -461,6 +473,17 @@ impl Default for KeyboardManager {
 /// single uinput device with this name, so device separation stops there.
 fn is_keyd_name(name: &str) -> bool {
     name.to_ascii_lowercase().contains("keyd virtual keyboard")
+}
+
+/// The XTEST slave is a test/automation device, not a physical keyboard.
+fn is_xtest_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("xtest")
+}
+
+/// XWayland gives X11 clients a single synthetic keyboard for every physical
+/// device owned by the Wayland compositor.
+fn is_xwayland_name(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("xwayland")
 }
 
 fn env_flag(name: &str, default: bool) -> bool {
@@ -830,7 +853,7 @@ impl Xi2Backend {
                 .to_string_lossy()
                 .trim()
                 .to_string();
-            if name.is_empty() {
+            if name.is_empty() || is_xtest_name(&name) {
                 continue;
             }
             if device._use == XISlaveKeyboard {
@@ -943,6 +966,15 @@ mod tests {
         assert!(is_keyd_name("keyd virtual keyboard #2"));
         assert!(!is_keyd_name("AT Translated Set 2 keyboard"));
         assert!(!is_keyd_name("Xvfb keyboard"));
+    }
+
+    #[test]
+    fn xtest_and_xwayland_virtual_devices_are_recognised() {
+        assert!(is_xtest_name("Virtual core XTEST keyboard"));
+        assert!(!is_xtest_name("AT Translated Set 2 keyboard"));
+        assert!(is_xwayland_name("xwayland-keyboard:94"));
+        assert!(is_xwayland_name("xwayland-keyboard:49"));
+        assert!(!is_xwayland_name("Xvfb keyboard"));
     }
 
     #[test]

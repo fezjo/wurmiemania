@@ -249,6 +249,11 @@ Latest user reports (2026-11-27, continuation):
     fallback when evdev is unreadable. `x11-dl` is a Linux-only dependency.
     `WURMIEMANIA_EVDEV=0`, `WURMIEMANIA_XI2=0`,
     `WURMIEMANIA_MULTIKEYBOARD=0` control them.
+  - **Wayland:** XWayland exposes a single synthetic `xwayland-keyboard` for
+    all compositor-owned devices, so XInput2 cannot separate them there; the
+    list warns. evdev or a pure X11 session is required. XTEST entries are
+    filtered out. The user confirmed seeing `xtest` and
+    `xwayland-keyboard:49` with both physical keyboards on `:49`.
   - Identity: FNV-1a fingerprint of the kernel name/physical path/unique id
     (evdev) or the XInput2 device name, stored in the player record's reserved
     cfg bytes (file size unchanged).
