@@ -134,9 +134,10 @@ pub struct Worm {
 
     /// Continuous-job speed multiplier (speeder / bonus).
     pub speed_multiplier: f64,
+    /// Speed bonus: factor applies while active; expires 5 s after `speed_bonus_start`.
     pub speed_bonus_active: bool,
     pub speed_bonus_factor: f64,
-    pub speed_bonus_until: f64,
+    pub speed_bonus_start: f64,
 
     pub anti_rocket: bool,
     pub anti_virus: bool,
@@ -212,7 +213,7 @@ impl Worm {
             speed_multiplier: 1.0,
             speed_bonus_active: false,
             speed_bonus_factor: 1.0,
-            speed_bonus_until: 0.0,
+            speed_bonus_start: 0.0,
             anti_rocket: false,
             anti_virus: false,
             paused_by: None,
@@ -388,7 +389,7 @@ impl Worm {
         self.prev_x = self.x;
         self.prev_y = self.y;
 
-        // Speed bonus (bonus pickups set the factor and absolute end time).
+        // Speed bonus factor (set by pickups; expired in `BonusSystem::update`).
         let mut speed = self.speed;
         if self.speed_bonus_active {
             speed *= self.speed_bonus_factor;

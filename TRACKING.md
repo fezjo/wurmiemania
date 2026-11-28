@@ -112,6 +112,7 @@ The exceptions and the new reports below stay open.
 ### Bonuses
 - [x] Bonus icon blink/4 Hz frame cycle (digger/tractor, xonix).
 - [x] Bonus spawn no longer overdraws a huge near-black radius.
+- [?] Bonuses parity pass (2026-11-28): slots `0..activePlayers`, ties-to-even `FISTP`, digger spawn x `-26`, throttled fireball pickup sound, strict speed-bonus expiry (see `PARITY_LOG.md`).
 - [x] Xonix line front no longer draws a broken square.
 
 ### Audio / players

@@ -14,7 +14,7 @@ pub mod sandbox;
 pub mod settings;
 pub mod worm;
 
-use crate::sim::bonus::{BonusEvent, BonusSystem};
+use crate::sim::bonus::{BonusEvent, BonusSystem, SPAWN_SOUND};
 use crate::sim::entities::{Entities, EntityContext};
 use crate::sim::grid::{Grid, WORM_COLORS};
 use crate::sim::jobs::JobEvent;
@@ -730,10 +730,9 @@ impl Game {
     }
 
     fn update_effects(&mut self, dt: f64) {
-        self.bonus.set_speed(self.speed);
+        self.bonus.speed = self.speed;
         let events = self.bonus.update(
             &mut self.worms,
-            &mut self.grid,
             &self.settings,
             &mut self.rng,
             self.game_time,
@@ -741,10 +740,13 @@ impl Game {
         );
         for event in events {
             match event {
-                BonusEvent::Spawn { sound, x, .. } => self.cue_at(sound, x as f64),
+                // Pan is taken from the beam sprite x (X + 15) minus 16.
+                BonusEvent::Spawn { x, .. } => self.cue_at(SPAWN_SOUND, x as f64 - 1.0),
                 BonusEvent::Pickup { sound, worm, .. } => {
-                    let x = self.worms.get(worm).map_or(304.0, |w| w.x);
-                    self.cue_at(sound, x);
+                    if let Some(sound) = sound {
+                        let x = self.worms.get(worm).map_or(304.0, |w| w.x);
+                        self.cue_at(sound, x);
+                    }
                 }
                 BonusEvent::Fireball {
                     owner,
@@ -1014,7 +1016,7 @@ mod tests {
     fn a_bonus_spawns_in_a_long_enough_normal_round() {
         let mut settings = Settings::default();
         // Two stationary humans on the race grid never collide, so the round
-        // lasts long enough for the real 30-33 s bonus cooldown.
+        // lasts long enough for a bonus (cooldown 0..2.9 s, beam 1.44 s).
         settings.start_position = 5;
         settings.bonuses = true;
         let mut game = Game::new(settings);

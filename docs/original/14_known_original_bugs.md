@@ -56,6 +56,8 @@ with the decompiled evidence.
     in the same frame. (`08`)
 20. Anti-bonus counters increment before the cap test and are not rolled back on
     a re-roll; a picked anti-bonus never decrements its counter. (`08`)
+    The fireball pickup sound is throttled to once per 0.3 s and only plays
+    when a target exists; a zero fireball distance gives a NaN direction. (`08`)
 21. Poison clamps to exactly 1.0, not 0. (`08`)
 22. The beam sprite is 96×192 over a 48×96 texture. (`08`)
 

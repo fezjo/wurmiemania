@@ -1,57 +1,22 @@
-//! Bonus pickups (`FUN_008a1894`) and their effects (`FUN_0089f610`).
+//! Bonus pickups (`FUN_008a1894`) and their effects (`FUN_0089f610`); see
+//! `docs/original/08_bonuses.md`.
 //!
-//! This module owns the twelve per-player bonus slots, the spawn/lifecycle
-//! state machine, and the gameplay effects that can be applied to a [`Worm`].
+//! [`BonusSystem::update`] runs the per-slot state machine and applies the
+//! effects that only touch worms (mana, speed, anti flags). Effects that create
+//! entities (fireballs, bombs, diggers, xonix walls) are returned as
+//! [`BonusEvent`]s for `Game` to turn into entities, which keeps the call free
+//! of a second `&mut Game` borrow.
 //!
-//! Effect *entities* (fireballs, bombs, diggers and xonix walls) belong to the
-//! caller. [`BonusSystem::update`] returns [`BonusEvent`] values that describe
-//! exactly what should be spawned. This keeps the bonus code callable from
-//! `Game` without borrowing `Game` twice:
-//!
-//! ```ignore
-//! let events = game.bonus.update(
-//!     &mut game.worms,
-//!     &mut game.grid,
-//!     &game.settings,
-//!     &mut game.rng,
-//!     game.game_time,
-//!     dt,
-//! );
-//! ```
-//!
-//! # Original state numbers
-//!
-//! [`BonusPhase`] keeps the original numeric values from `FUN_008a1894`:
-//!
-//! | Code | Phase | Meaning |
-//! |---:|---|---|
-//! | 0 | [`BonusPhase::Waiting`] | idle; next update arms the cooldown |
-//! | 1 | [`BonusPhase::Cooldown`] | subtract `dt`; spawn when the timer expires |
-//! | 2 | [`BonusPhase::Beam`] | beam only; icon is not collectible yet |
-//! | 3 | [`BonusPhase::BeamWithIcon`] | beam + icon; collectible |
-//! | 4 | [`BonusPhase::Visible`] | long visible phase; collectible |
-//! | 5..=9 | [`BonusPhase::Blinking0`]..[`BonusPhase::Blinking4`] | 0.4 s blink; collectible |
-//! | 10 | [`BonusPhase::Final`] | icon visible but **not** collectible |
-//!
-//! The beam lasts 1.44 s (144 centiseconds) and the icon appears after 0.72 s
-//! (72 centiseconds), independent of the speed setting. The spawn cooldown is
-//! `Random(Round(speed))/10` (0..5 s at speed 50) and the long visible phase is
-//! `750/speed + Random(Round(speed))/10` (15..20 s at speed 50).
-//!
-//! # Missing worm state
-//!
-//! [`Worm`] currently has no multiplier/reproducer body-segment state and no
-//! per-segment angles. Pickup and effect targeting therefore use the first five
-//! points of [`Worm::visual_trail`] as a stand-in for the five body segments.
-//! When real `+0x200` segments are added, replace [`body_points`] only; the
-//! pickup box and event API stay the same.
+//! [`BonusPhase`] keeps the original state numbers 0..=10. The slots are not
+//! owned by players: one slot per active player, any worm can collect any box.
 //!
 //! The original increments the anti-rocket/anti-virus counters when a special
-//! type is rolled *and again* when it is picked up; it only decrements them on a
-//! natural despawn. That quirk is preserved (with a floor of zero) because it is
-//! what makes a picked-up anti-bonus permanently consume a special-bonus slot.
+//! type is rolled *and again* when it is picked up, and only decrements them on
+//! a natural despawn, so a picked-up anti-bonus permanently uses up one of the
+//! `players / 2` special slots.
 
-use crate::sim::grid::{Grid, GRID_H};
+use crate::sim::entities::DIGGER_SPAWN_X;
+use crate::sim::grid::GRID_H;
 use crate::sim::rng::DelphiRng;
 use crate::sim::settings::Settings;
 use crate::sim::worm::Worm;
@@ -59,36 +24,21 @@ use crate::sim::worm::Worm;
 /// Number of bonus slots / maximum players.
 pub const MAX_BONUS_SLOTS: usize = crate::sim::MAX_PLAYERS;
 
-/// Beam sprite size (`96x192`) from `FUN_008ba554`.
-pub const BEAM_SPRITE_SIZE: (f32, f32) = (96.0, 192.0);
-/// Icon sprite size (`16x16`).
-pub const ICON_SPRITE_SIZE: (f32, f32) = (16.0, 16.0);
-
-/// `0x8a2310`: the spawn cooldown has no fixed component.
-///
-/// The whole timer is `Random(Round(1500/speed))/10`, i.e. 0..2.9 s at speed
-/// 50 (`008a1894`: `flds 1500.0; fdivl speed; fistp; call Random`).
-pub const SPAWN_COOLDOWN_BASE: f64 = 0.0;
-/// `0x8a2308`: numerator of the state-0 random range.
-pub const SPAWN_COOLDOWN_RANGE: f64 = 1500.0;
-/// `0x8a234c`: long-visible numerator, seconds × speed.
-pub const VISIBLE_BASE: f64 = 750.0;
-/// `0x8a2348`: numerator of the state-4 random range.
-pub const VISIBLE_RANDOM: f64 = 2500.0;
-/// `0x8a2350`: blink interval numerator, seconds × speed (`20/50 = 0.4 s`).
-pub const BLINK_BASE: f64 = 20.0;
-/// Duration of a speed-up/slow-down bonus, in seconds.
+/// Numerators of the `x / speed` timer terms (`0x8a2308`, `0x8a234c`,
+/// `0x8a2348`, `0x8a2350`): state-0 range, state-4 base, state-4 range, blink.
+const SPAWN_RANGE: f64 = 1500.0;
+const VISIBLE_BASE: f64 = 750.0;
+const VISIBLE_RANGE: f64 = 2500.0;
+const BLINK_BASE: f64 = 20.0;
+/// Duration of a speed-up/slow-down bonus, in seconds (`0x89d578`).
 pub const SPEED_BONUS_DURATION: f64 = 5.0;
-
-/// Centisecond at which the icon becomes visible (`0.72 s`).
-pub const ICON_VISIBLE_AT: i32 = 72;
-/// Centisecond at which the beam disappears (`1.44 s`).
-pub const BEAM_END_AT: i32 = 144;
-/// Number of beam frames (`myst00` … `myst47`).
-pub const BEAM_FRAME_COUNT: u8 = 48;
-
-/// Beam material frame count used by `zpad(n / 3, 2)`.
-pub const BEAM_FRAMES_PER_SECOND: i32 = 300;
+/// `0x8a166c`: icon animation steps per second.
+const ICON_FPS: f64 = 4.0;
+/// Centiseconds of the beam-phase timer at which the icon appears / the beam ends.
+const ICON_VISIBLE_AT: i32 = 72;
+const BEAM_END_AT: i32 = 144;
+/// `fireball.mp3` re-arm delay (`0x8a0cf0`).
+const FIREBALL_SOUND_GAP: f64 = 0.3;
 
 /// Sound played when a bonus slot spawns.
 pub const SPAWN_SOUND: &str = "bonus.mp3";
@@ -258,10 +208,6 @@ impl BonusPhase {
         )
     }
 
-    pub const fn beam_visible(self) -> bool {
-        matches!(self, Self::Beam | Self::BeamWithIcon)
-    }
-
     pub const fn icon_visible(self) -> bool {
         matches!(
             self,
@@ -269,14 +215,7 @@ impl BonusPhase {
         )
     }
 
-    pub const fn is_blinking(self) -> bool {
-        matches!(
-            self,
-            Self::Blinking0 | Self::Blinking1 | Self::Blinking2 | Self::Blinking3 | Self::Blinking4
-        )
-    }
-
-    /// Next 0.4 s blink/final state, used by states 4..=10.
+    /// State after expiry for states 4..=10.
     const fn next(self) -> Self {
         match self {
             Self::Visible => Self::Blinking0,
@@ -296,16 +235,15 @@ impl BonusPhase {
 pub struct BonusSlot {
     pub phase: BonusPhase,
     pub kind: BonusType,
-    /// Entity-space slot position (`0x908e60` / `0x908ec0`).
+    /// Logical pickup centre (`0x908ec0` / `0x908ef0`).
     pub x: i32,
     pub y: i32,
-    /// Cooldown / animation timer (`0x908de8 + 8`).
+    /// State timer (`0x908e60`): counts up in states 2/3, down otherwise.
     pub timer: f64,
-    /// Current icon animation frame (`0..=3`), computed as
-    /// `round((now - icon_reveal_time) * 4) mod 4` (`FUN_008a1028`).
+    /// Icon animation frame `0..=3` (`FUN_008a1028`).
     pub icon_frame: u8,
-    /// `0x908de8`: time at which the icon became visible (state 2 -> 3).
-    /// `FUN_008a1028` anchors the 4 Hz frame cycle to this timestamp.
+    /// `0x908de8`: time the icon was first shown (state 2 -> 3); anchors the
+    /// 4 Hz frame cycle through the hidden blink phases too.
     pub icon_reveal_time: f64,
     /// Current beam frame (`0..=47`).
     pub beam_frame: u8,
@@ -327,30 +265,14 @@ impl Default for BonusSlot {
 }
 
 impl BonusSlot {
-    /// Beam material name in the original `glmlmyst` library (`"00"`…`"47"`).
-    pub fn beam_material(&self) -> String {
-        beam_material(self.beam_frame)
-    }
-
     /// Prepared-asset name for the beam image (`"myst00"`…`"myst47"`).
     pub fn beam_asset(&self) -> String {
-        beam_asset(self.beam_frame)
+        format!("myst{:02}", self.beam_frame)
     }
 
     /// Current icon material (`cherry1`, `b_up_2`, …).
     pub fn icon_material(&self) -> &'static str {
         self.kind.icon_material(self.icon_frame)
-    }
-
-    /// Beam sprite position in GLScene/world coordinates.
-    pub fn beam_sprite_pos(&self) -> (f64, f64) {
-        // Original: (x + 15, y + 57), deliberately one pixel off from the icon.
-        (self.x as f64 + 15.0, self.y as f64 + 57.0)
-    }
-
-    /// Icon sprite position in GLScene/world coordinates.
-    pub fn icon_sprite_pos(&self) -> (f64, f64) {
-        (self.x as f64 + 16.0, self.y as f64 + 56.0)
     }
 }
 
@@ -363,37 +285,26 @@ pub enum BonusPart {
     Segment(u8),
 }
 
-impl BonusPart {
-    /// Original index: `0xFF` for the head, `0..=4` for a segment.
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Head => 0xFF,
-            Self::Segment(index) => index & 0x07,
-        }
-    }
-}
-
 /// Something the caller must render or spawn after a bonus update.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BonusEvent {
-    /// A slot spawned. `sound` is [`SPAWN_SOUND`].
+    /// A slot spawned.
     Spawn {
         slot: usize,
         kind: BonusType,
         x: i32,
         y: i32,
-        sound: &'static str,
     },
-    /// A worm collected a slot. Apply `kind`'s effects and play `sound`.
+    /// A worm collected a slot; `sound` is `None` when the fireball sound is
+    /// throttled or has no target.
     Pickup {
         slot: usize,
         kind: BonusType,
         worm: usize,
         part: BonusPart,
-        sound: &'static str,
+        sound: Option<&'static str>,
     },
-    /// Bonus fireball: spawn at `(x, y)` moving in the normalised direction
-    /// `(dx, dy)`. The original moves it at `1.4 * speed` px/s.
+    /// Bonus fireball from `(x, y)` along the normalised direction `(dx, dy)`.
     Fireball {
         owner: usize,
         x: f64,
@@ -401,35 +312,34 @@ pub enum BonusEvent {
         dx: f64,
         dy: f64,
     },
-    /// Bomb attack: place a bomb at entity position `(x, y)` in front of
-    /// `target`. The original uses a 100 px offset and a short fuse.
-    Bomb { target: usize, x: f64, y: f64 },
-    /// Digger: spawn at `(x, y)`; the original uses `x = -10`, `y = Random(408)`.
-    /// The caller owns the 30 px/s movement and map carving.
+    /// Bomb at entity position `(x, y)`, 100 px ahead of a target part.
+    Bomb { x: f64, y: f64 },
+    /// Digger at entity position `(x, y)`.
     Digger { owner: usize, x: f64, y: f64 },
-    /// Xonix: spawn at `(x, y)`; the original uses `x = 0`, `y = Random(408)`.
-    /// The caller owns the 30 px/s horizontal wall drawing.
+    /// Xonix wall at `(x, y)`; `y` is the raw scanline.
     Xonix { x: f64, y: f64 },
 }
 
 /// The bonus system. Own a single instance in `Game`.
 #[derive(Debug, Clone)]
 pub struct BonusSystem {
-    /// One slot per player index (0..=11), as in `0x908e48`…`0x908ec0`.
+    /// Slot `i` is processed for `i < active players` (`DAT_0092d100`).
     pub slots: [BonusSlot; MAX_BONUS_SLOTS],
     /// `DAT_0092d394`: anti-rocket bonuses rolled or collected this round.
     pub anti_rocket_count: i32,
     /// `_DAT_0092d398`: anti-virus bonuses rolled or collected this round.
     pub anti_virus_count: i32,
-    /// Current global speed used for cooldowns/animations. The caller should
-    /// call [`BonusSystem::set_speed`] with `Game::speed` every frame when
-    /// accelerating speed is enabled; the default is 50.
+    /// Global speed in px/s (`DAT_00905368`); set by the caller each frame.
     pub speed: f64,
-    /// Team mode (`DAT_0092cf94`). Fireball and bomb effects skip teammates.
+    /// Team mode (`DAT_0092cf94`): fireball and bomb effects skip teammates.
     pub team_mode: bool,
     /// Debug sandbox: no random spawns, every slot is processed regardless of
-    /// which players are active, bonuses only appear via `spawn_forced`.
+    /// the player count, bonuses only appear via `spawn_forced`.
     pub manual_only: bool,
+    /// `DAT_0092d150`: the fireball pickup sound is armed.
+    fireball_sound_armed: bool,
+    /// `DAT_0092d154`: time after which the sound re-arms. Not reset per round.
+    fireball_sound_rearm: f64,
 }
 
 impl Default for BonusSystem {
@@ -447,21 +357,18 @@ impl BonusSystem {
             speed: 50.0,
             team_mode: false,
             manual_only: false,
+            fireball_sound_armed: true,
+            fireball_sound_rearm: 0.0,
         }
     }
 
-    /// Reset for a new round: all slots idle, special counters zero. The speed
-    /// and team-mode configuration are deliberately kept.
+    /// Round start: all slots idle, special counters zero, fireball sound
+    /// armed. Speed and team mode are kept.
     pub fn reset(&mut self) {
         self.slots = std::array::from_fn(|_| BonusSlot::default());
         self.anti_rocket_count = 0;
         self.anti_virus_count = 0;
-    }
-
-    pub fn set_speed(&mut self, speed: f64) {
-        if speed > 0.0 {
-            self.speed = speed;
-        }
+        self.fireball_sound_armed = true;
     }
 
     pub fn set_team_mode(&mut self, team_mode: bool) {
@@ -473,18 +380,10 @@ impl BonusSystem {
         (settings.active_count() / 2) as i32
     }
 
-    /// Advance every active player's bonus slot.
-    ///
-    /// The caller must handle the returned events: this method applies mana,
-    /// speed, anti-bonus and anti-virus effects directly, but it does **not**
-    /// create fireball/bomb/digger/xonix entities.
-    ///
-    /// `grid` is accepted for callers that later want direct map carving in
-    /// this module; the current implementation only emits spawn events.
+    /// Advance the bonus slots one frame and apply pickups.
     pub fn update(
         &mut self,
         worms: &mut [Worm],
-        _grid: &mut Grid,
         settings: &Settings,
         rng: &mut DelphiRng,
         now: f64,
@@ -492,33 +391,30 @@ impl BonusSystem {
     ) -> Vec<BonusEvent> {
         let mut events = Vec::new();
 
-        // Worm movement checks the expiry itself in the original. The port's
-        // Worm::update does not, so expire here (one frame later than move).
+        // The original expires this in the worm update; the port's `Worm::update`
+        // does not, so expire here (after the move, like the original's order).
         Self::tick_speed_bonuses(worms, now);
 
         if !settings.bonuses {
             return events;
         }
 
-        let speed = if self.speed > 0.0 { self.speed } else { 50.0 };
+        let slot_count = if self.manual_only {
+            MAX_BONUS_SLOTS
+        } else {
+            settings.active_count()
+        };
+        let speed = self.speed;
 
-        for slot_index in 0..MAX_BONUS_SLOTS {
-            if !self.manual_only && !settings.players[slot_index].kind.is_active() {
-                continue;
-            }
-
-            // Work on a local copy so `self` can be borrowed for type rolls and
-            // effect helpers while the slot is being updated.
+        for slot_index in 0..slot_count {
+            // Work on a copy so `self` stays borrowable for the RNG helpers
+            // and effects.
             let mut slot = self.slots[slot_index].clone();
 
             match slot.phase {
                 BonusPhase::Waiting if self.manual_only => {}
                 BonusPhase::Waiting => {
-                    // `FUN_008a1894` state 0:
-                    //   timer = 0.0 + Random(round(1500/speed)) / 10.0
-                    let base = SPAWN_COOLDOWN_BASE / speed;
-                    let range = (SPAWN_COOLDOWN_RANGE / speed).round().max(1.0) as u32;
-                    slot.timer = base + rng.range(range) as f64 / 10.0;
+                    slot.timer = rng.range(fistp(SPAWN_RANGE / speed) as u32) as f64 / 10.0;
                     slot.phase = BonusPhase::Cooldown;
                 }
                 BonusPhase::Cooldown => {
@@ -530,11 +426,10 @@ impl BonusSystem {
                 }
                 BonusPhase::Beam | BonusPhase::BeamWithIcon => {
                     slot.timer += dt;
-                    let n = (slot.timer * 100.0).round() as i32;
+                    let n = fistp(slot.timer * 100.0) as i32;
 
                     if slot.phase == BonusPhase::Beam && n > ICON_VISIBLE_AT {
                         slot.phase = BonusPhase::BeamWithIcon;
-                        // `FUN_008a1894` stores `now` in `0x908de8` here.
                         slot.icon_reveal_time = now;
                     }
                     if slot.phase == BonusPhase::BeamWithIcon {
@@ -542,10 +437,11 @@ impl BonusSystem {
                     }
 
                     if n < BEAM_END_AT {
-                        slot.beam_frame = ((n / 3).clamp(0, 47)) as u8;
+                        slot.beam_frame = (n / 3) as u8;
                     } else {
                         slot.phase = BonusPhase::Visible;
-                        slot.timer = visible_duration(speed, rng);
+                        slot.timer = VISIBLE_BASE / speed
+                            + rng.range(fistp(VISIBLE_RANGE / speed) as u32) as f64 / 10.0;
                     }
                 }
                 BonusPhase::Visible
@@ -556,14 +452,11 @@ impl BonusSystem {
                 | BonusPhase::Blinking4
                 | BonusPhase::Final => {
                     slot.timer -= dt;
-                    // `FUN_008a1028`: frame = round((now - reveal) * 4) % 4.
-                    // Deterministic 4 Hz, continuing through hidden blinks.
                     slot.icon_frame = icon_frame_at(now, slot.icon_reveal_time);
                     if slot.timer < 0.0 {
-                        let next = slot.phase.next();
-                        slot.phase = next;
-                        if next == BonusPhase::Waiting {
-                            self.decrement_special(slot.kind);
+                        slot.phase = slot.phase.next();
+                        if slot.phase == BonusPhase::Waiting {
+                            self.release_special(slot.kind);
                         } else {
                             slot.timer = BLINK_BASE / speed;
                         }
@@ -571,28 +464,29 @@ impl BonusSystem {
                 }
             }
 
-            // Pickup test (states 3..=9 only). The original does not break
-            // after a hit: every overlapping head/segment/worm in the same
-            // frame receives the bonus.
+            // The original does not stop after a hit: every overlapping
+            // head/segment of every worm collects the box this frame.
             if slot.phase.is_pickable() {
                 let hits = find_pickups(&slot, worms);
                 if !hits.is_empty() {
-                    let kind = slot.kind;
-                    for (worm_pos, part) in hits {
-                        let worm_index = worms[worm_pos].index;
-                        events.push(BonusEvent::Pickup {
-                            slot: slot_index,
-                            kind,
-                            worm: worm_index,
-                            part,
-                            sound: kind.pickup_sound(),
-                        });
-                        let mut effect_events =
-                            self.apply_kind(kind, worm_pos, part, worms, rng, now);
-                        events.append(&mut effect_events);
-                    }
                     slot.phase = BonusPhase::Waiting;
-                    slot.timer = 0.0;
+                }
+                for (worm_pos, part) in hits {
+                    let kind = slot.kind;
+                    let mut effects = self.apply_kind(kind, worm_pos, part, worms, rng, now);
+                    let sound = if kind == BonusType::Fireball {
+                        self.fireball_sound(now, !effects.is_empty())
+                    } else {
+                        Some(kind.pickup_sound())
+                    };
+                    events.push(BonusEvent::Pickup {
+                        slot: slot_index,
+                        kind,
+                        worm: worms[worm_pos].index,
+                        part,
+                        sound,
+                    });
+                    events.append(&mut effects);
                 }
             }
 
@@ -602,49 +496,32 @@ impl BonusSystem {
         events
     }
 
-    /// Force a specific bonus into a slot, starting with the normal beam phase.
+    /// Force a specific bonus into a slot, starting with the beam phase.
     ///
-    /// This is intended for debugging/tests. It bypasses the cooldown and the
-    /// special-bonus roll (so it does not increment the anti counters); picking
-    /// up an anti-bonus afterwards still performs the normal pickup increment.
-    pub fn spawn_forced(
-        &mut self,
-        slot_index: usize,
-        kind: BonusType,
-        x: i32,
-        y: i32,
-    ) -> Option<BonusEvent> {
-        let slot = self.slots.get_mut(slot_index)?;
-        slot.kind = kind;
-        slot.x = x;
-        slot.y = y;
-        slot.phase = BonusPhase::Beam;
-        slot.timer = 0.0;
-        slot.icon_frame = 0;
-        slot.icon_reveal_time = 0.0;
-        slot.beam_frame = 0;
-        Some(BonusEvent::Spawn {
-            slot: slot_index,
+    /// For the sandbox and tests: it bypasses the cooldown and the special
+    /// roll, so the anti counters are not incremented.
+    pub fn spawn_forced(&mut self, slot_index: usize, kind: BonusType, x: i32, y: i32) {
+        self.slots[slot_index] = BonusSlot {
+            phase: BonusPhase::Beam,
             kind,
             x,
             y,
-            sound: SPAWN_SOUND,
-        })
+            ..BonusSlot::default()
+        };
     }
 
-    /// Expire a worm's ×2/×0.5 speed bonus after five seconds.
-    ///
-    /// Public so `Game` can call it before moving worms if it wants the
-    /// original one-frame-earlier expiry. `update` calls it as well.
+    /// Expire a worm's x2 / x0.5 speed bonus once it is older than 5 s
+    /// (`00897ea8`: `5.0 < now - start`).
     pub fn tick_speed_bonuses(worms: &mut [Worm], now: f64) {
         for worm in worms.iter_mut() {
-            if worm.speed_bonus_active && now >= worm.speed_bonus_until {
+            if worm.speed_bonus_active && now - worm.speed_bonus_start > SPEED_BONUS_DURATION {
                 worm.speed_bonus_active = false;
                 worm.speed_bonus_factor = 1.0;
             }
         }
     }
 
+    /// State 1 expiry: roll type and position (RNG order: type, re-roll, X, Y).
     fn spawn_slot(
         &mut self,
         slot_index: usize,
@@ -652,26 +529,24 @@ impl BonusSystem {
         settings: &Settings,
         rng: &mut DelphiRng,
     ) -> BonusEvent {
-        let rolled = BonusType::from_code(rng.range(11) as u8).unwrap_or(BonusType::Cherry);
+        let rolled = BonusType::ALL[rng.range(11) as usize];
         let kind = self.resolve_special_type(rolled, rng, self.special_cap(settings));
         let x = 30 + rng.range(0x224) as i32;
         let y = 30 + rng.range(0x15C) as i32;
 
-        slot.kind = kind;
-        slot.x = x;
-        slot.y = y;
-        slot.phase = BonusPhase::Beam;
-        slot.timer = 0.0;
-        slot.icon_frame = 0;
-        slot.icon_reveal_time = 0.0;
-        slot.beam_frame = 0;
+        *slot = BonusSlot {
+            phase: BonusPhase::Beam,
+            kind,
+            x,
+            y,
+            ..BonusSlot::default()
+        };
 
         BonusEvent::Spawn {
             slot: slot_index,
             kind,
             x,
             y,
-            sound: SPAWN_SOUND,
         }
     }
 
@@ -679,47 +554,52 @@ impl BonusSystem {
     ///
     /// The counter is incremented *before* the cap test, and a rejected special
     /// type is replaced by `Random(9)` (types 0..=8). The increment is not
-    /// rolled back; this is the original leak documented in the spec.
+    /// rolled back.
     fn resolve_special_type(
         &mut self,
-        mut kind: BonusType,
+        kind: BonusType,
         rng: &mut DelphiRng,
         cap: i32,
     ) -> BonusType {
         match kind {
-            BonusType::AntiRocket => {
-                self.anti_rocket_count += 1;
-                if self.anti_rocket_count + self.anti_virus_count >= cap {
-                    kind = BonusType::from_code(rng.range(9) as u8).unwrap_or(BonusType::Cherry);
-                }
-            }
-            BonusType::AntiVirus => {
-                self.anti_virus_count += 1;
-                if self.anti_rocket_count + self.anti_virus_count >= cap {
-                    kind = BonusType::from_code(rng.range(9) as u8).unwrap_or(BonusType::Cherry);
-                }
-            }
-            _ => {}
+            BonusType::AntiRocket => self.anti_rocket_count += 1,
+            BonusType::AntiVirus => self.anti_virus_count += 1,
+            _ => return kind,
         }
-        kind
+        if self.anti_rocket_count + self.anti_virus_count >= cap {
+            BonusType::ALL[rng.range(9) as usize]
+        } else {
+            kind
+        }
     }
 
-    fn decrement_special(&mut self, kind: BonusType) {
+    /// State 10 expiry: a natural despawn gives the special slot back.
+    fn release_special(&mut self, kind: BonusType) {
         match kind {
-            BonusType::AntiRocket => {
-                self.anti_rocket_count = (self.anti_rocket_count - 1).max(0);
-            }
-            BonusType::AntiVirus => {
-                self.anti_virus_count = (self.anti_virus_count - 1).max(0);
-            }
+            BonusType::AntiRocket => self.anti_rocket_count -= 1,
+            BonusType::AntiVirus => self.anti_virus_count -= 1,
             _ => {}
         }
+    }
+
+    /// `fireball.mp3` is played at most once per 0.3 s, and only when the
+    /// pickup creates at least one fireball (`0089f610` case 1).
+    fn fireball_sound(&mut self, now: f64, has_target: bool) -> Option<&'static str> {
+        if !has_target {
+            return None;
+        }
+        if !self.fireball_sound_armed && self.fireball_sound_rearm < now {
+            self.fireball_sound_armed = true;
+        }
+        if !self.fireball_sound_armed {
+            return None;
+        }
+        self.fireball_sound_armed = false;
+        self.fireball_sound_rearm = now + FIREBALL_SOUND_GAP;
+        Some(BonusType::Fireball.pickup_sound())
     }
 
     /// Apply a picked-up bonus to `worms[picker_pos]` and return entity events.
-    ///
-    /// `part` comes from the pickup test; the fireball effect uses it to pick
-    /// the matching enemy body point.
     fn apply_kind(
         &mut self,
         kind: BonusType,
@@ -729,136 +609,77 @@ impl BonusSystem {
         rng: &mut DelphiRng,
         now: f64,
     ) -> Vec<BonusEvent> {
+        let picker = &mut worms[picker_pos];
         match kind {
-            BonusType::Cherry => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    worm.gain_mana(40.0);
-                }
-                Vec::new()
-            }
-            BonusType::Heart => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    worm.gain_mana(80.0);
-                }
-                Vec::new()
-            }
+            BonusType::Cherry => picker.mana += 40.0,
+            BonusType::Heart => picker.mana += 80.0,
             BonusType::Poison => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    // Worm::gain_mana clamps the lower bound to 1.0, matching
-                    // the code (`mana < 1.0 -> 1.0`), not the manual's 0.
-                    worm.gain_mana(-80.0);
+                picker.mana -= 80.0;
+                if picker.mana < 1.0 {
+                    picker.mana = 1.0;
                 }
-                Vec::new()
             }
             BonusType::SpeedUp | BonusType::SlowDown => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    worm.speed_bonus_active = true;
-                    worm.speed_bonus_factor = if kind == BonusType::SpeedUp { 2.0 } else { 0.5 };
-                    worm.speed_bonus_until = now + SPEED_BONUS_DURATION;
-                }
-                Vec::new()
+                picker.speed_bonus_active = true;
+                picker.speed_bonus_start = now;
+                picker.speed_bonus_factor = if kind == BonusType::SpeedUp { 2.0 } else { 0.5 };
             }
+            // The spawn roll already counted these; the pickup counts again.
             BonusType::AntiRocket => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    worm.anti_rocket = true;
-                }
-                // Second increment: the spawn roll already counted it when the
-                // bonus was spawned normally.
+                picker.anti_rocket = true;
                 self.anti_rocket_count += 1;
-                Vec::new()
             }
             BonusType::AntiVirus => {
-                if let Some(worm) = worms.get_mut(picker_pos) {
-                    worm.anti_virus = true;
-                }
+                picker.anti_virus = true;
                 self.anti_virus_count += 1;
-                Vec::new()
             }
-            BonusType::Fireball => fireball_events(worms, picker_pos, part, self.team_mode),
-            BonusType::Bomb => bomb_events(worms, picker_pos, self.team_mode),
+            BonusType::Fireball => return fireball_events(worms, picker_pos, part, self.team_mode),
+            BonusType::Bomb => return bomb_events(worms, picker_pos, self.team_mode),
             BonusType::Digger => {
-                let owner = match worms.get(picker_pos) {
-                    Some(worm) => worm.index,
-                    None => return Vec::new(),
-                };
-                // Original spawn: sprite x = -10, sprite y = Random(408)+56.
-                // Entity-space y is the random 0..407 value.
-                vec![BonusEvent::Digger {
-                    owner,
-                    x: -10.0,
+                return vec![BonusEvent::Digger {
+                    owner: picker.index,
+                    x: DIGGER_SPAWN_X,
                     y: rng.range(GRID_H as u32) as f64,
-                }]
+                }];
             }
             BonusType::Xonix => {
-                // Original spawn: sprite x = 0, y = Random(408) used raw.
-                vec![BonusEvent::Xonix {
+                return vec![BonusEvent::Xonix {
                     x: 0.0,
                     y: rng.range(GRID_H as u32) as f64,
-                }]
+                }];
             }
         }
+        Vec::new()
     }
 }
 
-/// Beam material name in the original `glmlmyst` library (`"00"`…`"47"`).
-pub fn beam_material(frame: u8) -> String {
-    format!("{:02}", frame.min(BEAM_FRAME_COUNT - 1))
+/// x87 `FISTP` with the default round-to-nearest-even mode (`FUN_00802b54`).
+fn fistp(value: f64) -> i64 {
+    value.round_ties_even() as i64
 }
 
-/// Prepared-asset name for a beam frame (`"myst00"`…`"myst47"`).
-pub fn beam_asset(frame: u8) -> String {
-    format!("myst{:02}", frame.min(BEAM_FRAME_COUNT - 1))
-}
-
-/// The asymmetric pickup AABB from `FUN_008a1894`: 16 pixels wide and 16 pixels
-/// tall, centred at `(slot_x - 1, slot_y + 1)`. Both edges are exclusive.
+/// The asymmetric pickup box from `FUN_008a1894`: exclusive on all edges, 16x16
+/// around `(slot_x - 1, slot_y + 1)`.
 pub fn pickup_box_contains(slot_x: i32, slot_y: i32, x: f64, y: f64) -> bool {
     let x0 = slot_x as f64;
     let y0 = slot_y as f64;
     x > x0 - 9.0 && x < x0 + 7.0 && y > y0 - 7.0 && y < y0 + 9.0
 }
 
-/// The five original body segments (`+0x200`/`+0x208`/`+0x230`).
-///
-/// In the original these are the multiplier/reproducer branch agents, not the
-/// visual trail. An inactive branch has no segment point, exactly like
-/// `+0x200+i == 0`.
-pub fn body_points(worm: &Worm) -> [Option<(f64, f64)>; 5] {
-    let mut points = [None; 5];
-    for (index, point) in points.iter_mut().enumerate() {
-        if worm.branch_active[index] {
-            *point = Some((worm.branch_x[index], worm.branch_y[index]));
-        }
-    }
-    points
+/// The five body segments (`+0x200`, `+0x208`, `+0x230`) are the
+/// multiplier/reproducer branches; an inactive branch has no point.
+fn body_points(worm: &Worm) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
+    (0..5)
+        .filter(|&j| worm.branch_active[j])
+        .map(|j| (j, worm.branch_x[j], worm.branch_y[j]))
 }
 
-/// The five body-segment angles (`+0x258 + 8*i`), used by bombs.
-pub fn body_angles(worm: &Worm) -> [Option<f64>; 5] {
-    let mut angles = [None; 5];
-    for (index, angle) in angles.iter_mut().enumerate() {
-        if worm.branch_active[index] {
-            *angle = Some(worm.branch_angle[index]);
-        }
-    }
-    angles
-}
-
-fn visible_duration(speed: f64, rng: &mut DelphiRng) -> f64 {
-    // `FUN_008a1894` states 2/3:
-    //   750/speed + Random(round(2500/speed)) / 10
-    let base = VISIBLE_BASE / speed;
-    let range = (VISIBLE_RANDOM / speed).round().max(1.0) as u32;
-    base + rng.range(range) as f64 / 10.0
-}
-
-/// `FUN_008a1028`: deterministic 4 Hz icon cycle, anchored at the reveal time.
+/// `FUN_008a1028`: 4 Hz icon cycle anchored at the reveal time.
 fn icon_frame_at(now: f64, reveal_time: f64) -> u8 {
-    (((now - reveal_time) * 4.0).round() as i64).rem_euclid(4) as u8
+    fistp((now - reveal_time) * ICON_FPS).rem_euclid(4) as u8
 }
 
 /// Every overlapping worm part, in the original order (worm, head, segments).
-/// The original does not stop after the first hit.
 fn find_pickups(slot: &BonusSlot, worms: &[Worm]) -> Vec<(usize, BonusPart)> {
     let mut hits = Vec::new();
     for (position, worm) in worms.iter().enumerate() {
@@ -868,120 +689,86 @@ fn find_pickups(slot: &BonusSlot, worms: &[Worm]) -> Vec<(usize, BonusPart)> {
         if pickup_box_contains(slot.x, slot.y, worm.x, worm.y) {
             hits.push((position, BonusPart::Head));
         }
-        for (index, point) in body_points(worm).iter().enumerate() {
-            if let Some((x, y)) = point {
-                if pickup_box_contains(slot.x, slot.y, *x, *y) {
-                    hits.push((position, BonusPart::Segment(index as u8)));
-                }
+        for (j, x, y) in body_points(worm) {
+            if pickup_box_contains(slot.x, slot.y, x, y) {
+                hits.push((position, BonusPart::Segment(j as u8)));
             }
         }
     }
     hits
 }
 
-fn push_fireball(
-    out: &mut Vec<BonusEvent>,
-    owner: usize,
-    origin: (f64, f64),
-    target: (f64, f64),
-    fallback_heading: f64,
-) {
-    let dx = target.0 - origin.0;
-    let dy = target.1 - origin.1;
-    let distance = (dx * dx + dy * dy).sqrt();
-    let (dx, dy) = if distance > f64::EPSILON {
-        (dx / distance, dy / distance)
-    } else {
-        let angle = fallback_heading.to_radians();
-        (angle.cos(), angle.sin())
-    };
-    out.push(BonusEvent::Fireball {
-        owner,
-        x: origin.0,
-        y: origin.1,
-        dx,
-        dy,
-    });
-}
-
-fn picker_point(worm: &Worm, part: BonusPart) -> (f64, f64) {
-    match part {
-        BonusPart::Head => (worm.x, worm.y),
-        BonusPart::Segment(index) => {
-            let index = index as usize;
-            if worm.branch_active.get(index).copied().unwrap_or(false) {
-                (worm.branch_x[index], worm.branch_y[index])
-            } else {
-                (worm.x, worm.y)
-            }
-        }
-    }
-}
-
+/// Fireballs fly from the collecting part towards every part of every other
+/// eligible worm. A zero distance yields a NaN direction, as in the original.
 fn fireball_events(
     worms: &[Worm],
     picker_pos: usize,
     part: BonusPart,
     team_mode: bool,
 ) -> Vec<BonusEvent> {
-    let Some(picker) = worms.get(picker_pos) else {
-        return Vec::new();
+    let picker = &worms[picker_pos];
+    let origin = match part {
+        BonusPart::Head => (picker.x, picker.y),
+        BonusPart::Segment(j) => (picker.branch_x[j as usize], picker.branch_y[j as usize]),
     };
-    let origin = picker_point(picker, part);
     let mut out = Vec::new();
-
-    // `FUN_0089f610` type 1: one fireball per target head and per active
-    // target segment, all fired from the collector's head/segment.
-    for (enemy_pos, enemy) in worms.iter().enumerate() {
-        if enemy_pos == picker_pos || !enemy.active || !enemy.alive {
-            continue;
-        }
-        if team_mode && enemy.team == picker.team {
-            continue;
-        }
-        push_fireball(&mut out, picker.index, origin, (enemy.x, enemy.y), picker.heading);
-        for point in body_points(enemy).iter().flatten() {
-            push_fireball(&mut out, picker.index, origin, *point, picker.heading);
+    let mut push = |target: (f64, f64)| {
+        let (dx, dy) = (target.0 - origin.0, target.1 - origin.1);
+        let distance = (dx * dx + dy * dy).sqrt();
+        out.push(BonusEvent::Fireball {
+            owner: picker.index,
+            x: origin.0,
+            y: origin.1,
+            dx: dx / distance,
+            dy: dy / distance,
+        });
+    };
+    for enemy in targets(worms, picker_pos, team_mode) {
+        push((enemy.x, enemy.y));
+        for (_, x, y) in body_points(enemy) {
+            push((x, y));
         }
     }
     out
 }
 
+/// Bombs 100 px ahead of every part of every other eligible worm, along that
+/// part's own angle (`+0x40` head, `+0x258 + 8j` segment).
 fn bomb_events(worms: &[Worm], picker_pos: usize, team_mode: bool) -> Vec<BonusEvent> {
-    let Some(picker) = worms.get(picker_pos) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-
-    // `FUN_0089f610` type 2: head + each active segment, each advanced 100 px
-    // along that part's own angle (`+0x40` for the head, `+0x258+j*8`).
-    for (enemy_pos, enemy) in worms.iter().enumerate() {
-        if enemy_pos == picker_pos || !enemy.active || !enemy.alive {
-            continue;
-        }
-        if team_mode && enemy.team == picker.team {
-            continue;
-        }
-        for (point, angle) in std::iter::once((Some((enemy.x, enemy.y)), Some(enemy.heading)))
-            .chain(body_points(enemy).into_iter().zip(body_angles(enemy)))
-        {
-            let (Some((x, y)), Some(angle)) = (point, angle) else {
-                continue;
-            };
-            let radians = angle.to_radians();
-            out.push(BonusEvent::Bomb {
-                target: enemy.index,
-                x: x + radians.cos() * 100.0,
-                y: y + radians.sin() * 100.0,
-            });
+    let mut push = |x: f64, y: f64, angle: f64| {
+        let radians = angle.to_radians();
+        out.push(BonusEvent::Bomb {
+            x: x + radians.cos() * 100.0,
+            y: y + radians.sin() * 100.0,
+        });
+    };
+    for enemy in targets(worms, picker_pos, team_mode) {
+        push(enemy.x, enemy.y, enemy.heading);
+        for (j, x, y) in body_points(enemy) {
+            push(x, y, enemy.branch_angle[j]);
         }
     }
     out
+}
+
+/// Worms hit by the fireball/bomb bonuses: alive, not the picker, and in team
+/// mode on another team.
+fn targets(worms: &[Worm], picker_pos: usize, team_mode: bool) -> impl Iterator<Item = &Worm> {
+    let picker_team = worms[picker_pos].team;
+    worms.iter().enumerate().filter_map(move |(pos, worm)| {
+        let eligible = pos != picker_pos
+            && worm.active
+            && worm.alive
+            && !(team_mode && worm.team == picker_team);
+        eligible.then_some(worm)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::grid::Grid;
     use crate::sim::settings::{PlayerKind, PlayerSetup};
 
     fn test_worm(index: usize, x: f64, y: f64) -> Worm {
@@ -993,21 +780,18 @@ mod tests {
     }
 
     fn visible_slot(system: &mut BonusSystem, kind: BonusType, x: i32, y: i32) {
-        system.spawn_forced(0, kind, x, y).unwrap();
+        system.spawn_forced(0, kind, x, y);
         system.slots[0].phase = BonusPhase::Visible;
         system.slots[0].timer = 10.0;
     }
 
     fn pickup(kind: BonusType, mana: f64) -> (BonusSystem, Worm, Vec<BonusEvent>) {
         let mut system = BonusSystem::new();
-        let settings = Settings::default();
         let mut rng = DelphiRng::new(1);
-        let mut grid = Grid::new();
         let mut worms = vec![test_worm(0, 100.0, 100.0)];
         worms[0].mana = mana;
-
         visible_slot(&mut system, kind, 100, 100);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+        let events = system.update(&mut worms, &Settings::default(), &mut rng, 0.0, 0.0);
         (system, worms.remove(0), events)
     }
 
@@ -1019,19 +803,19 @@ mod tests {
         assert_eq!(icon_frame_at(10.38, 10.0), 2);
         assert_eq!(icon_frame_at(10.63, 10.0), 3);
         assert_eq!(icon_frame_at(10.88, 10.0), 0);
+        // FISTP rounds exact halves to even: 0.125 s -> 0.5 -> 0, 0.375 s -> 1.5 -> 2.
+        assert_eq!(icon_frame_at(10.125, 10.0), 0);
+        assert_eq!(icon_frame_at(10.375, 10.0), 2);
     }
 
     #[test]
     fn pickup_box_is_asymmetric_and_exclusive() {
         let (x0, y0) = (100, 100);
-
         assert!(pickup_box_contains(x0, y0, 100.0, 100.0));
-        // x range is (91, 107); y range is (93, 109).
         assert!(pickup_box_contains(x0, y0, 91.5, 100.0));
         assert!(!pickup_box_contains(x0, y0, 91.0, 100.0));
         assert!(pickup_box_contains(x0, y0, 106.9, 100.0));
         assert!(!pickup_box_contains(x0, y0, 107.0, 100.0));
-
         assert!(pickup_box_contains(x0, y0, 100.0, 93.5));
         assert!(!pickup_box_contains(x0, y0, 100.0, 93.0));
         assert!(pickup_box_contains(x0, y0, 100.0, 108.9));
@@ -1042,13 +826,11 @@ mod tests {
     fn picks_up_by_head_and_by_body_segment() {
         let settings = Settings::default();
         let mut rng = DelphiRng::new(4);
-        let mut grid = Grid::new();
 
-        // Head pickup: worm 1 at the slot centre, worm 0 is the slot owner.
         let mut system = BonusSystem::new();
         let mut worms = vec![test_worm(0, 500.0, 500.0), test_worm(1, 100.0, 100.0)];
         visible_slot(&mut system, BonusType::Cherry, 100, 100);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+        let events = system.update(&mut worms, &settings, &mut rng, 0.0, 0.0);
         assert!(events.iter().any(|event| matches!(
             event,
             BonusEvent::Pickup {
@@ -1058,14 +840,13 @@ mod tests {
             }
         )));
 
-        // Segment pickup: head is far away, active branch 2 is in the box.
         let mut system = BonusSystem::new();
         let mut worms = vec![test_worm(0, 500.0, 500.0), test_worm(1, 500.0, 500.0)];
         worms[1].branch_active[2] = true;
         worms[1].branch_x[2] = 100.0;
         worms[1].branch_y[2] = 100.0;
         visible_slot(&mut system, BonusType::Cherry, 100, 100);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+        let events = system.update(&mut worms, &settings, &mut rng, 0.0, 0.0);
         assert!(events.iter().any(|event| matches!(
             event,
             BonusEvent::Pickup {
@@ -1077,42 +858,68 @@ mod tests {
     }
 
     #[test]
-    fn mana_bonuses_add_and_poison_clamps_to_one() {
-        let (_, worm, _) = pickup(BonusType::Cherry, 10.0);
-        assert_eq!(worm.mana, 50.0);
-
-        let (_, worm, _) = pickup(BonusType::Heart, 10.0);
-        assert_eq!(worm.mana, 90.0);
-
-        let (_, worm, _) = pickup(BonusType::Poison, 100.0);
-        assert_eq!(worm.mana, 20.0);
-
-        let (_, worm, _) = pickup(BonusType::Poison, 10.0);
-        assert_eq!(worm.mana, 1.0);
+    fn every_overlapping_worm_collects_the_same_box() {
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(4);
+        let mut worms = vec![test_worm(0, 100.0, 100.0), test_worm(1, 101.0, 100.0)];
+        worms[0].mana = 10.0;
+        worms[1].mana = 10.0;
+        visible_slot(&mut system, BonusType::Cherry, 100, 100);
+        system.update(&mut worms, &Settings::default(), &mut rng, 0.0, 0.0);
+        assert_eq!((worms[0].mana, worms[1].mana), (50.0, 50.0));
+        assert_eq!(system.slots[0].phase, BonusPhase::Waiting);
     }
 
     #[test]
-    fn speed_bonus_sets_factor_and_expires_after_five_seconds() {
-        let (mut system, worm, _) = pickup(BonusType::SpeedUp, 50.0);
+    fn pickable_phases_match_the_original() {
+        for (phase, pickable) in [
+            (BonusPhase::Beam, false),
+            (BonusPhase::BeamWithIcon, true),
+            (BonusPhase::Blinking0, true),
+            (BonusPhase::Blinking4, true),
+            (BonusPhase::Final, false),
+        ] {
+            assert_eq!(phase.is_pickable(), pickable, "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn mana_bonuses_add_and_poison_clamps_to_one() {
+        assert_eq!(pickup(BonusType::Cherry, 10.0).1.mana, 50.0);
+        assert_eq!(pickup(BonusType::Heart, 10.0).1.mana, 90.0);
+        assert_eq!(pickup(BonusType::Poison, 100.0).1.mana, 20.0);
+        assert_eq!(pickup(BonusType::Poison, 10.0).1.mana, 1.0);
+    }
+
+    #[test]
+    fn speed_bonus_sets_factor_and_expires_after_more_than_five_seconds() {
+        let (_, worm, _) = pickup(BonusType::SpeedUp, 50.0);
         assert!(worm.speed_bonus_active);
         assert_eq!(worm.speed_bonus_factor, 2.0);
-        assert_eq!(worm.speed_bonus_until, 5.0);
+        assert_eq!(worm.speed_bonus_start, 0.0);
 
         let mut worms = vec![worm];
         BonusSystem::tick_speed_bonuses(&mut worms, 4.9);
         assert!(worms[0].speed_bonus_active);
+        // `5.0 < now - start` is strict.
         BonusSystem::tick_speed_bonuses(&mut worms, 5.0);
+        assert!(worms[0].speed_bonus_active);
+        BonusSystem::tick_speed_bonuses(&mut worms, 5.01);
         assert!(!worms[0].speed_bonus_active);
         assert_eq!(worms[0].speed_bonus_factor, 1.0);
 
         let (_, worm, _) = pickup(BonusType::SlowDown, 50.0);
-        assert!(worm.speed_bonus_active);
         assert_eq!(worm.speed_bonus_factor, 0.5);
+    }
 
-        // Keep the system alive to make the intent explicit: pickup() owns the
-        // system, so this test also covers that the bonus does not leak state.
-        system.reset();
-        assert_eq!(system.slots[0].phase, BonusPhase::Waiting);
+    #[test]
+    fn anti_flags_and_counters_count_twice_when_collected() {
+        let (system, worm, _) = pickup(BonusType::AntiRocket, 50.0);
+        assert!(worm.anti_rocket);
+        assert_eq!(system.anti_rocket_count, 1);
+        let (system, worm, _) = pickup(BonusType::AntiVirus, 50.0);
+        assert!(worm.anti_virus);
+        assert_eq!(system.anti_virus_count, 1);
     }
 
     #[test]
@@ -1120,98 +927,164 @@ mod tests {
         let mut system = BonusSystem::new();
         let mut rng = DelphiRng::new(7);
 
-        // players / 2 = 2.
         let first = system.resolve_special_type(BonusType::AntiRocket, &mut rng, 2);
         assert_eq!(first, BonusType::AntiRocket);
-        assert_eq!(system.anti_rocket_count, 1);
-        assert_eq!(system.anti_virus_count, 0);
+        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 0));
 
-        // The increment happens before the cap check, so the second special is
-        // rerolled to 0..=8 and its counter still increases.
+        // The counter leaks: it is incremented even though the type is re-rolled.
         let second = system.resolve_special_type(BonusType::AntiVirus, &mut rng, 2);
         assert!(second.code() < 9);
-        assert_eq!(system.anti_rocket_count, 1);
-        assert_eq!(system.anti_virus_count, 1);
+        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 1));
 
         let third = system.resolve_special_type(BonusType::AntiRocket, &mut rng, 2);
         assert!(third.code() < 9);
-        assert_eq!(system.anti_rocket_count, 2);
+        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (2, 1));
+    }
+
+    #[test]
+    fn two_players_re_roll_every_special_type() {
+        // Cap is 1 at two players: the first special already meets it.
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(3);
+        let kind = system.resolve_special_type(BonusType::AntiVirus, &mut rng, 1);
+        assert!(kind.code() < 9);
         assert_eq!(system.anti_virus_count, 1);
     }
 
     #[test]
     fn natural_despawn_releases_a_special_slot() {
-        let settings = Settings::default();
         let mut rng = DelphiRng::new(9);
-        let mut grid = Grid::new();
         let mut worms = vec![test_worm(0, 500.0, 500.0)];
-
         let mut system = BonusSystem::new();
         system.anti_rocket_count = 1;
         system.slots[0].kind = BonusType::AntiRocket;
         system.slots[0].phase = BonusPhase::Final;
         system.slots[0].timer = 0.0;
 
-        system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.016);
+        system.update(&mut worms, &Settings::default(), &mut rng, 0.0, 0.016);
         assert_eq!(system.slots[0].phase, BonusPhase::Waiting);
         assert_eq!(system.anti_rocket_count, 0);
     }
 
     #[test]
-    fn spawn_cooldown_is_armed_then_spawns_after_expiry() {
+    fn only_slots_below_the_active_player_count_run() {
         let settings = Settings::default();
+        assert_eq!(settings.active_count(), 2);
         let mut system = BonusSystem::new();
-        system.set_speed(50.0);
-        let mut rng = DelphiRng::new(11);
-        let mut grid = Grid::new();
-        let mut worms = vec![test_worm(0, 500.0, 500.0), test_worm(1, 100.0, 100.0)];
-
-        // State 0 arms the cooldown but must not spawn in the same frame.
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.016);
-        assert!(events.is_empty());
-        assert_eq!(system.slots[0].phase, BonusPhase::Cooldown);
-        assert!((0.0..3.0).contains(&system.slots[0].timer));
-
-        // A small tick below the rolled timer keeps the slot in cooldown.
-        let small = (system.slots[0].timer * 0.5).min(0.01);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, small);
-        assert!(events.is_empty());
-        assert_eq!(system.slots[0].phase, BonusPhase::Cooldown);
-
-        // Expire the remaining timer in one update.
-        let remaining = system.slots[0].timer;
-        let events = system.update(
-            &mut worms,
-            &mut grid,
-            &settings,
-            &mut rng,
-            0.0,
-            remaining + 0.01,
-        );
-        let spawn = events
+        let mut rng = DelphiRng::new(5);
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+        system.update(&mut worms, &settings, &mut rng, 0.0, 0.016);
+        let cooling: Vec<_> = system
+            .slots
             .iter()
-            .find(|event| matches!(event, BonusEvent::Spawn { slot: 0, .. }))
-            .expect("slot 0 should spawn after its cooldown");
-        if let BonusEvent::Spawn { kind, x, y, .. } = spawn {
-            assert!((0..=10).contains(&kind.code()));
-            assert!((30..=577).contains(x));
-            assert!((30..=377).contains(y));
-        }
+            .map(|slot| slot.phase == BonusPhase::Cooldown)
+            .collect();
+        assert_eq!(&cooling[..3], &[true, true, false]);
+        assert!(cooling[3..].iter().all(|armed| !armed));
     }
 
     #[test]
-    fn every_bonus_type_can_be_picked_up_without_panicking() {
+    fn manual_only_runs_every_slot_without_random_spawns() {
+        let mut system = BonusSystem::new();
+        system.manual_only = true;
+        let mut rng = DelphiRng::new(5);
+        let before = rng.clone();
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+        system.spawn_forced(7, BonusType::Cherry, 100, 100);
+        system.update(&mut worms, &Settings::default(), &mut rng, 0.0, 0.016);
+        assert_eq!(system.slots[7].phase, BonusPhase::Beam);
+        assert_eq!(system.slots[0].phase, BonusPhase::Waiting);
+        assert_eq!(rng.range(1 << 20), before.clone().range(1 << 20));
+    }
+
+    #[test]
+    fn spawn_draws_type_then_x_then_y_and_arms_with_the_scaled_range() {
+        let settings = Settings::default();
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(11);
+        let mut shadow = rng.clone();
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+
+        // State 0: Random(round(1500 / 50)) / 10.
+        system.update(&mut worms, &settings, &mut rng, 0.0, 0.016);
+        assert_eq!(system.slots[0].timer, shadow.range(30) as f64 / 10.0);
+        let _ = shadow.range(30); // slot 1 arms too
+
+        // Expire slot 0: type, X, Y (types 9/10 are re-rolled at two players).
+        system.slots[0].timer = 0.0;
+        let events = system.update(&mut worms, &settings, &mut rng, 0.0, 0.016);
+        let mut kind = shadow.range(11);
+        if kind >= 9 {
+            kind = shadow.range(9);
+        }
+        let x = 30 + shadow.range(548) as i32;
+        let y = 30 + shadow.range(348) as i32;
+        assert!(events.contains(&BonusEvent::Spawn {
+            slot: 0,
+            kind: BonusType::ALL[kind as usize],
+            x,
+            y
+        }));
+        assert_eq!(system.slots[0].phase, BonusPhase::Beam);
+    }
+
+    #[test]
+    fn exact_half_ranges_round_to_even() {
+        // 2500 / 40 = 62.5: FISTP gives 62, `f64::round` would give 63.
+        let mut system = BonusSystem::new();
+        system.speed = 40.0;
+        system.slots[0].phase = BonusPhase::Beam;
+        system.slots[0].timer = 1.43;
+        let mut rng = DelphiRng::new(21);
+        let mut shadow = rng.clone();
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+        system.update(&mut worms, &Settings::default(), &mut rng, 0.0, 0.01);
+        assert_eq!(system.slots[0].phase, BonusPhase::Visible);
+        assert_eq!(
+            system.slots[0].timer,
+            750.0 / 40.0 + shadow.range(62) as f64 / 10.0
+        );
+    }
+
+    #[test]
+    fn beam_reveals_icon_at_72_and_ends_at_144_centiseconds() {
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(2);
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+        let settings = Settings::default();
+        system.spawn_forced(0, BonusType::Cherry, 100, 100);
+
+        system.update(&mut worms, &settings, &mut rng, 0.0, 0.72);
+        assert_eq!(system.slots[0].phase, BonusPhase::Beam);
+        system.update(&mut worms, &settings, &mut rng, 0.73, 0.01);
+        assert_eq!(system.slots[0].phase, BonusPhase::BeamWithIcon);
+        assert_eq!(system.slots[0].icon_reveal_time, 0.73);
+        assert_eq!(system.slots[0].beam_frame, 24);
+        system.update(&mut worms, &settings, &mut rng, 1.0, 0.72);
+        assert_eq!(system.slots[0].phase, BonusPhase::Visible);
+    }
+
+    #[test]
+    fn blink_chain_reaches_final_then_waiting() {
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(2);
+        let mut worms = vec![test_worm(0, 500.0, 500.0)];
+        let settings = Settings::default();
+        system.spawn_forced(0, BonusType::Cherry, 100, 100);
+        system.slots[0].phase = BonusPhase::Visible;
+        system.slots[0].timer = 0.0;
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            system.update(&mut worms, &settings, &mut rng, 0.0, 1.0);
+            seen.push(system.slots[0].phase.code());
+        }
+        assert_eq!(seen, [5, 6, 7, 8, 9, 10, 0]);
+    }
+
+    #[test]
+    fn every_bonus_type_can_be_picked_up() {
         for kind in BonusType::ALL {
-            let settings = Settings::default();
-            let mut system = BonusSystem::new();
-            let mut rng = DelphiRng::new(17);
-            let mut grid = Grid::new();
-            let mut worms = vec![
-                test_worm(0, 100.0, 100.0),
-                test_worm(1, 300.0, 300.0),
-            ];
-            visible_slot(&mut system, kind, 100, 100);
-            let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+            let (_, _, events) = pickup(kind, 50.0);
             assert!(
                 events.iter().any(|event| matches!(
                     event,
@@ -1219,26 +1092,37 @@ mod tests {
                 )),
                 "bonus {kind:?} did not produce a Pickup event"
             );
-            assert!((1.0..=200.0).contains(&worms[0].mana));
         }
+    }
+
+    #[test]
+    fn digger_and_xonix_events_use_entity_space_spawn_points() {
+        let (_, _, events) = pickup(BonusType::Digger, 50.0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            BonusEvent::Digger { owner: 0, x, y } if *x == DIGGER_SPAWN_X && (0.0..408.0).contains(y)
+        )));
+        let (_, _, events) = pickup(BonusType::Xonix, 50.0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            BonusEvent::Xonix { x, y } if *x == 0.0 && (0.0..408.0).contains(y)
+        )));
     }
 
     #[test]
     fn fireball_and_bomb_events_target_every_enemy() {
         let settings = Settings::default();
         let mut rng = DelphiRng::new(13);
-        let mut grid = Grid::new();
         let mut worms = vec![
             test_worm(0, 10.0, 10.0),
             test_worm(1, 100.0, 10.0),
             test_worm(2, 10.0, 100.0),
         ];
-        // Make the second enemy face down so the bomb offset is unambiguous.
         worms[2].heading = 90.0;
 
         let mut system = BonusSystem::new();
         visible_slot(&mut system, BonusType::Fireball, 10, 10);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+        let events = system.update(&mut worms, &settings, &mut rng, 0.0, 0.0);
         let fireballs: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
@@ -1256,20 +1140,70 @@ mod tests {
 
         let mut system = BonusSystem::new();
         visible_slot(&mut system, BonusType::Bomb, 10, 10);
-        let events = system.update(&mut worms, &mut grid, &settings, &mut rng, 0.0, 0.0);
+        let events = system.update(&mut worms, &settings, &mut rng, 0.0, 0.0);
         let bombs: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                BonusEvent::Bomb { target, x, y } => Some((*target, *x, *y)),
+                BonusEvent::Bomb { x, y } => Some((*x, *y)),
                 _ => None,
             })
             .collect();
         assert_eq!(bombs.len(), 2);
-        assert!(bombs.iter().any(|(target, x, y)| *target == 1
-            && (*x - 200.0).abs() < 1e-9
-            && (*y - 10.0).abs() < 1e-9));
-        assert!(bombs.iter().any(|(target, x, y)| *target == 2
-            && (*x - 10.0).abs() < 1e-9
-            && (*y - 200.0).abs() < 1e-9));
+        assert!(bombs
+            .iter()
+            .any(|(x, y)| (x - 200.0).abs() < 1e-9 && (y - 10.0).abs() < 1e-9));
+        assert!(bombs
+            .iter()
+            .any(|(x, y)| (x - 10.0).abs() < 1e-9 && (y - 200.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn segment_collector_fires_from_its_segment_at_every_enemy_part() {
+        let mut worms = vec![test_worm(0, 500.0, 500.0), test_worm(1, 200.0, 100.0)];
+        worms[0].branch_active[3] = true;
+        worms[0].branch_x[3] = 100.0;
+        worms[0].branch_y[3] = 100.0;
+        worms[1].branch_active[0] = true;
+        worms[1].branch_x[0] = 100.0;
+        worms[1].branch_y[0] = 300.0;
+        let events = fireball_events(&worms, 0, BonusPart::Segment(3), false);
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            BonusEvent::Fireball { x, y, dx, dy, .. } => {
+                assert_eq!((*x, *y), (100.0, 100.0));
+                assert_eq!((*dx, *dy), (1.0, 0.0));
+            }
+            other => panic!("{other:?}"),
+        }
+        match &events[1] {
+            BonusEvent::Fireball { dx, dy, .. } => assert_eq!((*dx, *dy), (0.0, 1.0)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn team_mode_skips_teammates() {
+        let mut worms = vec![
+            test_worm(0, 10.0, 10.0),
+            test_worm(1, 100.0, 10.0),
+            test_worm(2, 10.0, 100.0),
+        ];
+        worms[0].team = 1;
+        worms[1].team = 1;
+        worms[2].team = 2;
+        assert_eq!(fireball_events(&worms, 0, BonusPart::Head, false).len(), 2);
+        assert_eq!(fireball_events(&worms, 0, BonusPart::Head, true).len(), 1);
+        assert_eq!(bomb_events(&worms, 0, true).len(), 1);
+    }
+
+    #[test]
+    fn fireball_sound_is_throttled_and_needs_a_target() {
+        let mut system = BonusSystem::new();
+        assert_eq!(system.fireball_sound(1.0, false), None);
+        assert_eq!(system.fireball_sound(1.0, true), Some("fireball.mp3"));
+        assert_eq!(system.fireball_sound(1.1, true), None);
+        assert_eq!(system.fireball_sound(1.4, true), Some("fireball.mp3"));
+        system.reset();
+        assert_eq!(system.fireball_sound(1.41, true), Some("fireball.mp3"));
     }
 }

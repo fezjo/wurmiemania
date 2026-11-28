@@ -103,3 +103,8 @@ it fixed.
 | 2026-11-28 | Carve | Rectangle bounds are rounded separately (ties-to-even). | `008bd87c` `0x8bd9aa` etc. |
 | 2026-11-28 | Shooter | Shots 2-7 are released in the job phase from the start-of-frame head, scheduled `now + 11.5/speed` after each release (first frame past the timer). | `00897ea8:1881-1949` |
 | 2026-11-28 | Effects render | Atomic target blinks by frame parity; bonus fireball spins randomly; shooter bullets are not rotated; teleporter reticle plays `tele00..23` over 1.0 s instead of a cyan ring. | `008b42cc:1146-1190`, `008bd87c`, `008a2734` |
+| 2026-11-28 | Bonuses: slots | Only slots `0..activePlayers` run (was: slot of every active player); sandbox still runs all. | `008a60e0:509,913-960` |
+| 2026-11-28 | Bonuses: rounding | Every `FISTP` (state timers, `n = timer*100`, icon frame) rounds ties to even; no `.max(1)` range guards. | `0x8a1915`, `0x8a1c60`, `0x802b54` |
+| 2026-11-28 | Bonuses: digger | Bonus digger starts at entity x `-26` (sprite x `-10`), not `-10`. | `0089f610:1204-1224`, `08` |
+| 2026-11-28 | Bonuses: sound | `fireball.mp3` pickup sound is throttled (0.3 s) and silent without a target; spawn sound pans from `X - 1`. | `0089f610:512-523`, `008a1894:197` |
+| 2026-11-28 | Bonuses: speed | Speed bonus expires on `5.0 < now - start` (was `>=` of a precomputed end time); counters are no longer floored at zero; fireball with zero distance has a NaN direction instead of a heading fallback. | `00897ea8:331`, `0089f610:220-560` |

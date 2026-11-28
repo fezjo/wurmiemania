@@ -45,6 +45,9 @@ Therefore **at most one bonus per active player** can exist, up to 12. The
 slots are fixed for the round; a dead player's slot is still updated because
 the count is captured at round start. Slots are **not owned**: every slot's
 pickup test scans all twelve worm slots, so any alive worm can pick any box.
+Since slots are interchangeable, the port runs slots `0..activePlayers` too
+(not "the slot of each active player"), which also keeps the RNG draw order
+identical when the active players are not the first ones.
 
 The only internal gate is `DAT_0090855c` (documented as the “bonuses ON/OFF”
 setting; it is toggled by menu item id 700 at
@@ -138,7 +141,9 @@ _DAT_008c8a44 = *(double *)(iVar1 + 0x68) - (double)CONCAT44(_DAT_008c8a40,_DAT_
 Two helpers are easy to misread:
 
 * `FUN_00802b54` is **not a RNG**. It is the x87 `FISTP` of whatever is on
-  ST0; it returns a rounded 64-bit integer (`0x802b54: fistpll`).
+  ST0; it returns a 64-bit integer rounded to nearest, **ties to even**
+  (`0x802b54: fistpll`, default control word). Exact halves occur at real
+  speeds: at speed 40, `1500/40 = 37.5` and `2500/40 = 62.5` give 38 and 62.
 * `FUN_0080317c(n)` is the only RNG. It advances a 32-bit LCG and returns
   `floor(n * seed / 2^32)`:
 
@@ -522,7 +527,7 @@ So:
 frame = round((now - iconRevealTime) * 4.0) mod 4
 ```
 
-`FISTP` uses the default round-to-nearest mode, so each material lasts about
+`FISTP` rounds to nearest-even, so each material lasts about
 0.25 s and the frame rate is exactly **4 changes per second**, independent of
 the render frame rate. Because the frame number is monotone time, the icon
 does not flicker randomly; it plays the 4-frame cycle in order.
@@ -647,8 +652,16 @@ LAB_0089f764:
   normalized vector from source to the target part.
 * Fireball sprite: 16x16, material `fire_ball`, visible 1, owner
   `worm+0x50 = param_1`, start time `now`, frame `0`.
-* `fireball.mp3` is throttled to one sound per 0.3 s by
-  `DAT_0092d150`/`_DAT_0092d154` (`0x8a0cf0 = 0.3`).
+* `fireball.mp3` is played inside the per-target head-fireball block, throttled
+  to one sound per 0.3 s by `DAT_0092d150` (armed at round start,
+  `008a60e0:513`) and `_DAT_0092d154` (`0x8a0cf0 = 0.3`; not reset per round).
+  Hence the sound plays only if the pickup creates at least one fireball, and
+  a second fireball pickup within 0.3 s is silent. No other code uses the flag.
+* The direction is `(target - source) / distance` with no zero guard: a zero
+  distance gives NaN (x87 `0/0`), reproduced by the port.
+* The sprite position is stored as a float32 (`fstp dword` before
+  `FUN_0086cdb8`); the decompiler's `(int)` cast is wrong
+  (`0x89f7d8-0x89f801`).
 
 #### Type 2 — bomb attack
 
@@ -733,8 +746,11 @@ Sets `+0xf28 = 1`, start time `now`, multiplier `2.0`. Only the picker.
 
 Same fields, multiplier `0.5` (high dword `0x3fe00000`). `slower.mp3`.
 
-The 5-second duration is checked in the worm update, and it is a fixed
-**5.0 s**, not scaled by speed:
+The 5-second duration is checked in the worm update, after the multiplier was
+applied (so the frame that expires it still moves with the multiplier), and it
+is a fixed **5.0 s** with a strict compare (`5.0 < now - start`), not scaled by
+speed. The port expires it in `BonusSystem::tick_speed_bonuses`, after the
+worms have moved:
 
 ```c
 // 00897ea8_FUN_00897ea8.c:331
@@ -768,7 +784,9 @@ FUN_0087783c(...,(uint *)"digger1");
 FUN_008c0674((uint *)"digger.mp3");
 ```
 
-* Spawns at `x = -10.0`, `y = Random(408) + 56` (`0..407 + 56`).
+* Spawns at sprite `x = -10.0`, `y = Random(408) + 56` (`0..407 + 56`). In
+  entity space (`sprite = entity + (16, 56)`) that is `x = -26`
+  (`DIGGER_SPAWN_X`), `y = Random(408)`.
 * Sprite 30x30, material `digger1`, visible 1, owner = picker.
 * No team filter.
 * `digger.mp3`.
@@ -787,7 +805,8 @@ FUN_00888ce4(...,16.0);
 FUN_008c0674((uint *)"xonix.mp3");
 ```
 
-* Spawns at `x = 0.0`, `y = Random(408)`.
+* Spawns at sprite `x = 0.0`, `y = Random(408)`; the xonix pass uses sprite
+  coordinates as map coordinates, so these are also the port's values.
 * Sprite 16x16, left hidden at spawn, no material assignment here.
 * No team filter, no owner.
 * `xonix.mp3`.
@@ -997,6 +1016,9 @@ All decoded with `analysis/tools/pe.py` against
     A dead player's slot keeps running.
 12. **Beam material names are numeric strings**, `"00"`..`"47"`, not icon
     materials. The beam and icon have separate animation/material systems.
+13. **The fireball pickup sound is throttled and target-dependent** (see the
+    type-1 section): a pickup with no eligible target is silent.
+14. **A zero source-target distance yields a NaN fireball direction.**
 
 ## Open questions
 
@@ -1017,31 +1039,33 @@ All decoded with `analysis/tools/pe.py` against
   test (pause key/menu) would confirm whether `FUN_008a60e0` stops being
   called.
 
-## Port impact
+## Port notes
 
-The Rust owner is `game/src/sim/bonus.rs` (`BonusSystem::update`,
-`spawn_slot`, `visible_duration`, icon frame selection) plus the effect
-caller in `game/src/sim/` that turns `BonusEvent`s into entities.
+The Rust owner is `game/src/sim/bonus.rs` (`BonusSystem::update`) plus the
+event handler in `Game::update_effects` (`game/src/sim/mod.rs`) that turns
+`BonusEvent`s into entities and sounds.
 
-Current port items that differ from the original and should be checked against
-this document:
+* Draw order per slot per frame follows the slot index: state-0 range, then at
+  spawn type, optional `Random(9)` re-roll, X, Y; at pickup (in hit order)
+  digger/xonix `Random(408)`; at the state-2/3 to 4 switch the `Random` for the
+  long timer. The bonus fireball spin and other entity draws come later in
+  `Game::update_effects`, as in `008a60e0`.
+* The spawn sound pan is `beam.x - 16 = X - 1`; the pickup sound pan uses the
+  collector's head x (the original passes whatever is on the x87 stack).
+* Counters can go negative only through sandbox-forced slots; nothing clamps
+  them.
 
-* `SPAWN_COOLDOWN_BASE`/`range` uses `Random(round(speed))/10`; the original
-  is `Random(round(1500/speed))/10`.
-* `visible_duration` uses `Random(round(speed))/10`; the original uses
-  `Random(round(2500/speed))/10` on top of `750/speed`.
-* The icon frame is advanced at 1 Hz in the port
-  (`Round(icon_timer) & 3`); the original is 4 Hz
-  (`round((now - iconRevealTime) * 4) & 3`).
-* The port must keep the icon phase through hidden blink states and anchor it
-  at the state 2→3 reveal, not reset it when the icon is hidden/shown.
-* The port's pickup loop uses the first hit only (`find_pickup` returns one
-  worm/part). The original applies to every overlapping head/segment/worm in
-  the same frame.
-* The port's special-bonus re-roll should keep the pre-test counter increment
-  (it already documents this as a leak).
+### Legacy-matching complexity
 
-Any deliberate deviation should be recorded in `docs/original/15_deviations.md`.
+| Where | What is complicated | Forced by | Simpler equivalent |
+|---|---|---|---|
+| `fistp()` in `bonus.rs` | Ties-to-even rounding for every `Random(round(k/speed))`, `timer*100` and the icon frame | x87 `FISTP`, exact halves at speeds like 40 | None; `f64::round` differs at speed 40 |
+| `resolve_special_type` | Counter incremented before the cap test and never rolled back; re-roll `Random(9)` | `008a1894` case 1 | None observable-equivalent |
+| `update` pickup block | No break after a hit: every overlapping head/segment of every worm collects, applied in order against already-updated mana/counters | `008a1894` loops | A first-hit-only scan is simpler but changes play (double awards) |
+| `apply_kind` anti types | Counter incremented again on pickup, never decremented for picked boxes | `0089f610` cases 9/10 | None |
+| `fireball_sound` | Two-variable re-arm (`armed` + `rearm` time), sound only with a target | `0089f610` case 1 | A plain 0.3 s timestamp differs when a pickup has no target or the same frame |
+| `Beam`/`BeamWithIcon` merge in `update` | States 2 and 3 share code except the icon reveal test (icon hidden and `n > 72`) | `008a1894` cases 2/3 | Two arms would duplicate the beam logic |
+| `icon_reveal_time` | Icon phase anchored once at reveal and continued through hidden blink states | `008a1028` reads `0x908de8` | None |
 
 ## Implementation checklist
 
