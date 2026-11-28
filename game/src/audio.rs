@@ -40,11 +40,14 @@ pub fn pan_gains(pan: i32) -> (f32, f32) {
 
 #[cfg(feature = "audio")]
 mod backend {
+    use std::collections::HashMap;
     use std::fs::File;
     use std::io::BufReader;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     use anyhow::{Context, Result};
+    use rodio::buffer::SamplesBuffer;
     use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 
     use super::{pan_gains, MAX_VOICES};
@@ -113,6 +116,47 @@ mod backend {
             .collect()
         }
 
+        /// Every shipped effect must decode and come out as non-silent,
+        /// panned stereo. Skipped when the original assets are absent.
+        #[test]
+        fn shipped_sounds_decode_and_pan() {
+            let dir = crate::config::original_root().join("snd");
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                eprintln!("no snd dir at {}; skipping", dir.display());
+                return;
+            };
+            let mut checked = 0;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("mp3") {
+                    continue;
+                }
+                let file = File::open(&path).unwrap();
+                let dec = Decoder::new(BufReader::new(file))
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let src = dec.convert_samples::<f32>();
+                let in_channels = src.channels();
+                let left_only: Vec<f32> = Panned {
+                    in_channels,
+                    inner: src,
+                    gains: pan_gains(-100),
+                    pending_right: None,
+                }
+                .collect();
+                assert_eq!(left_only.len() % 2, 0, "{}", path.display());
+                let (mut l, mut r) = (0.0f32, 0.0f32);
+                for f in left_only.chunks(2) {
+                    l = l.max(f[0].abs());
+                    r = r.max(f[1].abs());
+                }
+                assert!(l > 0.01, "{} is silent", path.display());
+                assert_eq!(r, 0.0, "{} leaked into the far channel", path.display());
+                checked += 1;
+            }
+            eprintln!("decoded and panned {checked} sounds");
+            assert!(checked > 0);
+        }
+
         #[test]
         fn mono_is_duplicated_and_panned() {
             assert_eq!(panned(1, vec![1.0, 0.5], -100), vec![1.0, 0.0, 0.5, 0.0]);
@@ -130,9 +174,33 @@ mod backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
         voices: Vec<Sink>,
+        /// Decoded effects, so rapid-fire sounds never re-read or re-decode
+        /// their MP3 on the game thread.
+        cache: HashMap<PathBuf, Arc<Decoded>>,
+    }
+
+    /// A fully decoded effect.
+    struct Decoded {
+        channels: u16,
+        rate: u32,
+        samples: Vec<f32>,
     }
 
     impl Backend {
+        fn decode(path: &Path) -> Result<Decoded> {
+            let file =
+                File::open(path).with_context(|| format!("opening sound {}", path.display()))?;
+            let decoder = Decoder::new(BufReader::new(file))
+                .with_context(|| format!("decoding sound {}", path.display()))?;
+            let channels = decoder.channels();
+            let rate = decoder.sample_rate();
+            Ok(Decoded {
+                channels,
+                rate,
+                samples: decoder.convert_samples::<f32>().collect(),
+            })
+        }
+
         pub fn try_new() -> Result<Self> {
             let (stream, handle) = OutputStream::try_default()
                 .context("no default audio output device (continuing silently)")?;
@@ -140,7 +208,26 @@ mod backend {
                 _stream: stream,
                 handle,
                 voices: Vec::new(),
+                cache: HashMap::new(),
             })
+        }
+
+        /// Decode every `.mp3` in `dir` into the cache. Returns the count.
+        pub fn preload(&mut self, dir: &Path) -> usize {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return 0;
+            };
+            let mut n = 0;
+            for path in entries.flatten().map(|e| e.path()) {
+                if path.extension().and_then(|e| e.to_str()) != Some("mp3") {
+                    continue;
+                }
+                if let Ok(d) = Self::decode(&path) {
+                    self.cache.insert(path, Arc::new(d));
+                    n += 1;
+                }
+            }
+            n
         }
 
         /// Play with a BASS-style pan (`-100..=100`). When all voices are busy
@@ -153,13 +240,15 @@ mod backend {
             while self.voices.len() >= MAX_VOICES {
                 self.voices.remove(0).stop();
             }
-            let file =
-                File::open(path).with_context(|| format!("opening sound {}", path.display()))?;
-            let reader = BufReader::new(file);
-            let decoder = Decoder::new(reader)
-                .with_context(|| format!("decoding sound {}", path.display()))?;
-            let src = decoder
-                .convert_samples::<f32>()
+            let decoded = match self.cache.get(path) {
+                Some(d) => Arc::clone(d),
+                None => {
+                    let d = Arc::new(Self::decode(path)?);
+                    self.cache.insert(path.to_path_buf(), Arc::clone(&d));
+                    d
+                }
+            };
+            let src = SamplesBuffer::new(decoded.channels, decoded.rate, decoded.samples.clone())
                 .amplify(volume.clamp(0.0, 1.0));
             let panned = Panned {
                 in_channels: src.channels().max(1),
@@ -234,6 +323,19 @@ impl AudioEngine {
         #[cfg(not(feature = "audio"))]
         {
             false
+        }
+    }
+
+    /// Decode all effects in `dir` up front so the first play never stalls.
+    pub fn preload(&mut self, dir: &Path) -> usize {
+        #[cfg(feature = "audio")]
+        {
+            self.backend.as_mut().map_or(0, |b| b.preload(dir))
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            let _ = dir;
+            0
         }
     }
 
