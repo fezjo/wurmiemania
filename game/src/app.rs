@@ -74,6 +74,9 @@ pub struct App {
     marquee: Marquee,
     setup: SetupScreen,
     modal: Option<ui::Modal>,
+    /// Setup rebind chain: left, then fire, then right, without reopening.
+    quick_bind: bool,
+    quick_bind_device: Option<u32>,
 
     screen: Screen,
     snap: InputSnapshot,
@@ -354,6 +357,8 @@ impl App {
             marquee: Marquee::new(),
             setup: SetupScreen::new(),
             modal: None,
+            quick_bind: false,
+            quick_bind_device: None,
             screen: Screen::MainMenu,
             snap: InputSnapshot::default(),
             keyboards,
@@ -656,8 +661,32 @@ impl App {
                 // The macroquad fallback keeps single-keyboard play working
                 // when /dev/input is not readable.
                 if let Some(captured) = self.capture_setup_input() {
+                    // During a quick bind only the device that pressed the
+                    // first key may continue, so a neighbour cannot hijack it.
+                    if self.quick_bind {
+                        if let Some(device) = self.quick_bind_device {
+                            if captured.device != device {
+                                return;
+                            }
+                        } else if captured.device != 0 {
+                            self.quick_bind_device = Some(captured.device);
+                        }
+                    }
                     self.apply_captured_binding(player, slot, captured);
-                    self.modal = None;
+                    let next = if self.quick_bind {
+                        quick_bind_next(slot)
+                    } else {
+                        None
+                    };
+                    self.modal = match (next, modal) {
+                        (Some(next), ui::Modal::Rebind { anchor, .. }) => {
+                            Some(ui::Modal::Rebind { player, slot: next, anchor })
+                        }
+                        _ => {
+                            self.quick_bind = false;
+                            None
+                        }
+                    };
                     self.save_settings();
                     self.sound("key.mp3");
                 }
@@ -680,6 +709,10 @@ impl App {
             return;
         };
         if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
+            // Clicking a player's Left key starts a quick bind: one press each
+            // of left, fire and right, in one go. Right/Fire rebind one key.
+            self.quick_bind = matches!(hit, SetupHit::LeftKey(_));
+            self.quick_bind_device = None;
             self.modal = Some(modal);
             self.modal_anim = ui::HoverState::new();
             return;
@@ -1814,6 +1847,15 @@ impl App {
     /// when it turns off (`008a60e0:2186-2193`).
     fn flag_sound(&mut self, new_value: bool) {
         self.sound(if new_value { "off.mp3" } else { "on.mp3" });
+    }
+}
+
+/// Order of a quick bind: the keys are pressed left, fire, right.
+fn quick_bind_next(slot: KeySlot) -> Option<KeySlot> {
+    match slot {
+        KeySlot::Left => Some(KeySlot::Fire),
+        KeySlot::Fire => Some(KeySlot::Right),
+        KeySlot::Right => None,
     }
 }
 

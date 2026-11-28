@@ -1400,7 +1400,7 @@ const JOB_ROW: f32 = 16.0;
 const JOB_ROW_W: f32 = 172.0;
 
 const REBIND_PANEL_W: f32 = 138.0;
-const REBIND_PANEL_H: f32 = 48.0;
+const REBIND_PANEL_H: f32 = 66.0;
 const REBIND_MOUSE_DX: f32 = -69.0;
 const REBIND_MOUSE_DY: f32 = 18.0;
 
@@ -1887,6 +1887,14 @@ impl Modal {
                     1.0,
                     YELLOW,
                 );
+                if let Self::Rebind { slot, .. } = self {
+                    let name = match slot {
+                        KeySlot::Left => "left",
+                        KeySlot::Right => "right",
+                        KeySlot::Fire => "fire",
+                    };
+                    label(font, sizes, name, px + 16.0, py + PICKER_ROW_TOP + 20.0, 1.0, WHITE);
+                }
             }
             Self::StartPosition => {
                 for (index, name) in START_NAMES.iter().enumerate() {
@@ -2283,7 +2291,7 @@ mod tests {
     fn rebind_modal_only_cancels_and_exposes_slot() {
         let modal = Modal::rebind(3, KeySlot::Left);
         assert_eq!(modal.key_slot(), Some((3, KeySlot::Left)));
-        assert_eq!(modal.panel_rect(), (71.0, 218.0, 138.0, 48.0));
+        assert_eq!(modal.panel_rect(), (71.0, 218.0, 138.0, 66.0));
         assert_eq!(modal.modal_hit(80.0, 230.0), Some(ModalChoice::Cancel));
         assert_eq!(modal.modal_hit(0.0, 0.0), Some(ModalChoice::Cancel));
         assert!(ModalChoice::Cancel.is_cancel());
