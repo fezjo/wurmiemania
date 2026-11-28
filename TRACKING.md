@@ -691,7 +691,11 @@ Comparison sources:
   before-movement order, stopper mana gating, per-virus drift, rocket owner
   exclusion, infernal/thicker press latches, all-branch cutting, the erector
   brush, 65 virus slots, and the new job activation sounds/debounce.
-- [ ] Add screenshot/deterministic regression tests for HUD, modal geometry, weapon sizes.
+- [x] Add a deterministic replay/regression test. `Game::with_seed` plus
+  `seeded_replay_is_deterministic` runs a fixed six-second two-worm replay
+  (scripted turning/fire, bonus spawns, projectiles) and asserts both
+  same-seed determinism and a stable state digest.
+- [ ] Add screenshot tests for HUD, modal geometry, weapon sizes.
 - [~] **Job/bonus test matrix.** Added smoke coverage for every job id 1..20
   (`every_job_can_be_activated`) and every bonus type 0..10
   (`every_bonus_type_can_be_picked_up`), on top of the existing exact-cost,

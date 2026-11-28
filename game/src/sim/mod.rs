@@ -154,6 +154,15 @@ pub struct Game {
 }
 
 impl Game {
+    /// Build a game with an explicit RNG seed. The normal constructor mirrors
+    /// the original's clock-derived startup seed; tests and replays use this
+    /// so the same inputs produce the same match.
+    pub fn with_seed(settings: Settings, seed: u32) -> Self {
+        let mut game = Self::new(settings);
+        game.rng = DelphiRng::new(seed);
+        game
+    }
+
     pub fn new(settings: Settings) -> Self {
         let mut worms: [Worm; MAX_PLAYERS] = std::array::from_fn(|i| {
             Worm::from_setup(i, &settings.players[i], WORM_COLORS[i])
@@ -897,6 +906,99 @@ mod tests {
             )
         });
         assert!(spawned, "no bonus slot left the cooldown phase");
+    }
+
+    /// FNV-1a over the semantic state a replay must preserve.
+    fn mix(hash: &mut u64, value: u64) {
+        *hash ^= value;
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    fn replay_digest(game: &Game) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        mix(&mut hash, game.rng.seed() as u64);
+        mix(&mut hash, game.game_time.to_bits());
+        mix(&mut hash, game.phase_timer.to_bits());
+        mix(&mut hash, game.remaining_games as u64);
+        for &score in &game.scores {
+            mix(&mut hash, score as u64);
+        }
+        for &score in &game.team_scores {
+            mix(&mut hash, score as u64);
+        }
+        for worm in &game.worms {
+            mix(&mut hash, worm.active as u64);
+            mix(&mut hash, worm.alive as u64);
+            mix(&mut hash, worm.job.code() as u64);
+            mix(&mut hash, worm.x.to_bits());
+            mix(&mut hash, worm.y.to_bits());
+            mix(&mut hash, worm.heading.to_bits());
+            mix(&mut hash, worm.mana.to_bits());
+        }
+        for slot in &game.bonus.slots {
+            mix(&mut hash, slot.phase.code() as u64);
+            mix(&mut hash, slot.kind as u64);
+            mix(&mut hash, slot.x as i64 as u64);
+            mix(&mut hash, slot.y as i64 as u64);
+            mix(&mut hash, slot.timer.to_bits());
+        }
+        let counts = [
+            game.entities.killer_fireballs.len(),
+            game.entities.fireballs.len(),
+            game.entities.bullets.len(),
+            game.entities.shooter_volleys.len(),
+            game.entities.lasers.len(),
+            game.entities.rockets.len(),
+            game.entities.atomics.len(),
+            game.entities.bombs.len(),
+            game.entities.diggers.len(),
+            game.entities.xonixes.len(),
+            game.entities.viruses.len(),
+            game.entities.rips.len(),
+        ];
+        for count in counts {
+            mix(&mut hash, count as u64);
+        }
+        hash
+    }
+
+    /// Drive a fixed six-second replay with scripted turning and fire. Round
+    /// start, bonus spawns, projectiles and death all consume the seeded RNG.
+    fn run_replay(seed: u32) -> (u64, usize) {
+        let mut settings = Settings::default();
+        settings.bonuses = true;
+        // Race spacing keeps the two spawn points apart.
+        settings.start_position = 5;
+        let mut game = Game::with_seed(settings, seed);
+        game.start_match(MatchMode::Deathmatch);
+        game.ai_enabled = false;
+
+        let mut input = InputSnapshot::default();
+        let mut frames = 0;
+        for frame in 0..360 {
+            input.keys = [false; 256];
+            input.keys[if (frame / 30) % 2 == 0 { 37 } else { 39 }] = true;
+            input.keys[40] = true; // player 0 fire
+            input.keys[65] = true; // player 1 fire
+            game.update(1.0 / 60.0, &input);
+            frames += 1;
+            if matches!(game.phase, Phase::RoundOver | Phase::MatchOver) {
+                break;
+            }
+        }
+        (replay_digest(&game), frames)
+    }
+
+    #[test]
+    fn seeded_replay_is_deterministic() {
+        let first = run_replay(0x1234_5678);
+        let second = run_replay(0x1234_5678);
+        assert_eq!(first, second, "same seed and inputs diverged");
+
+        // Regression anchor: update deliberately if simulation behaviour
+        // changes. `eprintln!` shows the new value under `--nocapture`.
+        eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
+        assert_eq!(first, (0xd8ae_0fee_0f3f_225e, 360));
     }
 
     #[test]

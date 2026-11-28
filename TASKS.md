@@ -19,7 +19,8 @@
 - [ ] Validate every setup modal once against the original.
 - [ ] Validate bonus beam/icon against the original footage.
 - [ ] Verify team mode and match-over screens.
-- [ ] Add a small deterministic replay/regression test.
+- [x] Add a small deterministic replay/regression test (`Game::with_seed` plus
+  `seeded_replay_is_deterministic` in `sim/mod.rs`).
 
 ## Deferred user feature requests
 
