@@ -1430,6 +1430,36 @@ impl App {
                         0.8,
                     );
                 }
+    /// Colour swatches of the players on `team`, so nobody forgets who they
+    /// are playing with (port-only; the original shows only the team score).
+    /// `origin` is the top-left of the area, `max_w` its width. Swatches wrap
+    /// into at most two rows and shrink when the team is large.
+    fn draw_team_swatches(&self, team: u8, origin: (f32, f32), max_w: f32, rows: usize) {
+        let members: Vec<usize> = (0..MAX_PLAYERS)
+            .filter(|&i| {
+                let p = &self.game.settings.players[i];
+                p.kind.is_active() && p.team == team
+            })
+            .collect();
+        if members.is_empty() {
+            return;
+        }
+        let per_row = members.len().div_ceil(rows).max(1);
+        let pitch = (max_w / per_row as f32).min(9.0).max(3.0);
+        let size = (pitch - 1.5).max(2.0);
+        for (n, &player) in members.iter().enumerate() {
+            let (row, col) = (n / per_row, n % per_row);
+            let x = origin.0 + pitch * col as f32;
+            let y = origin.1 + (size + 2.0) * row as f32;
+            let c = self.game.worms[player].color;
+            let color = Color::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
+            draw_rectangle(x, y, size, size, color);
+            if size >= 5.0 {
+                draw_rectangle_lines(x, y, size, size, 1.0, WHITE);
+            }
+        }
+    }
+
             } else {
                 // Port-only extension: more than five teams. Drop the `team`
                 // word and compress the columns so every active team remains
@@ -1502,6 +1532,9 @@ impl App {
                     266.0,
                     124.0,
                     1.2,
+                    // Members' colours to the right of the score digits.
+                    let rows = if self.game.settings.players.iter().filter(|p| p.kind.is_active() && p.team == team).count() > 6 { 2 } else { 1 };
+                    self.draw_team_swatches(team, (base + 216.0, 36.0), 48.0, rows);
                     WHITE,
                 );
                 ui::label(
@@ -1532,6 +1565,7 @@ impl App {
             "exit_program",
             350.0,
             370.0,
+                    self.draw_team_swatches(*team, (x, 50.0), pitch - 6.0, 1);
             base,
             base * self.result_anim.get(ResultButton::ExitProgram),
             WHITE,
