@@ -208,9 +208,10 @@ impl App {
         let audio_requested = std::env::var("WURMIEMANIA_AUDIO")
             .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
             .unwrap_or(true);
-        let audio = AudioEngine::try_new(audio_requested);
+        let mut audio = AudioEngine::try_new(audio_requested);
+        let preloaded = audio.preload(&config::original_root().join("snd"));
         let music = MusicEngine::try_new(audio_requested);
-        eprintln!("audio: {}", audio.status());
+        eprintln!("audio: {} ({preloaded} effects preloaded)", audio.status());
         eprintln!("music: {}", music.status());
 
         let mut assets = assets;
