@@ -1958,6 +1958,44 @@ mod tests {
         )));
     }
 
+    /// Regression for "one reproducer branch dies right after spawning":
+    /// launch the multiplier (job 8) and reproducer (job 13) from many
+    /// headings, including non-axis-aligned and fractional ones, and require
+    /// every branch to survive a second of normal flight in an open field.
+    #[test]
+    fn multiplier_and_reproducer_branches_survive_every_heading() {
+        for job in [8u8, 13u8] {
+            let mut failures = Vec::new();
+            let mut heading = 0.0f64;
+            while heading < 360.0 {
+                let (mut game, i) = one_worm(job, 300.0, 200.0, heading);
+                let back = (heading + 180.0).to_radians();
+                // The fifth branch seeds from the anchor: park it behind the
+                // head, heading away from it, as in the existing test.
+                game.worms[i].anchor_x = 300.0 + 50.0 * back.cos();
+                game.worms[i].anchor_y = 200.0 + 50.0 * back.sin();
+                game.worms[i].anchor_angle = (heading + 180.0).rem_euclid(360.0);
+                game.worms[i].mana = MAX_MANA;
+                hold_fire(&mut game, i);
+                update(&mut game, 0.1);
+                let created = game.worms[i].branch_active.iter().filter(|&&a| a).count();
+                for _ in 0..60 {
+                    game.worms[i].fire = false;
+                    game.worms[i].update(&mut game.grid, 0.016);
+                }
+                let alive = game.worms[i].branch_active.iter().filter(|&&a| a).count();
+                if created != 5 || alive != 5 || !game.worms[i].alive {
+                    failures.push((heading, created, alive));
+                }
+                heading += 7.5;
+            }
+            assert!(
+                failures.is_empty(),
+                "job {job}: (heading, created, alive) = {failures:?}"
+            );
+        }
+    }
+
     #[test]
     fn rocket_targets_nearest_other_worm() {
         let (mut game, i, other) = two_worms(11, 6, 1, 1);
