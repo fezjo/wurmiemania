@@ -1575,6 +1575,7 @@ impl App {
     /// Drive the music state machine, and queue a random track whenever the
     /// channel is idle during menus or play (`008a60e0:972,2046`).
     fn update_music(&mut self, dt: f64) {
+        self.music.poll();
         let active = self.music.is_playing();
         for cmd in self.music_seq.tick(dt, active) {
             self.apply_music_cmd(cmd);

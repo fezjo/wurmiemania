@@ -195,15 +195,82 @@ impl MusicSequencer {
 mod backend {
     use std::fs;
     use std::path::Path;
+    use std::sync::mpsc::{self, Receiver, TryRecvError};
+    use std::thread;
 
     use anyhow::{Context, Result};
     use rodio::buffer::SamplesBuffer;
     use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 
+    const RATE: i32 = 44_100;
+
+    struct Pending {
+        rx: Receiver<Result<Vec<f32>, String>>,
+        path: std::path::PathBuf,
+        loop_play: bool,
+    }
+
+    /// Render a tracker module to interleaved stereo float PCM.
+    fn render_module(path: &Path) -> Result<Vec<f32>, String> {
+        let mut data = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let mut module = openmpt::module::Module::create_from_memory(
+            &mut data,
+            openmpt::module::Logger::None,
+            &[],
+        )
+        .map_err(|_| format!("libopenmpt rejected {}", path.display()))?;
+
+        let mut pcm: Vec<f32> = Vec::new();
+        let mut chunk = vec![0.0f32; RATE as usize * 2];
+        loop {
+            let frames = module.read_interleaved_float_stereo(RATE, &mut chunk);
+            if frames == 0 {
+                break;
+            }
+            pcm.extend_from_slice(&chunk[..frames * 2]);
+            // Safety cap: never render more than five minutes per track.
+            if pcm.len() > RATE as usize * 2 * 300 {
+                break;
+            }
+        }
+        if pcm.is_empty() {
+            return Err(format!("{} decoded to no samples", path.display()));
+        }
+        Ok(pcm)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The worker-thread render must produce audible PCM for a shipped
+        /// module and report a clean error for a missing one.
+        #[test]
+        fn render_module_works_off_thread() {
+            let dir = crate::config::original_root().join("music");
+            let path = dir.join("antipa38.mod");
+            if !path.exists() {
+                eprintln!("no music at {}; skipping", path.display());
+                return;
+            }
+            let (tx, rx) = mpsc::channel();
+            let p = path.clone();
+            thread::spawn(move || tx.send(render_module(&p)).unwrap());
+            let pcm = rx.recv().unwrap().expect("render failed");
+            assert!(pcm.len() > RATE as usize * 2 * 5, "suspiciously short");
+            assert!(pcm.iter().any(|s| s.abs() > 0.01), "rendered silence");
+
+            let err = render_module(&dir.join("nope.xm")).unwrap_err();
+            assert!(err.contains("nope.xm"));
+        }
+    }
+
     pub struct Backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
         sink: Option<Sink>,
+        /// A track being rendered on a worker thread.
+        pending: Option<Pending>,
         volume: f32,
         /// Sequencer gain (fade envelope), multiplied with the master volume.
         level: f32,
@@ -218,54 +285,72 @@ mod backend {
                 _stream: stream,
                 handle,
                 sink: None,
+                pending: None,
                 volume: 0.45,
                 level: 1.0,
                 status: "ready (tracker music)".to_string(),
             })
         }
 
+        /// Begin loading a track. The (slow) module render runs on a worker
+        /// thread so the game never stalls; [`Backend::poll`] starts playback
+        /// once it is ready.
         pub fn play(&mut self, path: &Path, loop_play: bool) -> Result<()> {
-            let mut data = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-            let mut module = openmpt::module::Module::create_from_memory(
-                &mut data,
-                openmpt::module::Logger::None,
-                &[],
-            )
-            .map_err(|_| anyhow::anyhow!("libopenmpt rejected {}", path.display()))?;
-
-            const RATE: i32 = 44_100;
-            let mut pcm: Vec<f32> = Vec::new();
-            let mut chunk = vec![0.0f32; RATE as usize * 2];
-            loop {
-                let frames =
-                    module.read_interleaved_float_stereo(RATE, &mut chunk);
-                if frames == 0 {
-                    break;
-                }
-                pcm.extend_from_slice(&chunk[..frames * 2]);
-                // Safety cap: never render more than five minutes per track.
-                if pcm.len() > RATE as usize * 2 * 300 {
-                    break;
-                }
-            }
-            if pcm.is_empty() {
-                anyhow::bail!("{} decoded to no samples", path.display());
-            }
-
             if let Some(old) = self.sink.take() {
                 old.stop();
             }
-            let sink = Sink::try_new(&self.handle).context("creating music sink")?;
-            sink.set_volume(self.volume * self.level);
-            let buffer = SamplesBuffer::new(2, RATE as u32, pcm);
-            if loop_play {
-                sink.append(buffer.repeat_infinite());
-            } else {
-                sink.append(buffer);
-            }
-            self.sink = Some(sink);
-            self.status = format!("playing {}", path.display());
+            let (tx, rx) = mpsc::channel();
+            let owned = path.to_path_buf();
+            thread::Builder::new()
+                .name("music-render".into())
+                .spawn(move || {
+                    // The receiver may be gone if the track was superseded.
+                    let _ = tx.send(render_module(&owned));
+                })
+                .context("spawning music render thread")?;
+            // Replacing `pending` drops any older receiver; its thread ends
+            // harmlessly when its send fails.
+            self.pending = Some(Pending {
+                rx,
+                path: path.to_path_buf(),
+                loop_play,
+            });
+            self.status = format!("loading {}", path.display());
             Ok(())
+        }
+
+        /// Start the pending track once its render has finished. Call every
+        /// frame; cheap when nothing is loading.
+        pub fn poll(&mut self) {
+            let Some(pending) = &self.pending else { return };
+            let result = match pending.rx.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("render thread died".to_string()),
+            };
+            let pending = self.pending.take().expect("pending checked above");
+            match result {
+                Ok(pcm) => match Sink::try_new(&self.handle) {
+                    Ok(sink) => {
+                        sink.set_volume(self.volume * self.level);
+                        let buffer = SamplesBuffer::new(2, RATE as u32, pcm);
+                        if pending.loop_play {
+                            sink.append(buffer.repeat_infinite());
+                        } else {
+                            sink.append(buffer);
+                        }
+                        self.sink = Some(sink);
+                        self.status = format!("playing {}", pending.path.display());
+                    }
+                    Err(err) => self.status = format!("error: creating music sink: {err}"),
+                },
+                Err(err) => self.status = format!("error: {err}"),
+            }
+        }
+
+        /// True while a track is loading or its module still has samples.
+        pub fn is_playing(&self) -> bool {
+            self.pending.is_some() || self.sink.as_ref().is_some_and(|s| !s.empty())
         }
 
         pub fn set_volume(&mut self, volume: f32) {
@@ -284,12 +369,9 @@ mod backend {
             }
         }
 
-        /// True while the current module still has samples queued.
-        pub fn is_playing(&self) -> bool {
-            self.sink.as_ref().is_some_and(|s| !s.empty())
-        }
 
         pub fn stop(&mut self) {
+            self.pending = None;
             if let Some(sink) = self.sink.take() {
                 sink.stop();
             }
@@ -409,7 +491,18 @@ impl MusicEngine {
         }
     }
 
-    /// Whether a module is still producing samples.
+    /// Start a finished background render. Call every frame.
+    pub fn poll(&mut self) {
+        #[cfg(feature = "music")]
+        {
+            if let Some(backend) = &mut self.backend {
+                backend.poll();
+                self.status = backend.status().to_string();
+            }
+        }
+    }
+
+    /// Whether a track is loading or a module is still producing samples.
     pub fn is_playing(&self) -> bool {
         #[cfg(feature = "music")]
         {
