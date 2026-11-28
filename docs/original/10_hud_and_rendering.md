@@ -217,9 +217,11 @@ if (DAT_00908560 != '\0') {
 }
 ```
 `0x8bb839` shows the source:
-`fldl 0x8c8a4c; fsubl 0x905360; call 0x802b54` — the rounded number of seconds
+`fldl 0x8c8a4c; fsubl 0x905360; call 0x802b54` — the rounded (half to even) number of seconds
 elapsed since the time stamp at `0x905360` (set in state 0, i.e. at round
-start, `008a60e0:836`). Five digits max, ones at x=450, each further digit
+start, `008a60e0:836`). It is refreshed in states 0..3 and 200..204 and
+stays frozen on the result screens, so it already shows about 3 at "go".
+Five digits max, ones at x=450, each further digit
 shifts the ones digit by 12.0 (`_DAT_008bbc5c`).
 
 ### 5. Real-time clock — `FUN_008bbc60`
@@ -533,19 +535,14 @@ sprites when a match starts (`008a60e0:2114,2152`).
   was not chased; only the geometry (25.6x51.2, 32x32 number, 4 digits) is
   documented.
 
-## Port impact
+## Port status
 
-* `game/src/app.rs::draw_mana_bars` currently draws only 8 bars and comments
-  that players 8..11 have none; this is wrong (see the user-reported issue).
-  It must draw 4 left, 4 right and 4 bottom bars with the table above, the
-  3-px bright/2-px dark fill and the `min(mana,81)` length.
-* `game/src/app.rs` HUD label/digit positions are close but the digit textures
-  need the glyph-in-frame offset documented above.
-* `game/src/render.rs` assumes the map is scaled to the viewport; the original
-  is a 1:1 pixel grid (608x408) at `(16,56)`, so at 640x480 it is exact.
-* `game/src/render.rs` draws the border at
-  `PLAYFIELD_X/Y..`, which matches `(16,56)-(624,464)`.
-* Background grid must be full-frame, not playfield-clipped.
+HUD, mana bars (12, gated by the alive flag, `min(mana,81)` fill), scoreboard
+(deathmatch by player score, team mode by team score, both stable
+descending), game number, game time and clock are implemented in
+`game/src/app.rs`; the map texture and background grid in
+`game/src/render.rs`. Port-only extensions (13/14 players, more than four
+teams) are listed in `15_deviations.md`.
 
 ## Implementation checklist
 
@@ -554,7 +551,8 @@ sprites when a match starts (`008a60e0:2114,2152`).
 * [ ] Game-number digits: 32x32 sprite centres, y=20, first digit x=260,
       step 12; up to 4 digits; glyph top-left aligned.
 * [ ] Game-time digits: y=20, first digit x=450, step 12; value =
-      `floor(now - round_start)`, up to 5 digits.
+      `round(now - round_start)` (half to even), up to 5 digits; the clock runs
+      from state 0, so it starts at about 3 when play begins.
 * [ ] Clock: hour tens/ones at x=596/608, colon at 611, minute tens/ones at
       x=627/639, all y=20 except the 16x16 colon at y=12.
 * [ ] Score swatches: 12x12 at `(190+37*p, 28)`, colour texture by player.
@@ -576,33 +574,3 @@ sprites when a match starts (`008a60e0:2114,2152`).
       starts at 81.
 * [ ] Bars are drawn only when the player is participating in the round
       (`+4`), but remain while a player is dead but still in the round.
-
-## User-reported issue: mana bars
-
-**Symptom:** the original shows twelve mana bars, the port shows eight (or the
-last four are cut off).
-
-**Cause in the port:** `game/src/app.rs:627-655` hard-codes
-`for i in 0..8.min(MAX_PLAYERS)` and only handles players 0..3 (left) and 4..7
-(right); the comment asserts "players 8..11 have no mana bar". The original
-creates **four bars on the left edge, four on the right edge and four along
-the bottom edge**, all twelve in the same `FUN_008b240c` loop
-(`008b240c:379-1314`; the bottom four are the last four blocks whose outline
-constant is `y=469..475`). The "bottom" bars are horizontal and grow
-rightwards; they are easy to miss because their fill is a thin 5-px strip just
-below the playfield border.
-
-The exact rectangles are in the table in §7.4.  Note also:
-* the port's `x=4` / `x=628` already match the *visible* position (the code
-  writes 5..11 / 629..635 and the 1-px vertical lines rasterise one pixel
-  left); the right edge, however, is one pixel too wide (the original's
-  visible slot is 4..10 / 628..634);
-* the port draws a 7x83 black rectangle with a white outline and a single
-  4-px fill; the original has a 3-px bright band plus a 2-px 50%-darkened band
-  (visible bright `x=6..8`, dark `9..10` on the left, `630..632`/`633..634` on
-  the right, `y=469..471`/`472..473` on the bottom);
-* the port uses `worm.mana / 81.0` which is right, but it gates the bar on the
-  *configured* player kind instead of the per-round `+4` flag.  The original
-  removes a player's bar when that player is eliminated, so the port must use
-  the round alive flag (and keep the bar while a branch promotion keeps the
-  worm alive).

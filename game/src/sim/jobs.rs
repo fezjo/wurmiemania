@@ -228,14 +228,9 @@ fn press_sound(game: &mut Game, gate: usize, name: &'static str, x: f64) {
     }
 }
 
-/// Advance all jobs for one frame, before the worms move.
-///
-/// `dt` is the clamped frame delta used for per-second costs; `global_dt` is
-/// the unclamped one the original uses for the infernal angles and the thicker
-/// radius.
-pub fn update(game: &mut Game, dt: f64, global_dt: f64) -> Vec<JobEvent> {
-    let mut events = Vec::new();
-
+/// Per-frame input stage for all worms (`008af568`); in the original it runs
+/// at the end of a frame, so its results act on the next frame's movement.
+pub fn begin_frame(game: &mut Game, events: &mut Vec<JobEvent>) {
     // Input stage (`008af568`): edges, then the press/release latches. All of
     // it sees the mana from before this frame's cost.
     for i in 0..game.worms.len() {
@@ -260,37 +255,30 @@ pub fn update(game: &mut Game, dt: f64, global_dt: f64) -> Vec<JobEvent> {
     for stopper in 0..game.worms.len() {
         let w = &game.worms[stopper];
         if w.active && w.alive && w.fire && w.job == Job::Stopper && w.mana > MANA_FLOOR {
-            apply_stopper(game, stopper, &mut events);
+            apply_stopper(game, stopper, events);
         }
     }
+}
 
-    for i in 0..game.worms.len() {
-        let w = &game.worms[i];
-        if !(w.active && w.alive) {
-            continue;
-        }
-        if w.fire {
-            continuous(game, i, dt, global_dt, &mut events);
-        }
-        if game.worms[i].job == Job::Thicker {
-            apply_thicker(game, i, global_dt, &mut events);
-        }
-        if game.worms[i].fire_edge {
-            apply_one_shot(game, i, &mut events);
-        }
-        if game.worms[i].job == Job::Shooter {
-            let (now, speed) = (game.game_time, game.speed);
-            game.entities.release_volley_shot(&game.worms[i], now, speed);
-        }
+/// The job switch of `00897ea8` for one worm; the caller moves it right after,
+/// before the next worm's job runs. `dt` is the clamped frame delta used for
+/// per-second costs; `global_dt` is the unclamped one the original uses for
+/// the infernal angles and the thicker radius.
+pub fn run_worm(game: &mut Game, i: usize, dt: f64, global_dt: f64, events: &mut Vec<JobEvent>) {
+    if game.worms[i].fire {
+        continuous(game, i, dt, global_dt, events);
     }
-
-    for event in &events {
-        if let Some(text) = one_shot_message(event) {
-            game.message(text);
-        }
+    if game.worms[i].job == Job::Thicker {
+        apply_thicker(game, i, global_dt, events);
     }
-
-    events
+    if game.worms[i].fire_edge {
+        apply_one_shot(game, i, events);
+    }
+    if game.worms[i].job == Job::Shooter {
+        let (now, speed) = (game.game_time, game.speed);
+        game.entities
+            .release_volley_shot(&game.worms[i], now, speed);
+    }
 }
 
 /// Press-edge actions of `FUN_008af568` (`:226-247`, `:377-419`, `:432-450`).
@@ -1079,30 +1067,6 @@ fn draw_wall(grid: &mut Grid, ax: f64, ay: f64, hx: f64, hy: f64, value: u8) {
     }
 }
 
-fn one_shot_message(event: &JobEvent) -> Option<String> {
-    match event {
-        JobEvent::Reversed { worm, .. } => Some(format!("worm {worm} reversed")),
-        JobEvent::Fireball { worm, .. } => Some(format!("worm {worm} fired a fireball")),
-        JobEvent::Laser { worm, .. } => Some(format!("worm {worm} fired lasers")),
-        JobEvent::Branches { worm, job, .. } => Some(format!("worm {worm} used {:?}", job)),
-        JobEvent::Viruses { worm, count, .. } => {
-            Some(format!("worm {worm} released {count} viruses"))
-        }
-        JobEvent::VirusToggle { worm, homing } => Some(format!(
-            "worm {worm} set virus mode to {}",
-            if *homing { "follow" } else { "random" }
-        )),
-        JobEvent::Rocket { worm, .. } => Some(format!("worm {worm} launched a rocket")),
-        JobEvent::AtomicBomb { worm, .. } => Some(format!("worm {worm} armed an atomic bomb")),
-        JobEvent::Wall { worm, .. } => Some(format!("worm {worm} erected a wall")),
-        JobEvent::Teleported { worm, .. } => Some(format!("worm {worm} teleported")),
-        JobEvent::ShooterVolley { worm, shots, .. } => {
-            Some(format!("worm {worm} started a {shots}-shot volley"))
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1110,8 +1074,20 @@ mod tests {
     use crate::sim::settings::{PlayerKind, PlayerSetup, Settings};
     use crate::sim::worm::MAX_MANA;
 
+    /// Input stage plus every alive worm's job, without movement.
     fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
-        super::update(game, dt, dt)
+        update_with(game, dt, dt)
+    }
+
+    fn update_with(game: &mut Game, dt: f64, global_dt: f64) -> Vec<JobEvent> {
+        let mut events = Vec::new();
+        super::begin_frame(game, &mut events);
+        for i in 0..game.worms.len() {
+            if game.worms[i].active && game.worms[i].alive {
+                super::run_worm(game, i, dt, global_dt, &mut events);
+            }
+        }
+        events
     }
 
     fn blank_settings() -> Settings {
@@ -1754,9 +1730,13 @@ mod tests {
         hold_fire(&mut game, i);
         let events = update(&mut game, 0.1);
         assert_eq!(game.worms[i].mana, mana);
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, JobEvent::Blocked { job: Job::Multiplier, .. })));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            JobEvent::Blocked {
+                job: Job::Multiplier,
+                ..
+            }
+        )));
 
         let (mut game, i) = one_worm(13, 300.0, 200.0, 0.0);
         game.worms[i].mana = MAX_MANA;
@@ -1948,7 +1928,10 @@ mod tests {
         hold_fire(&mut game, i);
         update(&mut game, 0.1);
         assert_eq!(
-            game.pending_sounds.iter().filter(|s| **s == "erekcia.mp3").count(),
+            game.pending_sounds
+                .iter()
+                .filter(|s| **s == "erekcia.mp3")
+                .count(),
             1
         );
 
@@ -2010,11 +1993,7 @@ mod tests {
 
     #[test]
     fn continuous_cost_is_a_single_rounded_multiply_add() {
-        let mut w = Worm::from_setup(
-            0,
-            &PlayerSetup::new(PlayerKind::Human, 1, 37, 39, 40, 1),
-            0,
-        );
+        let mut w = Worm::from_setup(0, &PlayerSetup::new(PlayerKind::Human, 1, 37, 39, 40, 1), 0);
         w.mana = 81.0;
         let dt = 1.0 / 60.0;
         w.drain(35.0, dt);
@@ -2029,7 +2008,7 @@ mod tests {
         let (mut game, i) = one_worm(17, 300.0, 200.0, 90.0);
         game.worms[i].mana = MAX_MANA;
         hold_fire(&mut game, i);
-        super::update(&mut game, 0.01, 0.2);
+        update_with(&mut game, 0.01, 0.2);
         let [a, b] = game.worms[i].flame_angles;
         assert!((a - 150.0).abs() < 1e-9, "{a}");
         assert!((b - 30.0).abs() < 1e-9, "{b}");
@@ -2059,7 +2038,11 @@ mod tests {
         // |dx| > |dy|: x runs over Round(head)..=Round(anchor), y from the head.
         draw_wall(&mut grid, 20.4, 10.0, 10.0, 12.0, 3);
         assert_eq!(grid.get(10, 12), 3);
-        assert_eq!(grid.get(20, 10), 3, "y = 12 + (10-12)*(20-10)/10.4 rounds to 10");
+        assert_eq!(
+            grid.get(20, 10),
+            3,
+            "y = 12 + (10-12)*(20-10)/10.4 rounds to 10"
+        );
         assert_eq!(grid.get(21, 10), EMPTY);
     }
 
@@ -2140,7 +2123,10 @@ mod tests {
 
         game.worms[i].mana = 50.0;
         update(&mut game, 0.1);
-        assert!(!game.worms[i].thick_growing, "refill resumed growth while held");
+        assert!(
+            !game.worms[i].thick_growing,
+            "refill resumed growth while held"
+        );
 
         game.worms[i].fire = false;
         update(&mut game, 0.1);
@@ -2149,4 +2135,3 @@ mod tests {
         assert!(game.worms[i].thick_growing, "new press must restart growth");
     }
 }
-

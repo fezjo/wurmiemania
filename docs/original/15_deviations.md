@@ -16,8 +16,6 @@ bug or a guess.
 | RNG seed | process startup seed | clock-derived seed | Replays cannot be bit-identical; the LCG itself is exact (`01_boot_and_frame.md`). |
 | 64-bit floats | x87 80-bit extended for some intermediates | Rust `f64` with `round_ties_even` where Dijkstra/Delphi rounds | Tiny long-run drift; documented in the old caveats. |
 | In-match Escape | aborts immediately to the main menu (state 4) | first Escape pauses and asks for a second Escape; any other key or a click resumes; the pause never times out | User request: a single accidental key press must not throw away a long match. |
-| AI state lifetime | AI timers/latches/plan are reset once per match (`FUN_008a2354`, 24 draws for 12 slots); the clock runs on | `Worm`s (and their `CpuAi`) are rebuilt every round, the scene clock restarts, IQ0 timers are seeded in `start_round` | Carrying absolute timers across rounds would need the original's never-resetting clock; the effect is a few frames of stale CPU state per round. |
-| AI input timing | `FUN_008af568` runs after movement, so all inputs (human and CPU) act one frame late | inputs are collected at the start of the tick and used in the same tick | One frame (about 16 ms) of latency; moving the whole input pass is a frame-loop change. |
 | x87 precision in the planner | extended-precision sums for plan time, position and score | `f64` | Only exact-tie comparisons (a step boundary equal to the simulated time) can differ. |
 | Player count | 12 worm slots plus a 13th object | up to 14 players and 14 bonus slots | User request; the HUD has room for two more bottom mana bars. The loader still accepts the legacy 164-byte 12-player cfg and writes a 188-byte 14-player cfg. |
 | Team count | team ids `1..4` | team ids `1..14`; the team popup is top-aligned so all rows fit | User request. The cfg byte is unchanged. Team mode's HUD compresses above five teams (drops the `team` word) so every active team stays on screen. |
@@ -32,13 +30,11 @@ bug or a guess.
 | OEM key codes | `keys.dat` uses ASCII codes for punctuation, so `.`/`Del`, `` ` ``/Numpad0, `'`/Right and `,`/PrintScreen collide | Windows `VK_OEM_*` codes (`190`, `192`, `222`, `188`, ...) and port fallback names | Makes each physical key bindable and displayable; the original's first-match lookup mislabels period as DEL. |
 | Ability preview | the job popup only lists names | a port-only 182×188 preview pane left of the popup with the web-site screenshot, or `NO PREVIEW` where the site has no art | User feature request; the screenshots are embedded in the binary. It does not affect the picker geometry or hit testing. |
 | Per-keyboard input | one merged DirectInput keyboard; key events have no device id | Setup `Keyboards: SINGLE/MULTI`, Linux `evdev` device state with XInput2 fallback, per-player device fingerprints, colour-coded list/squares | User request: two players must be able to use the same keys on different keyboards. The default is SINGLE, so parity behaviour is unchanged. evdev needs `/dev/input` read access; XInput2 needs none on X11 but cannot separate devices under Wayland (XWayland exposes one synthetic keyboard). keyd merges physical keyboards behind one virtual device, so the UI warns and the user must exclude devices in `/etc/keyd`. Fingerprints live in the player record's reserved bytes, so the cfg size is unchanged. |
-| Job and movement order | `FUN_00897ea8` runs each worm's job case and then its movement, worm after worm | all job cases run first, then all worms move | Cross-worm job effects (repeller, infernal, rocket launch) see other worms one step earlier or later than the original for worms with lower indices. At most one frame of displacement; interleaving would need `jobs::update` split per worm. |
 
 ## Decisions still to make
 
 | Area | Port | Question |
 |---|---|---|
-| Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
 | Network menu entries | absent | unreachable in v1.6; keep absent. |
 | Multiplayer gamepad input | evdev gamepads, remappable axes/buttons | original DXInput force feedback and joystick effects are not ported. |
 | Teleporter reticle | 24-frame `tele00..23`, 24×48, `50/speed` lifetime | same; lifetime progress is advanced with the current speed instead of fixed at cast time | the reticle is no longer hidden when the worm dies. |
@@ -47,5 +43,5 @@ bug or a guess.
 | Sprite positions | float32 sprite coordinates | `f64` | sub-pixel; only changes a carve edge at exact `.5` boundaries. |
 | Atomic cloud x | centred on the blast | drawn 8 px right | user-requested; damage and crater unchanged. |
 | Atomic of worm 1 after the slot-1 rocket bug | target sprite stays | the frame becomes a missing cloud material, so nothing is drawn | the damage/no-crater behaviour is reproduced. |
-| Worm spawn paint | `Worm::spawn` stamps the 2x2 brush at the spawn point | nothing is painted until the first update sweep | the sweep stamps the same cell on the first frame; only a worm that dies or is frozen before moving differs. |
-| Start position mode 4 | at most 200 random tries per worm, then the last try is kept | retries until no lower-numbered player is within 100 px | the original would hang on an impossible layout. |
+| Worm spawn paint | `Worm::spawn` paints nothing; the first movement update stamps the 2x2 brush | `Worm::spawn` stamps the brush at the spawn point | The stamp is only visible between placement and the first tick (and `spawn` is shared with the sandbox and tests); removing it would change the signature at 34 call sites. |
+| Start position mode 4 | retries until no lower-numbered player is within 100 px (can hang on an impossible layout) | at most 200 random tries per worm, then the last try is kept | Cannot hang; 12 worms fit the field with 100 px spacing, so the cap is never reached in practice. |

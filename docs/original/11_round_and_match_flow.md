@@ -16,7 +16,10 @@ frame (`00896c10:30`). `FUN_008a60e0` is a flat `switch(DAT_00905354)`
 (`008a60e0:460-462`) that implements menu, setup, match start, countdown,
 playing, round result and match result. All timers are wall-clock doubles
 (`0x8c8a4c`/`0x8c8a50`) or countdowns in frames; there is no fixed physics
-tick.
+tick. `FUN_00896c10` then calls the input builder `FUN_008af568` (human keys
+and the whole AI), so a frame is: state machine (jobs and movement, entities,
+bonuses, survivor check), then input for the *next* frame's movement. The port
+samples input at the start of its tick, which is the same instant.
 
 `DAT_00905354` is a `byte` state. The initial value is 100
 (`00895d90:185`); the switch has no case for 0x64, so nothing happens until
@@ -54,7 +57,7 @@ some code changes the state (see Open questions).
 |---:|---|---|---:|---|
 | 0 | start/next round | always after one pass | 2 | load cfg, randomise jobs, `get_ready` text, reset worms, clear map, assign order, shuffle, spawn, refresh HUD |
 | 1 | playing | `<2` survivors (or `<2` teams) | 6 | speed ramp, worm/entity/bonus tick, music |
-| 2 | pre-countdown pause | `now - t0 > 0.5` (`_DAT_008aa89c`, f32) | 200 | worms are still ticked (`0x897ea8`) |
+| 2 | pre-countdown pause | `now - t0 > 0.5` (`_DAT_008aa89c`, f32) | 200 | forces game speed 15.0 (`:994`); worms are still ticked (`0x897ea8`) |
 | 3 | watchdog | immediately after timestamps | 200 | unused re-entry |
 | 4 | leave match | immediately | 0x28 | `FUN_008ba708` deletes panels, `FUN_008bd1b8` deletes HUD, delete text lists |
 | 5 | dead code | – | 0 | decrements `DAT_0092cf28`; no code writes state 5 |
@@ -150,10 +153,16 @@ Shipped clip lengths (`assets/original/snd/*.mp3`, measured with
 
 The original therefore uses **fixed timers, not clip lengths**.
 
-State 201/202/203/204 also call `FUN_00897ea8` for every active worm each
-frame (`008a60e0:3429,3471,3513,3555`). Worm *input* is only applied in state 1
-(`008af568:73,151`), so whether the worms drift during the countdown depends
-on the movement code; see Open questions.
+Placement: the digits `3`, `2`, `1` are added at (287,223) (`0x11f`), but
+`go` is added at **(247,223)** (`0xf7`, `008a60e0:3530`).
+
+State 200..204 also call `FUN_00897ea8` for every active worm each frame
+(`008a60e0:3429,3471,3513,3555`). Worm *input* is only applied in state 1
+(`008af568:73,151`), and the game speed stays at the 15.0 that state 2 wrote
+(only state 1 and the state-0 reset `:568` write `_DAT_00905368`). So during
+`get_ready` and the countdown the worms already move along their spawn heading
+at 15 px/s (about 42 px before "go") and can die. Positions are hidden in
+these states when the "positions" option is off (`008b240c:1360-1362`).
 
 ### 3. Round end and scoring (state 6)
 
@@ -242,22 +251,27 @@ shuffle.  Common preamble (`0089d998:25-26`):
 player count), `f = pi * i * 2 / N` (ext80 `0x89e098` = π, f32 `0x89e0a4`
 = 2.0), and `b` = the atan2 bearing from the playfield centre (304,204) to the
 spawn point (`FUN_0089d7c0`, called with the doubles 304.0 and 204.0 and the
-worm's x,y; `0x89da5b-0x89da7b`).  The final heading always has **+180°**
-added at the end of the function (f32 `0x89e0e8` = 180.0, `0089d998:265`).
+worm's x,y; `0x89da5b-0x89da7b`).  Every mode writes the movement heading to
+`+0x40` (and `+0x18`) and the function ends with `+0x18 += 180`
+(`0089d998:265`): `+0x18` is the secondary angle (branch seed / tail
+direction), the worm moves along `+0x40`. The table lists the `+0x40` heading.
 
-| mode | name | x | y | heading |
+| mode | name | x | y | heading (`+0x40`) |
 |---:|---|---|---|---|
-| 0 | into_the_middle | `304.0 + 273.6*cos(f)` | `204.0 + 183.6*sin(f)` | `b + 180` (0..360 normalised first) |
-| 1 | away_from_the_middle | `304.0 + 60.8*cos(f)` | `204.0 + 40.8*sin(f)` | `b + 180 + 180` |
-| 2 | circle | `304.0 + 243.2*cos(f)` | `204.0 + 163.2*sin(f)` | `b + 90 + 180` |
-| 3 | proportional_random | see below | see below | `random(360) + 180` |
-| 4 | random | `random(508) + 50` | `random(308) + 50` | `random(360) + 180` |
-| 5 | race | `16.0` | `(i+1) * 408 / (N+1)` | `180` |
+| 0 | into_the_middle | `304.0 + 273.6*cos(f)` | `204.0 + 183.6*sin(f)` | `b` (0..360 normalised) |
+| 1 | away_from_the_middle | `304.0 + 60.8*cos(f)` | `204.0 + 40.8*sin(f)` | `b + 180` |
+| 2 | circle | `304.0 + 243.2*cos(f)` | `204.0 + 163.2*sin(f)` | `b + 90` |
+| 3 | proportional_random | see below | see below | `random(360)` |
+| 4 | random | `random(508) + 50` | `random(308) + 50` | `random(360)` |
+| 5 | race | `16.0` | `(i+1) * 408 / (N+1)` | `0` |
+
+`b` is the bearing of the spawn point seen from the centre, so mode 0 faces
+outward despite its name (see `05_playfield_and_worms.md`).
 
 Mode 3 (`0089d998:94-181`):
-* `N == 3`: x = `(i+1) * 608 / 4` (152, 304, 456), y = 210.0
-  (`0x40698000` = 210.0);
-* `N == 2`: x = `(i+1) * 608 / 3` (202.67, 405.33), y = 210.0;
+* `N == 3`: x = `(i+1) * 608 / 4` (152, 304, 456), y = 204.0
+  (high dword `0x40698000` = 204.0);
+* `N == 2`: x = `(i+1) * 608 / 3` (202.67, 405.33), y = 204.0;
 * otherwise: `A = round(sqrt(N))`, `B = round(N/A)`, and if `N != A*A` then
   `B = B + 1`; `x = (i % B + 1) * 608 / (B + 1)`,
   `y = (i / B + 1) * 408 / (A + 1)` (integer division).
@@ -343,7 +357,7 @@ menu item/hover model are in `03_ui_shell_and_menu.md`.
 | `0x89e108` | f32 | 4.0 | mode 3 `N==3` divisor |
 | `0x89e10c` | f32 | 3.0 | mode 3 `N==2` divisor |
 | `0x89e110` | f32 | 100.0 | "random" minimum spacing |
-| `0x40698000` | f64 immediate | 210.0 | mode 3 y |
+| `0x40698000` | f64 high dword | 204.0 | mode 3 y (N = 2, 3) |
 | `0x40544000` (high dword) | double | 81.0 | starting mana |
 | `0x8a2730` | f32 | 5.0 | job deadline base |
 | `0x8a272c` | f32 | 100.0 | job deadline jitter |
@@ -362,104 +376,100 @@ menu item/hover model are in `03_ui_shell_and_menu.md`.
   scores, but the round still consumes one game from the counter.
 * `state 5` is unreachable: no code writes 5.
 * The countdown starts with a 0.5 s pause and the `get_ready` label, but the
-  worms are already ticked (and may be movable if the movement code does not
-  require input).
+  worms are already ticked: they drift at speed 15 and can die before "go".
+* The speed ramp and the HUD game time both count from state 0, not from
+  "go": the 10-s ramp is already ~28 % done when play starts and the game
+  clock starts at about 3.
 * The countdown speech clips are not stopped before the next one starts; with
   the shipped clips the first/last ~40-50 ms overlap.
 * The `waiting` and `ready` labels use different x for the right-hand column
   (539 vs 553), so the text shifts slightly when a player readies up.
 
+## Round start order and what persists
+
+State 0 runs for every round (match start and after every state 8):
+random jobs, background grid (`FUN_008bf610`, only with the background
+option), `FUN_008a2354` for all 12 slots, spawn-slot shuffle, spawn.
+
+* A setup job of `0xff` is rolled with `random(20)+1` and **written back into
+  the setup record** (`008a60e0:475-494`), so it is fixed for the rest of the
+  match and for later matches until the user changes it. The port writes it
+  back to `Settings.players[i].job` the same way.
+* `FUN_008a2354` runs every round: AI timers, planner state `+0xfd0` and the
+  job latches restart. It draws two `Random` values per slot regardless of
+  the slot's kind (the IQ0 turn and fire timers, `5.0/50.0 + random/100`,
+  speed being 50.0 at that point, `008a60e0:568`).
+  Fields it does not touch (`+0xf70/+0xf78`, `+0xf88`, `+0xfa8`, `+0xfc0`,
+  `+0xfd8`, the plan buffers) keep stale values, but each is written before
+  it is read, so the port rebuilding the whole `Worm` is equivalent.
+* Scores, remaining games and the setup persist per match; everything else is
+  rebuilt per round.
+
+## Clocks
+
+* `DAT_008c8a4c` (scene clock, real seconds) is the "now" of every timer: AI
+  timers, speed-bonus expiry, bonus icon animation, pickup-sound debounce.
+  The port's `Game::game_time` is `now - DAT_00905360`, advanced by the
+  unclamped frame delta in GetReady, Countdown and Playing. All timers are
+  stamped relative to it, so the offset does not matter.
+* Only worm movement uses the clamped delta (`> 0.1 s -> 0.01 s`,
+  `00897ea8:325-328`); `physics_dt` applies it to the movement step.
+* HUD game time is `round(now - round_start)` (`FUN_00802b54` rounds half to
+  even), updated in states 0..3 and 200..204 and frozen afterwards.
+
 ## Open questions
 
-* **Worm movement during the countdown**: `FUN_00897ea8` is called in states
-  2 and 200..204, but control input is only applied in state 1
-  (`008af568:73,151`).  Whether the worm advances along its heading during the
-  countdown (and hence changes position before "go") was not settled.  A live
-  capture with `positions` on would settle it.
-* **State 3**: it simply sets state 200.  No writer of state 3 was found; it
+* **State 3**: it simply sets state 200. No writer of state 3 was found; it
   may be a leftover "restart countdown" path.
 * **State 100**: FormCreate sets `DAT_00905354 = 100` (`00895d90:185`); no
-  case exists.  How the state leaves 100 was not traced here.
+  case exists. How the state leaves 100 was not traced here.
 * **Team colour/panel material** `form+0x330`: used for the 192x96 result
   panels (`FUN_008ba554`), not chased.
 
-## Port impact
+## Port status
 
-* `game/src/sim/mod.rs::place_worms` differs from §6 in several places and
-  must be corrected before parity:
-  * it computes the bearing with `atan2(y - 204.0, x - 288.0)` — the original
-    centre is (304,204) (`0x89da5b`), so all headings are wrong;
-  * it does not add the final `+180` that the original applies to **every**
-    mode (`0089d998:265`); it only adds 180/90 inside modes 1/2, so modes
-    0/3/4/5 are 180° off and modes 1/2 are 180/90° off;
-  * mode 3 uses `y = 204.0`; the original uses `210.0`
-    (`0x40698000`, `0089d998:107`);
-  * mode 3's non-2/3 grid is `cols=round(sqrt)+1`, `rows=round(sqrt)`; the
-    original is `rows=round(sqrt(N))`, `cols=round(N/rows)`, plus one when
-    `N != rows*rows` (`0089d998:125-174`);
-  * mode 5 uses `y=(slot+0.5)*408/n`; the original is
-    `y=(slot+1)*408/(n+1)` (`0089d998:238-255`).
-* `game/src/sim/mod.rs` round flow: the port's `RoundOver` phase (wait for
-  fire keys) and `remaining_games` counter match the original's state 8 and
-  `DAT_0092cf28` decrement, including routing the final round straight to
-  `MatchOver` (`game/src/sim/mod.rs:616-623`).  The remaining differences are
-  the countdown timing (below); the HUD already shows `remaining_games`, which
-  matches the original, though the port also keeps an unused incrementing
-  `game_number` field.
-* Countdown: the port has no 0.5 s `get_ready` pre-state and uses 0.6 s for
-  `go` (should be 0.5 s).
-* The port triggers `s_3` immediately on entering `Countdown{0}`; the
-  original enters state 2 first and plays `s_3` after 0.5 s.
+All sections above are implemented in `game/src/sim/mod.rs` (`start_round`,
+`place_worms`, `update`, `finish_round`) and `game/src/app.rs` (HUD, result
+screens, speech and music on phase changes). Deliberate differences are in
+`15_deviations.md`; behaviour changes are in `PARITY_LOG.md`.
+
+## Legacy-matching complexity
+
+* `Game::update` per-worm loop: job switch then movement for one worm before
+  the next worm's job (`00897ea8` is one function doing both). A
+  "jobs for all, then movement for all" split would be simpler but shifts
+  cross-worm effects by a frame.
+* `tick_playing` input stage before the loop: reproduces `FUN_008af568`
+  running after the state machine. The simpler "input first" order is the
+  same instant, so no extra state is needed.
+* `place_worms` mode 3: transposed `slot % rows` / `slot / rows` grid and the
+  `N == 2/3` special cases are the original's arithmetic; a plain grid would
+  look different.
+* `Phase::GetReady` plus `Countdown { 0..=3 }` with 0.5 / 0.6 / 0.5 s dwells
+  are the original states 2, 200..204 (the 200 state is a single frame and is
+  folded into "3").
+* Result screen restore (`finish_round`): every configured worm is made
+  alive again with full mana because the original's state 6 does, and the
+  mana bars double as "who has not pressed fire" indicators.
 
 ## Implementation checklist
 
-* [ ] State sequence: 0 -> 2 (0.5 s) -> 200 (3) -> 201 (2, +0.6 s) ->
-      202 (1, +0.6 s) -> 203 (go, +0.6 s) -> 204 (+0.5 s) -> 1.
-* [ ] `get_ready` label at (215,235), scale 2.5, 0.5 s before the "3".
-* [ ] Countdown labels "3"/"2"/"1"/"go" at (287,223), scale 5.0; one at a
-      time, same id 20000.
-* [ ] Speech: s_3 at state 200 entry, s_2 +0.6, s_1 +0.6, s_fight +0.6; play
-      at +0.5; do not wait for clip lengths; do not stop the previous clip.
-* [ ] Round ends when active players < 2 (deathmatch) or active teams < 2
-      (team); winner = **last** active player (`0x8bd684`) or its team
-      (`0x8bd6c4`); draw if none.
-* [ ] Winner score +1 once per round; `DAT_0092cf98[t]` in team mode.
-* [ ] `DAT_0092cf28` decremented once per round; 0 -> match-over screen
-      (state 7), else round-result screen (state 8).
-* [ ] Match-over: `s_winner.mp3`, `crowd.mp3` at +4.0 s (or +0.1 s with
-      speech off), `congratulations`, main menu (380,370) / exit (380,390).
-* [ ] Round-result: `antipa38.mod`, "won this round"/"draw game", waiting
-      labels next to the bars, "Hit the fire button" at (205,200), main menu
-      (350,350) / exit (350,370); each human's fire key latches ready.
-* [ ] Spawn: mode 0/1/2 radii and centre (304,204); heading =
-      bearing-from-centre + 180, plus an extra +180 for mode 1 and an extra
-      +90 for mode 2; mode 3 grid formulas; mode 4 random 50..557 / 50..357
-      with 100-px separation; mode 5 x=16, y=(i+1)*408/(N+1); mana=81.0.
-* [ ] 101 random swaps of the spawn order before spawning.
-* [ ] Speed: constant or 10-s ramp from `from` to `to`, table
+* [x] State sequence: 0 -> 2 (0.5 s) -> 200 ("3") -> 201 (+0.6 s, "2") ->
+      202 (+0.6 s, "1") -> 203 (+0.6 s, "go") -> 204 (+0.5 s) -> 1.
+* [x] `get_ready` label at (215,235), scale 2.5.
+* [x] Labels at scale 5.0, y=223: digits x=287, `go` x=247.
+* [x] Speech: s_3 at state 200, s_2 +0.6, s_1 +0.6, s_fight +0.6; fixed
+      timers, previous clip not stopped.
+* [x] Worms tick at speed 15 during the countdown without input.
+* [x] Round ends when active players < 2 (deathmatch) or active teams < 2
+      (team); winner = last active player or team; draw if none.
+* [x] Winner score +1 once per round; `DAT_0092cf28` decremented once per
+      round; 0 -> match-over (state 7), else round result (state 8).
+* [x] Match-over: `s_winner.mp3`, `crowd.mp3` at +4.0 s (+0.1 s with speech
+      off), `congratulations`, main menu (380,370) / exit (380,390).
+* [x] Round result: `antipa38.mod`, "won this round"/"draw game", waiting
+      labels, "Hit the fire button" at (205,200), main menu (350,350) / exit
+      (350,370); each human's fire key latches ready.
+* [x] Spawn: see §6; 101 random swaps of the spawn order.
+* [x] Speed: constant or 10-s ramp from round start, table
       30,40,50,60,70,80,90,100,120,150.
-
-## User-reported issue: uneven countdown spacing
-
-**Symptom:** the port's "3, 2, 1, go" speech is not evenly spaced, while the
-original is.
-
-**What the original does:** the spacing is a fixed per-state timer, not a clip
-length:
-* 0.5 s of `get_ready` after spawn;
-* `s_3.mp3` starts at t=0.5 s;
-* `s_2.mp3` starts exactly 0.6 s later;
-* `s_1.mp3` exactly 0.6 s after that;
-* `s_fight.mp3` exactly 0.6 s after that;
-* playing starts 0.5 s after `s_fight.mp3` starts.
-
-`FUN_008c03fc` does not stop or wait for the previous stream, so the audible
-result is four starts at 0.6 s intervals with small tail overlaps
-(`s_3` 0.650 s, `s_2` 0.571 s, `s_1` 0.641 s, `s_fight` 0.503 s).
-
-**What to change in the port:** drive the countdown from `dt` with a fixed
-`0.6` s per number and `0.5` s for the final "go" dwell, not from
-`Sound::is_playing` or clip length; add the initial 0.5 s `get_ready` state
-(the port currently starts `Countdown{0}` and `s_3` immediately).  Check
-`game/src/app.rs:467-479` (speech is fired on `Countdown{index}` change) and
-`game/src/sim/mod.rs:371-381` (0.6 s for every index, including go).

@@ -114,3 +114,10 @@ it fixed.
 | 2026-11-28 | RNG | `DelphiRng::range(0)` advances the seed like `Random(0)`. Removed the unused `bool`, `f32` and `shuffle`. | `0080317c` |
 | 2026-11-28 | Spawn | The slot shuffle swaps the slots of two random worms 101 times and mode-4 placement walks players in index order, as the original. | `008a60e0` shuffle loop, `0089d998` mode 4 |
 | 2026-11-28 | Cleanup | Removed the unused demo `playfield.rs` and `config::MAX_FRAME_DT`. | - |
+| 2026-11-28 | Round flow | Countdown is `get_ready` 0.5 s, then "3", "2", "1" 0.6 s each and "go" 0.5 s (was 0.6 s plus an extra 0.5 s hold, 0.6 s too long). The `go` label is placed at x=247, the digits at 287. | `008a60e0:3401-3600` |
+| 2026-11-28 | Round flow | Worms are ticked at game speed 15.0 during `get_ready` and the countdown (was the match speed). | `008a60e0:994` |
+| 2026-11-28 | Clock | `game_time` is the round clock from state 0 (runs through the countdown, unclamped delta). The speed ramp and the HUD game time (now rounded half to even, was truncated) count from it; AI timers are stamped at round start. | `008a60e0:833-837,852-884`; `008bb810` |
+| 2026-11-28 | Sim order | Each worm's job switch runs right before its own movement (was all jobs, then all movement); `jobs::update` is split into `begin_frame` and `run_worm`. | `008a60e0:896-918`, `00897ea8` |
+| 2026-11-28 | Round start | State-0 draw order: jobs, background grid (only when the background option is on), IQ0 timers for all 12 slots, shuffle, spawn. | `008a60e0:463-832` |
+| 2026-11-28 | HUD | Team scoreboard columns are ranks (sorted by team score, stable). The "positions" option hides trails during `get_ready`/countdown. | `008baabc:562-640`, `008b9fd8`; `008b240c:1360-1362` |
+| 2026-11-28 | Cleanup | Removed dead `deaths`, `game_number`, `round_start_time`, `worms_visible`, `logs`, `CountdownLabel` and four unused entity spawners. | - |

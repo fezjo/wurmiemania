@@ -1426,7 +1426,8 @@ impl App {
         }
         if game.settings.show_game_time {
             ui::label(font, sizes, "game_time", 340.0, 4.0, s, WHITE);
-            let seconds = game.game_time as i64;
+            // `FUN_00802b54` rounds to nearest even.
+            let seconds = game.game_time.round_ties_even() as i64;
             let digits = seconds.to_string().len() as f32;
             draw_number(
                 font,
@@ -1463,14 +1464,14 @@ impl App {
                 ui::label(font, sizes, "get_ready", 215.0, 235.0, 2.5, WHITE);
             }
             Phase::Countdown { index } => {
+                // `008a60e0:3405,3446,3488,3530`: scale 5.0 at y=223; "go" is
+                // placed at x=247 (0xf7), the digits at x=287 (0x11f).
                 let (name, x) = match index {
                     0 => ("3", 287.0),
                     1 => ("2", 287.0),
                     2 => ("1", 287.0),
-                    _ => ("go", 287.0),
+                    _ => ("go", 247.0),
                 };
-                // `008a60e0` lines 3405/3446/3488/3530: each digit is added at
-                // (287, 223) with scale 5.0 (`0x40140000…`).
                 ui::label(font, sizes, name, x, 223.0, 5.0, WHITE);
             }
             Phase::RoundOver => {
@@ -1564,7 +1565,9 @@ impl App {
                 );
             }
         } else {
-            let teams: Vec<u8> = (1..=MAX_TEAMS as u8)
+            // Columns are ranks: teams sorted by score, ties by team number
+            // (`FUN_008b9fd8`).
+            let mut teams: Vec<u8> = (1..=MAX_TEAMS as u8)
                 .filter(|&team| {
                     game.settings
                         .players
@@ -1572,8 +1575,9 @@ impl App {
                         .any(|p| p.kind.is_active() && p.team == team)
                 })
                 .collect();
+            teams.sort_by_key(|&team| std::cmp::Reverse(game.team_score(team)));
             if teams.len() <= 5 {
-                for team in teams {
+                for (rank, team) in teams.into_iter().enumerate() {
                     let idx = (team - 1) as usize;
                     // `008bbfe8:498-663` team layout. The `team` sprite is
                     // 51.2x25.6 (height/width were swapped in an earlier note),
@@ -1581,7 +1585,7 @@ impl App {
                     // The team number uses the plain digit texture in a 32x32
                     // sprite centred at (246+87t,38), and the score digits sit at
                     // y=48 with their ink at y≈37.
-                    let base = 87.0 * idx as f32;
+                    let base = 87.0 * rank as f32;
                     self.font
                         .draw_label_sized("team", 184.4 + base, 22.2, 51.2, 25.6, WHITE);
                     ui::label(

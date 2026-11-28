@@ -37,9 +37,6 @@ The user confirmed the following as good on 2026-11-28:
 
 The exceptions and the new reports below stay open.
 
-> **Sound/audio work is owned by a separate subagent.** Do not change audio
-> code or audio-specific behaviour here.
-
 ### New user-reported items (2026-11-28, after the confirmation pass)
 - [x] Start-position diagram moved lower and centered beside the selection
   popup. User-confirmed good.
@@ -605,9 +602,9 @@ Comparison sources:
     position/previous position/angle, 400 °/s turning, 2×2 trail painting,
     bounds/probe collision, re-use gating in `jobs.rs`, repeller shoves, and
     head-death promotion of the first active branch.
-  - Branch collision ignores own trail on purpose: the original spawns branches
-    on top of the parent trail, and the literal own-cell rule would kill them
-    on their first frame. This is the one deliberate gameplay relaxation.
+  - Branch collision follows the original probes: a branch only reacts to its
+    own colour at the +3 px look-ahead probe, so it survives its parent's
+    trail (see `PARITY_LOG.md`, Branches).
   - Projectiles/rockets/lasers now test the head plus every active branch and
     cut the touched branch instead of always killing the whole worm.
   - Still missing: exact five non-branch body segments for rockets/fireballs;

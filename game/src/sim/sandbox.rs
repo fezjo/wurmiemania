@@ -165,7 +165,6 @@ impl Game {
         // Skip the countdown.
         self.phase = Phase::Playing;
         self.phase_timer = 0.0;
-        self.worms_visible = true;
         for (i, kind) in BonusType::ALL.iter().enumerate() {
             let (x, y) = bonus_home(i);
             self.bonus.spawn_forced(i, *kind, x, y);
@@ -203,7 +202,11 @@ impl Game {
             return;
         }
         let Some(sb) = &mut self.sandbox else { return };
-        let delta = if direction < 0 { -SPEED_STEP } else { SPEED_STEP };
+        let delta = if direction < 0 {
+            -SPEED_STEP
+        } else {
+            SPEED_STEP
+        };
         let mut changed = false;
         let mut adjust = |scale: &mut f64| {
             let next = (*scale + delta).clamp(SPEED_MIN, SPEED_MAX);

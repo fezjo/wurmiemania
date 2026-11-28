@@ -24,6 +24,12 @@ use crate::sim::worm::{Worm, MAX_MANA};
 
 pub use crate::sim::settings::MAX_PLAYERS;
 
+/// Game speed during the countdown (`008a60e0:994`).
+const COUNTDOWN_SPEED: f64 = 15.0;
+/// Dwell of "3", "2" and "1" (f80 `0x8aaa08`) and of "go" (f32 `0x8aa89c`).
+const COUNTDOWN_STEP: f64 = 0.6;
+const GO_HOLD: f64 = 0.5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchMode {
     Deathmatch,
@@ -51,9 +57,10 @@ pub enum Phase {
     About,
     /// State 2: 0.5 s `get_ready` pause before "3".
     GetReady,
-    /// Countdown 3, 2, 1, GO. `index` 0..3, plus index 4 for the 0.5 s
-    /// hold after "go".
-    Countdown { index: u8 },
+    /// Countdown 3, 2, 1, GO (`index` 0..=3).
+    Countdown {
+        index: u8,
+    },
     Playing,
     /// Intermediate result, waiting for human fire keys.
     RoundOver,
@@ -61,25 +68,7 @@ pub enum Phase {
     MatchOver,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CountdownLabel {
-    Three,
-    Two,
-    One,
-    Go,
-}
-
 impl Phase {
-    pub fn countdown_label(self) -> Option<CountdownLabel> {
-        match self {
-            Phase::Countdown { index: 0 } => Some(CountdownLabel::Three),
-            Phase::Countdown { index: 1 } => Some(CountdownLabel::Two),
-            Phase::Countdown { index: 2 } => Some(CountdownLabel::One),
-            Phase::Countdown { index: 3 } => Some(CountdownLabel::Go),
-            _ => None,
-        }
-    }
-
     pub fn is_countdown(self) -> bool {
         matches!(self, Phase::GetReady | Phase::Countdown { .. })
     }
@@ -162,10 +151,7 @@ impl InputSnapshot {
     }
 
     pub fn pad_for(&self, player: usize) -> PadState {
-        self.player_pad
-            .get(player)
-            .copied()
-            .unwrap_or_default()
+        self.player_pad.get(player).copied().unwrap_or_default()
     }
 }
 
@@ -191,21 +177,16 @@ pub struct Game {
     pub scores: [u32; MAX_PLAYERS],
     pub team_scores: [u32; MAX_TEAMS],
     pub remaining_games: u32,
-    pub game_number: u32,
+    /// Seconds since this round's state 0 (`now - DAT_00905360`). It runs
+    /// through the countdown and is the "now" of every timer, the speed ramp
+    /// and the HUD game time; only worm movement uses the clamped delta.
     pub game_time: f64,
     pub phase_timer: f64,
     pub speed: f64,
-    pub round_start_time: f64,
     pub last_result: Option<RoundResult>,
     pub ready: [bool; MAX_PLAYERS],
-    /// Visual death markers: (player, x, y, age seconds).
-    pub deaths: Vec<(usize, f64, f64, f64)>,
-    pub deaths_total: u64,
     /// Teleport visual effects: (x, y, age).
     pub teleport_fx: Vec<(f64, f64, f64)>,
-    pub logs: Vec<String>,
-    /// 0..1 for the original “Positions: Surprise” countdown.
-    pub worms_visible: bool,
     pub ai_enabled: bool,
     /// Press-sound gates for erector / infernal / thicker, shared by all
     /// players.
@@ -242,14 +223,8 @@ impl Game {
     }
 
     pub fn new(settings: Settings) -> Self {
-        let mut worms: [Worm; MAX_PLAYERS] = std::array::from_fn(|i| {
-            Worm::from_setup(i, &settings.players[i], WORM_COLORS[i])
-        });
-        // Keep the colour table authoritative even if a setup record changes.
-        for (i, worm) in worms.iter_mut().enumerate() {
-            worm.color_t = WORM_COLORS[i];
-            worm.color = grid::tcolor_rgb(WORM_COLORS[i]);
-        }
+        let worms =
+            std::array::from_fn(|i| Worm::from_setup(i, &settings.players[i], WORM_COLORS[i]));
         Self {
             settings,
             grid: Grid::new(),
@@ -264,18 +239,12 @@ impl Game {
             scores: [0; MAX_PLAYERS],
             team_scores: [0; MAX_TEAMS],
             remaining_games: settings.game_count(),
-            game_number: 0,
             game_time: 0.0,
             phase_timer: 0.0,
             speed: settings.constant_speed() as f64,
-            round_start_time: 0.0,
             last_result: None,
             ready: [false; MAX_PLAYERS],
-            deaths: Vec::new(),
-            deaths_total: 0,
             teleport_fx: Vec::new(),
-            logs: Vec::new(),
-            worms_visible: true,
             ai_enabled: true,
             job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
@@ -291,11 +260,7 @@ impl Game {
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
         for (i, worm) in self.worms.iter_mut().enumerate() {
-            let color = worm.color;
-            let color_t = worm.color_t;
             *worm = Worm::from_setup(i, &self.settings.players[i], WORM_COLORS[i]);
-            worm.color = color;
-            worm.color_t = color_t;
         }
         self.remaining_games = self.settings.game_count();
     }
@@ -335,19 +300,19 @@ impl Game {
         self.scores = [0; MAX_PLAYERS];
         self.team_scores = [0; MAX_TEAMS];
         self.remaining_games = self.settings.game_count();
-        self.game_number = 0;
         self.last_result = None;
         self.start_round();
     }
 
+    /// State 0 of the original: everything a round needs, then the 0.5 s
+    /// `get_ready` pause. The draw order (jobs, grid, AI timers, shuffle,
+    /// spawn) follows `008a60e0:463-832`.
     pub fn start_round(&mut self) {
-        self.game_number += 1;
         self.game_time = 0.0;
         self.job_sound_gates = [jobs::SoundGate::new(); 3];
         self.grid.clear();
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
-        self.deaths.clear();
         self.teleport_fx.clear();
         self.entities.reset();
         self.bonus.reset();
@@ -355,43 +320,42 @@ impl Game {
             .set_team_mode(matches!(self.mode, MatchMode::TeamDeathmatch));
         self.pending_sounds.clear();
 
-        // `FUN_008bf610`: randomise the background grid every round.
-        // Colour channels are each `random(0x40)` (0..63), which is why the
-        // reference line colour is the dark olive #37381A.
-        self.grid_color = [
-            self.rng.range(0x40) as u8,
-            self.rng.range(0x40) as u8,
-            self.rng.range(0x40) as u8,
-        ];
-        self.grid_speed_y = (self.rng.range(0xA0) + 5) as f64;
-        self.grid_speed_x = (self.rng.range(0x78) + 5) as f64;
-        self.grid_spacing_x = (self.rng.range(100) + 20) as i32;
-        self.grid_spacing_y = (self.rng.range(0x50) + 20) as i32;
-        self.grid_dir_y = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
-        self.grid_dir_x = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
+        // A random job is rolled once and written back to the setup, so it
+        // stays fixed for later rounds and matches.
+        for player in &mut self.settings.players {
+            if player.job == 0xff {
+                player.job = (self.rng.range(20) + 1) as u8;
+            }
+        }
 
-        // Resolve random jobs and reset all worms.
+        // `FUN_008bf610`. Colour channels are each `random(0x40)`, which is
+        // why the reference line colour is the dark olive #37381A.
+        if self.settings.background_effect {
+            self.grid_color = [
+                self.rng.range(0x40) as u8,
+                self.rng.range(0x40) as u8,
+                self.rng.range(0x40) as u8,
+            ];
+            self.grid_speed_y = (self.rng.range(0xA0) + 5) as f64;
+            self.grid_speed_x = (self.rng.range(0x78) + 5) as f64;
+            self.grid_spacing_x = (self.rng.range(100) + 20) as i32;
+            self.grid_spacing_y = (self.rng.range(0x50) + 20) as i32;
+            self.grid_dir_y = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
+            self.grid_dir_x = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
+        }
+
+        // `FUN_008a2354` runs for all twelve slots and rolls the IQ0 timers
+        // whatever the slot's kind.
         for i in 0..MAX_PLAYERS {
-            let mut setup = self.settings.players[i];
-            if setup.job == 0xff {
-                setup.job = (self.rng.range(20) + 1) as u8;
-                self.settings.players[i].job = setup.job;
-            }
-            let color = WORM_COLORS[i];
-            self.worms[i] = Worm::from_setup(i, &setup, color);
-            if setup.kind == PlayerKind::CpuIq0 {
-                ai::init_iq0_timers(&mut self.worms[i], 0.0, &mut self.rng);
-            }
+            self.worms[i] = Worm::from_setup(i, &self.settings.players[i], WORM_COLORS[i]);
+            ai::init_iq0_timers(&mut self.worms[i], 0.0, &mut self.rng);
         }
 
         let active = self.active_indices();
         self.place_worms(&active);
 
-        self.speed = if self.settings.constant_speed {
-            self.settings.constant_speed() as f64
-        } else {
-            self.settings.from_speed() as f64
-        };
+        // State 2 forces the speed to 15 for the whole countdown.
+        self.speed = COUNTDOWN_SPEED;
         for w in &mut self.worms {
             if w.active {
                 w.speed = self.speed;
@@ -399,7 +363,12 @@ impl Game {
         }
         self.phase = Phase::GetReady;
         self.phase_timer = 0.5;
-        self.worms_visible = self.settings.show_positions;
+    }
+
+    /// The "positions" option hides every trail during the countdown
+    /// (`008b240c:1360-1362`).
+    pub fn trails_hidden(&self) -> bool {
+        self.phase.is_countdown() && !self.settings.show_positions
     }
 
     fn place_worms(&mut self, active: &[usize]) {
@@ -419,15 +388,27 @@ impl Game {
             let (x, y, mut heading) = match mode {
                 0 => {
                     let a = 360.0 * slot as f64 / n as f64;
-                    (304.0 + 273.6 * a.to_radians().cos(), 204.0 + 183.6 * a.to_radians().sin(), 0.0)
+                    (
+                        304.0 + 273.6 * a.to_radians().cos(),
+                        204.0 + 183.6 * a.to_radians().sin(),
+                        0.0,
+                    )
                 }
                 1 => {
                     let a = 360.0 * slot as f64 / n as f64;
-                    (304.0 + 60.8 * a.to_radians().cos(), 204.0 + 40.8 * a.to_radians().sin(), 0.0)
+                    (
+                        304.0 + 60.8 * a.to_radians().cos(),
+                        204.0 + 40.8 * a.to_radians().sin(),
+                        0.0,
+                    )
                 }
                 2 => {
                     let a = 360.0 * slot as f64 / n as f64;
-                    (304.0 + 243.2 * a.to_radians().cos(), 204.0 + 163.2 * a.to_radians().sin(), 0.0)
+                    (
+                        304.0 + 243.2 * a.to_radians().cos(),
+                        204.0 + 163.2 * a.to_radians().sin(),
+                        0.0,
+                    )
                 }
                 3 => {
                     // `0089d998:93-172`. Note the transpose: x uses
@@ -450,11 +431,7 @@ impl Game {
                         )
                     }
                 }
-                5 => (
-                    16.0,
-                    ((slot + 1) as f64) * 408.0 / (n + 1) as f64,
-                    0.0,
-                ),
+                5 => (16.0, ((slot + 1) as f64) * 408.0 / (n + 1) as f64, 0.0),
                 _ => {
                     // Mode 4: random with 100 px clearance from earlier worms.
                     let mut x = 50.0;
@@ -497,32 +474,29 @@ impl Game {
     /// Advance the state machine and, while playing, the simulation.
     pub fn update(&mut self, dt: f64, input: &InputSnapshot) {
         self.phase_timer -= dt;
+        if matches!(
+            self.phase,
+            Phase::GetReady | Phase::Countdown { .. } | Phase::Playing
+        ) {
+            self.game_time += dt;
+        }
 
         match self.phase {
             Phase::GetReady => {
-                // `008a60e0:991-1027`: worms are ticked, but input is only
-                // applied in state 1. After 0.5 s the "3" state starts.
                 self.tick_countdown_worms(dt);
                 if self.phase_timer <= 0.0 {
                     self.phase = Phase::Countdown { index: 0 };
-                    self.phase_timer = 0.6;
+                    self.phase_timer = COUNTDOWN_STEP;
                 }
             }
             Phase::Countdown { index } => {
                 self.tick_countdown_worms(dt);
                 if self.phase_timer <= 0.0 {
-                    if index >= 4 {
+                    if index == 3 {
                         self.phase = Phase::Playing;
-                        self.round_start_time = 0.0;
-                        self.worms_visible = true;
-                    } else if index == 3 {
-                        // `008a60e0:3563-3574`: state 0xcc holds "go" for
-                        // another 0.5 s before gameplay begins.
-                        self.phase = Phase::Countdown { index: 4 };
-                        self.phase_timer = 0.5;
                     } else {
                         self.phase = Phase::Countdown { index: index + 1 };
-                        self.phase_timer = 0.6;
+                        self.phase_timer = if index == 2 { GO_HOLD } else { COUNTDOWN_STEP };
                     }
                 }
             }
@@ -539,28 +513,23 @@ impl Game {
                         self.ready[i] = true;
                     }
                 }
-                let all_ready = self.active_indices().iter().all(|&i| {
-                    self.settings.players[i].kind != PlayerKind::Human || self.ready[i]
-                });
-                if all_ready {
-                    if self.remaining_games == 0 {
-                        self.phase = Phase::MatchOver;
-                    } else {
-                        self.start_round();
-                    }
+                if self
+                    .active_indices()
+                    .iter()
+                    .all(|&i| self.settings.players[i].kind != PlayerKind::Human || self.ready[i])
+                {
+                    self.start_round();
                 }
             }
-            Phase::MatchOver => {}
             _ => {}
         }
     }
 
     /// `008a60e0` states 2 and 200..204 call the worm update without applying
-    /// player input. Worms therefore advance along their initial heading during
-    /// the countdown.
+    /// player input, so worms already drift along their heading at speed 15.
     fn tick_countdown_worms(&mut self, dt: f64) {
         let dt = worm::physics_dt(dt);
-        let mut new_deaths: Vec<(usize, f64, f64, u8)> = Vec::new();
+        let mut deaths = Vec::new();
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -570,16 +539,23 @@ impl Game {
             w.right = false;
             w.fire = false;
             w.speed = self.speed;
-            if w.update(&mut self.grid, dt) {
-                new_deaths.push((i, w.prev_x, w.prev_y, w.death_events));
-            }
+            self.step_worm(i, dt, &mut deaths);
         }
-        for (index, x, y, calls) in new_deaths {
-            if let Some(worm) = self.worms.get(index) {
-                self.entities.spawn_rip(index, x, y, worm.heading);
-            }
-            self.deaths.push((index, x, y, 0.0));
-            self.deaths_total += 1;
+        self.record_deaths(deaths);
+    }
+
+    /// Move one worm; a death is queued as (index, x, y, death-sound count).
+    fn step_worm(&mut self, i: usize, dt: f64, deaths: &mut Vec<(usize, f64, f64, u8)>) {
+        let w = &mut self.worms[i];
+        if w.update(&mut self.grid, dt) {
+            deaths.push((i, w.prev_x, w.prev_y, w.death_events));
+        }
+    }
+
+    fn record_deaths(&mut self, deaths: Vec<(usize, f64, f64, u8)>) {
+        for (index, x, y, calls) in deaths {
+            let heading = self.worms[index].heading;
+            self.entities.spawn_rip(index, x, y, heading);
             for _ in 0..calls {
                 self.cue_at("death.mp3", x);
             }
@@ -589,32 +565,28 @@ impl Game {
     fn tick_playing(&mut self, dt: f64, input: &InputSnapshot) {
         let global_dt = dt;
         let dt = worm::physics_dt(dt);
-        self.game_time += dt;
 
-        // Speed interpolation per the original 10-second accelerating ramp.
+        // 10-second ramp, measured from the round start (the countdown eats
+        // the first ~2.8 s).
         if !self.settings.constant_speed {
             let from = self.settings.from_speed() as f64;
             let to = self.settings.to_speed() as f64;
             let t = (self.game_time / 10.0).min(1.0);
             self.speed = from + (to - from) * t;
+        } else {
+            self.speed = self.settings.constant_speed() as f64;
         }
 
-        for death in &mut self.deaths {
-            death.3 += dt;
-        }
-        self.deaths.retain(|death| death.3 < 1.0);
         // The reticle lives `50 / speed` seconds; `.2` is the fraction elapsed.
         for fx in &mut self.teleport_fx {
             fx.2 += dt * self.speed / 50.0;
         }
         self.teleport_fx.retain(|fx| fx.2 <= 1.0);
-        let mut new_deaths: Vec<(usize, f64, f64, u8)> = Vec::new();
         let others_snapshot = self.worms.clone();
 
-        // --- input pass ----------------------------------------------------
-        // Collect every worm's input before any worm moves, so the job
-        // switch (below) sees the same start-of-frame head and heading as the
-        // original (`00897ea8:339` runs before movement at `:2333-2358`).
+        // Input stage (`008af568`, end of the original's previous frame):
+        // sampled before anything moves, so a worm's job sees the same
+        // start-of-frame state as the original.
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -662,17 +634,19 @@ impl Game {
             }
         }
 
-        // --- job switch ----------------------------------------------------
-        // The original runs the job case before the movement/bounds/probe
-        // code. This matters for activation on the death frame, branch
-        // creation (branches move and are probed in the same update), the
-        // stopper/pauser flags, the thicker disc and the effect positions.
-        let job_events = jobs::update(self, dt, global_dt);
-        self.handle_job_events(job_events);
-
-        // --- movement, bounds and collision -------------------------------
+        // `00897ea8` per worm: job switch, then movement/bounds/collision,
+        // before the next worm's job. The job comes first, so a teleporter
+        // pressed on the death frame teleports instead of dying, and
+        // branches created by a job move in the same update.
+        let mut job_events = Vec::new();
+        let mut deaths = Vec::new();
+        jobs::begin_frame(self, &mut job_events);
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
+                continue;
+            }
+            jobs::run_worm(self, i, dt, global_dt, &mut job_events);
+            if !self.worms[i].alive {
                 continue;
             }
             if let Some(sb) = &self.sandbox {
@@ -680,33 +654,18 @@ impl Game {
                     continue;
                 }
             }
-            let w = &mut self.worms[i];
-            if w.update(&mut self.grid, dt) {
-                new_deaths.push((i, w.prev_x, w.prev_y, w.death_events));
-            }
+            self.step_worm(i, dt, &mut deaths);
         }
+        self.handle_job_events(job_events);
         // Warper: `00897ea8:2554,2566,2578,2590` plays `teleport.mp3` once for
         // each axis that wrapped on this frame.
         for i in 0..MAX_PLAYERS {
-            let wraps = self.worms[i].warp_events;
-            if wraps == 0 {
-                continue;
-            }
-            self.worms[i].warp_events = 0;
+            let wraps = std::mem::take(&mut self.worms[i].warp_events);
             for _ in 0..wraps {
                 self.cue_at("teleport.mp3", self.worms[i].x);
             }
         }
-        for (index, x, y, calls) in new_deaths {
-            if let Some(worm) = self.worms.get(index) {
-                self.entities.spawn_rip(index, x, y, worm.heading);
-            }
-            self.deaths.push((index, x, y, 0.0));
-            self.deaths_total += 1;
-            for _ in 0..calls {
-                self.cue_at("death.mp3", x);
-            }
-        }
+        self.record_deaths(deaths);
 
         self.update_effects(dt);
 
@@ -715,17 +674,11 @@ impl Game {
             return;
         }
 
-        // Remove stopped-pause flags after the owning worm releases fire.
-        let alive = self.alive_indices();
-        let needed = match self.mode {
-            MatchMode::Deathmatch => 2,
-            MatchMode::TeamDeathmatch => 2,
-        };
         let remaining = match self.mode {
-            MatchMode::Deathmatch => alive.len(),
+            MatchMode::Deathmatch => self.alive_indices().len(),
             MatchMode::TeamDeathmatch => self.alive_team_count(),
         };
-        if remaining < needed {
+        if remaining < 2 {
             self.finish_round();
         }
     }
@@ -756,8 +709,7 @@ impl Game {
                     dx,
                     dy,
                 } => {
-                    self.entities
-                        .spawn_bonus_fireball(owner, x, y, dx, dy);
+                    self.entities.spawn_bonus_fireball(owner, x, y, dx, dy);
                 }
                 BonusEvent::Bomb { x, y, .. } => {
                     self.entities.spawn_bomb(x, y);
@@ -794,13 +746,10 @@ impl Game {
                     self.cue_at("teleport.mp3", to.0);
                 }
                 JobEvent::WormKilled { victim, .. } => {
-                    if let Some(worm) = self.worms.get(victim) {
-                        let (x, y, heading) = (worm.x, worm.y, worm.heading);
-                        self.entities.spawn_rip(victim, x, y, heading);
-                        self.deaths.push((victim, x, y, 0.0));
-                        self.deaths_total += 1;
-                        self.cue_at("death.mp3", x);
-                    }
+                    let worm = &self.worms[victim];
+                    let (x, y, heading) = (worm.x, worm.y, worm.heading);
+                    self.entities.spawn_rip(victim, x, y, heading);
+                    self.cue_at("death.mp3", x);
                 }
                 _ => {}
             }
@@ -811,7 +760,11 @@ impl Game {
         let alive = self.alive_indices();
         let result = match self.mode {
             MatchMode::Deathmatch => {
-                let winner = if alive.len() == 1 { Some(alive[0]) } else { None };
+                let winner = if alive.len() == 1 {
+                    Some(alive[0])
+                } else {
+                    None
+                };
                 if let Some(w) = winner {
                     self.scores[w] += 1;
                 }
@@ -830,7 +783,11 @@ impl Game {
                     .collect();
                 teams.sort_unstable();
                 teams.dedup();
-                let winner_team = if teams.len() == 1 { Some(teams[0]) } else { None };
+                let winner_team = if teams.len() == 1 {
+                    Some(teams[0])
+                } else {
+                    None
+                };
                 if let Some(t) = winner_team {
                     if (1..=MAX_TEAMS as u8).contains(&t) {
                         self.team_scores[(t - 1) as usize] += 1;
@@ -879,13 +836,6 @@ impl Game {
             self.team_scores[(team - 1) as usize]
         } else {
             0
-        }
-    }
-
-    pub fn message(&mut self, text: impl Into<String>) {
-        self.logs.push(text.into());
-        if self.logs.len() > 20 {
-            self.logs.remove(0);
         }
     }
 }
@@ -1149,7 +1099,10 @@ mod tests {
         input.keys[37] = true;
         input.player_keys[0][37] = false;
         input.player_keys[1][37] = true;
-        assert!(input.key_for(0, 37), "single-keyboard mode uses merged keys");
+        assert!(
+            input.key_for(0, 37),
+            "single-keyboard mode uses merged keys"
+        );
 
         input.per_player = true;
         assert!(!input.key_for(0, 37));
@@ -1171,7 +1124,7 @@ mod tests {
         // Regression anchor: update deliberately if simulation behaviour
         // changes. `eprintln!` shows the new value under `--nocapture`.
         eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
-        assert_eq!(first, (0x651a_85cc_ac13_db20, 360));
+        assert_eq!(first, (0x7b15_1a84_3cd4_b94d, 360));
     }
 
     #[test]
@@ -1193,6 +1146,81 @@ mod tests {
             }
             assert!(steered, "job {job}: the CPU never steered");
         }
+    }
+
+    #[test]
+    fn countdown_takes_2_8_seconds_and_runs_at_speed_15() {
+        let mut settings = Settings::default();
+        settings.start_position = 5;
+        settings.constant_speed = true;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let x0 = game.worms[0].x;
+        let input = InputSnapshot::default();
+        let dt = 0.01;
+        let mut frames = 0;
+        while game.phase != Phase::Playing {
+            assert_eq!(game.speed, COUNTDOWN_SPEED);
+            game.update(dt, &input);
+            frames += 1;
+            assert!(frames < 400);
+        }
+        // 0.5 + 3 * 0.6 + 0.5 s (the f32 0.5 compares strictly in the
+        // original, so allow a frame of slack).
+        assert!(
+            (2.79..=2.82).contains(&game.game_time),
+            "{}",
+            game.game_time
+        );
+        // Race start: heading 0, 15 px/s for 2.8 s.
+        assert!((game.worms[0].x - x0 - 42.0).abs() < 1.0);
+
+        game.update(dt, &input);
+        assert_eq!(game.speed, settings.constant_speed() as f64);
+    }
+
+    #[test]
+    fn speed_ramp_counts_from_the_round_start() {
+        let mut settings = Settings::default();
+        settings.start_position = 5;
+        settings.constant_speed = false;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.ai_enabled = false;
+        let input = InputSnapshot::default();
+        while game.phase != Phase::Playing {
+            game.update(0.01, &input);
+        }
+        game.update(0.01, &input);
+        let (from, to) = (settings.from_speed() as f64, settings.to_speed() as f64);
+        let expected = from + (to - from) * game.game_time / 10.0;
+        assert!((game.speed - expected).abs() < 1e-9);
+        assert!(game.game_time > 2.8, "ramp did not include the countdown");
+    }
+
+    #[test]
+    fn random_job_is_rolled_once_and_kept_for_later_rounds() {
+        let mut settings = Settings::default();
+        settings.players[0].job = 0xff;
+        let mut game = Game::with_seed(settings, 99);
+        game.start_match(MatchMode::Deathmatch);
+        let job = game.settings.players[0].job;
+        assert!((1..=20).contains(&job));
+        assert_eq!(game.worms[0].job.code(), job);
+        game.start_round();
+        assert_eq!(game.settings.players[0].job, job);
+        assert_eq!(game.worms[0].job.code(), job);
+    }
+
+    #[test]
+    fn positions_off_hides_trails_only_during_the_countdown() {
+        let mut settings = Settings::default();
+        settings.show_positions = false;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        assert!(game.trails_hidden());
+        game.phase = Phase::Playing;
+        assert!(!game.trails_hidden());
     }
 
     #[test]

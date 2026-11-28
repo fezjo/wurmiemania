@@ -47,9 +47,13 @@ impl GameView {
         // xonix wall cell (15) is rendered white, like the original's slot 12.
         let mut lut = [[255u8, 255, 255, 255]; 256];
         lut[EMPTY as usize] = BACKGROUND;
-        for (cell, entry) in lut.iter_mut().enumerate().take(crate::sim::MAX_PLAYERS) {
-            let [r, g, b] = tcolor_rgb(game.worms[cell].color_t);
-            *entry = [r, g, b, 255];
+        if game.trails_hidden() {
+            lut.fill(BACKGROUND);
+        } else {
+            for (cell, entry) in lut.iter_mut().enumerate().take(crate::sim::MAX_PLAYERS) {
+                let [r, g, b] = tcolor_rgb(game.worms[cell].color_t);
+                *entry = [r, g, b, 255];
+            }
         }
         // Convert through u32 words: one load/store per pixel, which also
         // keeps the unoptimised (opt-level 0) build cheap.

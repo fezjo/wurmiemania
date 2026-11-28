@@ -34,6 +34,15 @@ library code, not game logic).
 | 0x8b9b5c | config save | ? | 02 | DONE |
 | 0x8b996c | keys.dat loader | ? | 02 | DONE |
 | 0x8baabc | HUD score update | 3397 | 10 | DONE |
+| 0x8ba298 | count alive worms | ? | 11 | DONE |
+| 0x8ba1d0 | count alive teams | ? | 11 | DONE |
+| 0x8ba7b0 | HUD game number | ? | 10 | DONE |
+| 0x8bb810 | HUD game time (rounded `now - round start`) | ? | 10 | DONE |
+| 0x8b9ca0 | player at score rank | ? | 10 | DONE |
+| 0x8b9fd8 | team at score rank | 503 | 10 | DONE |
+| 0x8bd684 | last alive worm (round winner) | ? | 11 | DONE |
+| 0x8bd6c4 | team of last alive worm | ? | 11 | DONE |
+| 0x8bf610 | random background grid | ? | 10 | DONE |
 | 0x8bbfe8 | HUD sprite creation | 4397 | 10 | DONE |
 | 0x8bbc60 | real-time clock digits | ? | 10 | DONE |
 | 0x8bd87c | fireballs | 1201 | 07 | DONE |

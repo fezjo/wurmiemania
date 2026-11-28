@@ -37,7 +37,7 @@
 //! matching `spawn_*`; the `*_active` queries implement the "already active"
 //! gates.
 
-use crate::sim::grid::{Grid, EMPTY, GRID_H};
+use crate::sim::grid::{Grid, EMPTY};
 use crate::sim::rng::DelphiRng;
 use crate::sim::worm::{Worm, BRANCH_COUNT};
 
@@ -720,26 +720,6 @@ impl Entities {
         });
     }
 
-    /// Convenience for the bonus: fire from `from` towards `to`.
-    pub fn spawn_bonus_fireball_towards(
-        &mut self,
-        owner: usize,
-        from_x: f64,
-        from_y: f64,
-        to_x: f64,
-        to_y: f64,
-    ) {
-        let dx = to_x - from_x;
-        let dy = to_y - from_y;
-        let len = (dx * dx + dy * dy).sqrt();
-        let (vx, vy) = if len > 0.0 {
-            (dx / len, dy / len)
-        } else {
-            (1.0, 0.0)
-        };
-        self.spawn_bonus_fireball(owner, from_x, from_y, vx, vy);
-    }
-
     /// Job 7 laser. `(x, y)` is the worm head in entity space. Returns `false`
     /// if this owner already has an active laser.
     pub fn spawn_laser(&mut self, owner: usize, x: f64, y: f64) -> bool {
@@ -859,30 +839,7 @@ impl Entities {
         });
     }
 
-    /// Bomb placed 100 px in front of a point, as the Bomb attack bonus does:
-    /// `(x, y) + 100 * (cos(angle), sin(angle))`.
-    pub fn spawn_bomb_ahead(&mut self, x: f64, y: f64, angle: f64) {
-        let a = angle.to_radians();
-        self.spawn_bomb(x + 100.0 * a.cos(), y + 100.0 * a.sin());
-    }
-
-    /// Digger-bonus digger owned by the collector `owner`: spawns at entity
-    /// x `-26` with `y = Random(408)`.
-    pub fn spawn_digger(&mut self, owner: usize, rng: &mut DelphiRng) {
-        let y = rng.range(GRID_H as u32) as f64;
-        self.diggers.push(Digger {
-            owner,
-            x: DIGGER_SPAWN_X,
-            y,
-            start_time: None,
-            frame: 0,
-            finished: false,
-        });
-        self.sounds
-            .push(SoundEvent::new(SOUND_DIGGER, DIGGER_SPAWN_X, y));
-    }
-
-    /// Digger at an explicit position (bonus spawn, tests).
+    /// Digger at an explicit position (bonus spawn).
     pub fn spawn_digger_at(&mut self, owner: usize, x: f64, y: f64) {
         self.diggers.push(Digger {
             owner,
@@ -894,18 +851,7 @@ impl Entities {
         });
     }
 
-    /// Xonix-bonus wall: spawns at x 0 with `y = Random(408)` (raw scanline).
-    pub fn spawn_xonix(&mut self, rng: &mut DelphiRng) {
-        let y = rng.range(GRID_H as u32) as f64;
-        self.xonixes.push(Xonix {
-            x: 0.0,
-            y,
-            finished: false,
-        });
-        self.sounds.push(SoundEvent::new(SOUND_XONIX, 0.0, y));
-    }
-
-    /// Xonix at an explicit position (bonus spawn, tests).
+    /// Xonix at an explicit position (bonus spawn).
     pub fn spawn_xonix_at(&mut self, x: f64, y: f64) {
         self.xonixes.push(Xonix {
             x,

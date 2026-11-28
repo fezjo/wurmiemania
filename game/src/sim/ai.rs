@@ -97,7 +97,7 @@ fn random_centi(rng: &mut DelphiRng, range: f64, scale: f64) -> f64 {
 // IQ0
 // ---------------------------------------------------------------------------
 
-/// The IQ0 part of `FUN_008a2354`, run once per slot at match start.
+/// The IQ0 part of `FUN_008a2354`, run for every slot at each round start.
 pub fn init_iq0_timers(worm: &mut Worm, now: f64, rng: &mut DelphiRng) {
     let ai = &mut worm.ai;
     ai.turn_start = now;
