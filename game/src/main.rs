@@ -67,6 +67,14 @@ async fn main() -> anyhow::Result<()> {
 
     let mut app = App::new(config_path)?;
 
+    // Debug hook: `WURMIEMANIA_SCREENSHOT=out.png` opens the setup screen,
+    // saves the logical 640x480 frame after a few frames, and exits.
+    let screenshot_path = std::env::var_os("WURMIEMANIA_SCREENSHOT").map(std::path::PathBuf::from);
+    if screenshot_path.is_some() {
+        app.debug_open_setup();
+    }
+    let mut frame_no = 0u32;
+
     loop {
         app.tick();
         if app.should_quit() {
@@ -97,6 +105,20 @@ async fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
         );
+
+        frame_no += 1;
+        if let Some(path) = &screenshot_path {
+            if frame_no == 8 {
+                let data = target.texture.get_texture_data();
+                // Render-target textures come back vertically flipped.
+                let (w, h) = (data.width as u32, data.height as u32);
+                let mut img = image::RgbaImage::from_raw(w, h, data.bytes)
+                    .ok_or_else(|| anyhow::anyhow!("unexpected screenshot buffer size"))?;
+                image::imageops::flip_vertical_in_place(&mut img);
+                img.save(path)?;
+                break;
+            }
+        }
 
         next_frame().await;
     }

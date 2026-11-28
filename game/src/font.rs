@@ -18,6 +18,7 @@
 //!   bounding box; advances are estimated from that box because the original
 //!   per-glyph advance table was not shipped.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use anyhow::{bail, Context, Result};
@@ -30,6 +31,8 @@ use crate::assets::{
     texture_from_entry, texture_from_png_bytes, white_texture_from_entry, AssetManifest, Sprite,
 };
 use crate::config;
+use crate::cooper::{CooperRenderer, LABEL_SIZE_PX};
+use crate::label_text::LABELS;
 
 const SPACE_ADVANCE: f32 = 9.0;
 const LINE_HEIGHT: f32 = 32.0;
@@ -49,7 +52,39 @@ struct Glyph {
 pub struct Font {
     glyphs: HashMap<char, Glyph>,
     labels: HashMap<String, Sprite>,
+    /// Runtime Cooper Black rasteriser; `None` when `assets/fonts/COOPBL.ttf`
+    /// is not installed (see [`crate::cooper`]).
+    dynamic: Option<CooperRenderer>,
+    /// When true (and the font file is present) *all* text, including the
+    /// shipped pre-rendered labels, is drawn with the dynamic rasteriser.
+    /// See [`dynamic_font_enabled`].
+    dynamic_all: bool,
+    /// Label stem -> (text, ink colour) for re-rendering shipped labels.
+    label_text: HashMap<&'static str, (&'static str, [f32; 3])>,
+    /// Rendered dynamic strings: text -> (white ink + shadow texture, advance).
+    dynamic_cache: RefCell<HashMap<(String, bool), (Texture2D, f32)>>,
 }
+
+/// Default for routing **all** text through the dynamic Cooper Black
+/// rasteriser. Override at runtime with `WURMIEMANIA_DYNAMIC_FONT=0|1`
+/// (also `false|true|off|on`). Has no effect without `assets/fonts/COOPBL.ttf`.
+pub const DYNAMIC_FONT_DEFAULT: bool = true;
+
+/// Resolve the dynamic-font toggle from [`DYNAMIC_FONT_DEFAULT`] and the
+/// `WURMIEMANIA_DYNAMIC_FONT` environment variable.
+pub fn dynamic_font_enabled() -> bool {
+    match std::env::var("WURMIEMANIA_DYNAMIC_FONT") {
+        Ok(v) => match v.trim().to_ascii_lowercase().as_str() {
+            "0" | "false" | "off" | "no" => false,
+            "1" | "true" | "on" | "yes" => true,
+            _ => DYNAMIC_FONT_DEFAULT,
+        },
+        Err(_) => DYNAMIC_FONT_DEFAULT,
+    }
+}
+
+/// Upper bound on cached dynamic strings before the cache is flushed.
+const DYNAMIC_CACHE_LIMIT: usize = 512;
 
 impl Font {
     /// Load all glyphs and labels from the prepared item PNGs.
@@ -113,7 +148,149 @@ impl Font {
             bail!("no glyph textures found in the asset manifest");
         }
 
-        Ok(Self { glyphs, labels })
+        let dynamic = CooperRenderer::load(&root);
+        let dynamic_all = dynamic.is_some() && dynamic_font_enabled();
+        let label_text = LABELS
+            .iter()
+            .map(|(stem, text, c)| {
+                (
+                    *stem,
+                    (*text, [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0]),
+                )
+            })
+            .collect();
+        Ok(Self {
+            glyphs,
+            labels,
+            dynamic,
+            dynamic_all,
+            label_text,
+            dynamic_cache: RefCell::new(HashMap::new()),
+        })
+    }
+
+    /// True when every piece of text is drawn dynamically (toggle + font).
+    pub fn dynamic_all(&self) -> bool {
+        self.dynamic_all
+    }
+
+    /// Draw a shipped label *by stem* (`"bonus"`, `"5c"`, ...) with the
+    /// dynamic rasteriser, using the label's own text and ink colour times
+    /// `color`, like the original sprite tint. Returns false when the toggle
+    /// is off or the stem has no text (pictures, swatches).
+    pub fn draw_named_dynamic(&self, name: &str, x: f32, y: f32, scale: f32, color: Color) -> bool {
+        if !self.dynamic_all {
+            return false;
+        }
+        let Some((text, ink)) = self.label_text.get(name) else {
+            return false;
+        };
+        let tint = Color::new(color.r * ink[0], color.g * ink[1], color.b * ink[2], color.a);
+        // `Nc` (cyan team digits) sit on the normal baseline; other digit
+        // labels (white `1`..`12`, `50b`...) are raised.
+        let raise = text.chars().all(|c| c.is_ascii_digit()) && !name.ends_with('c');
+        self.draw_dynamic_opts(text, x, y, scale, tint, raise).is_some()
+    }
+
+    /// Composed-text replacement used by the `draw_text*` family when the
+    /// dynamic font is on: uppercase, one line per `\n`. `cyan` tints like
+    /// the original cyan glyph sprites (non-white variants).
+    fn draw_composed_dynamic(&self, text: &str, x: f32, y: f32, scale: f32, color: Color, cyan: bool) -> f32 {
+        let tint = if cyan {
+            Color::new(color.r * 0.0, color.g, color.b, color.a)
+        } else {
+            color
+        };
+        let mut widest = 0.0_f32;
+        for (i, line) in text.split('\n').enumerate() {
+            let w = self
+                .draw_dynamic(&line.to_uppercase(), x, y + LINE_HEIGHT * scale * i as f32, scale, tint)
+                .unwrap_or(0.0);
+            widest = widest.max(w);
+        }
+        widest
+    }
+
+    /// True when arbitrary text can be rendered in the shipped-label style.
+    pub fn has_dynamic(&self) -> bool {
+        self.dynamic_all
+    }
+
+    /// Advance width of `text` in the dynamic Cooper Black style (logical
+    /// pixels at `scale`); `None` without the font file.
+    pub fn measure_dynamic(&self, text: &str, scale: f32) -> Option<f32> {
+        let r = self.dynamic.as_ref().filter(|_| self.dynamic_all)?;
+        Some(r.measure(text, LABEL_SIZE_PX) * scale)
+    }
+
+    /// Draw arbitrary text like a shipped `*_sa` label (Cooper Black, soft
+    /// shadow). `x`/`y` are the top-left of the label box, the same
+    /// convention as [`Font::draw_label`]; `color` tints the ink and the
+    /// shadow stays black. Always rasterised at the shipped 18 px and then
+    /// scaled with linear filtering, exactly like the pre-rendered labels
+    /// (which the setup screen draws at 1.1x), so both look equally soft.
+    /// Returns the advance width, or `None` when the font file is missing
+    /// (caller should fall back to composed glyphs).
+    pub fn draw_dynamic(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) -> Option<f32> {
+        let raise = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+        self.draw_dynamic_opts(text, x, y, scale, color, raise)
+    }
+
+    /// [`Font::draw_dynamic`] with explicit digit raise (see
+    /// [`CooperRenderer::render_opts`]).
+    pub fn draw_dynamic_opts(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+        raise_digits: bool,
+    ) -> Option<f32> {
+        let renderer = self.dynamic.as_ref().filter(|_| self.dynamic_all)?;
+        if text.is_empty() {
+            return Some(0.0);
+        }
+                let mut cache = self.dynamic_cache.borrow_mut();
+        if cache.len() >= DYNAMIC_CACHE_LIMIT {
+            cache.clear();
+        }
+        let key = (text.to_string(), raise_digits);
+        let (texture, advance) = cache.entry(key).or_insert_with(|| {
+            let lab = renderer.render_opts(text, LABEL_SIZE_PX, [255, 255, 255], raise_digits);
+            let texture = Texture2D::from_rgba8(lab.width as u16, lab.height as u16, &lab.rgba);
+            texture.set_filter(FilterMode::Linear);
+            (texture, lab.advance)
+        });
+        let size = texture.size();
+        macroquad::prelude::draw_texture_ex(
+            texture,
+            x,
+            y,
+            color,
+            DrawTextureParams {
+                dest_size: Some(size * scale),
+                ..Default::default()
+            },
+        );
+        Some(*advance * scale)
+    }
+
+    /// Dynamic Cooper text when available, else the composed-glyph
+    /// [`Font::draw_text`]. Single-line only (`\n` uses the fallback).
+    pub fn draw_text_dyn(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) -> f32 {
+        if !text.contains('\n') {
+            if let Some(w) = self.draw_dynamic(text, x, y, scale, color) {
+                return w;
+            }
+        }
+        self.draw_text(text, x, y, scale, color)
+    }
+
+    /// Matching measure for [`Font::draw_text_dyn`].
+    pub fn measure_text_dyn(&self, text: &str, scale: f32) -> f32 {
+        self.measure_dynamic(text, scale)
+            .unwrap_or_else(|| self.measure_text(text, scale))
     }
 
     pub fn glyph_count(&self) -> usize {
@@ -216,6 +393,9 @@ impl Font {
         white: bool,
         color: Color,
     ) -> f32 {
+        if self.dynamic_all {
+            return self.draw_composed_dynamic(text, x, y, scale, color, !white);
+        }
         let start_x = x;
         let mut pen = x;
         let mut line_y = y;
@@ -288,6 +468,9 @@ impl Font {
 
     /// Advance width of composed text with the same horizontal condense.
     pub fn measure_text_condensed(&self, text: &str, scale: f32, x_scale: f32) -> f32 {
+        if self.dynamic_all {
+            return self.measure_dynamic(&text.to_uppercase(), scale).unwrap_or(0.0);
+        }
         let mut width = 0.0_f32;
         for raw in text.chars() {
             if raw == ' ' {
@@ -303,6 +486,9 @@ impl Font {
     }
 
     pub fn measure_text(&self, text: &str, scale: f32) -> f32 {
+        if self.dynamic_all {
+            return self.measure_dynamic(&text.to_uppercase(), scale).unwrap_or(0.0);
+        }
         let mut width = 0.0_f32;
         for raw in text.chars() {
             if raw == ' ' {

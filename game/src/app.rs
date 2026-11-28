@@ -99,6 +99,12 @@ pub struct App {
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
 
 impl App {
+    /// Jump straight to the setup screen (used by the screenshot hook in
+    /// `main.rs`; see `WURMIEMANIA_SCREENSHOT`).
+    pub fn debug_open_setup(&mut self) {
+        self.screen = Screen::Setup;
+    }
+
     pub fn new(config_path: Option<std::path::PathBuf>) -> Result<Self> {
         if !config::assets_prepared() {
             anyhow::bail!(
@@ -748,7 +754,7 @@ impl App {
                         KeySlot::Right => "RIGHT KEY",
                         KeySlot::Fire => "FIRE KEY",
                     };
-                    self.font.draw_text(
+                    self.font.draw_text_dyn(
                         &format!("PLAYER {}: PRESS A KEY FOR {}", i + 1, text),
                         140.0,
                         220.0,
@@ -1053,16 +1059,16 @@ impl App {
         let line1 = "PRESS ESC AGAIN TO ABORT THE MATCH";
         let line2 = "ANY OTHER KEY OR CLICK CONTINUES";
         let scale = 0.75;
-        let w1 = self.font.measure_text(line1, scale);
-        let w2 = self.font.measure_text(line2, scale);
-        self.font.draw_text(
+        let w1 = self.font.measure_text_dyn(line1, scale);
+        let w2 = self.font.measure_text_dyn(line2, scale);
+        self.font.draw_text_dyn(
             line1,
             (frame.w - w1) * 0.5,
             208.0,
             scale,
             ui::YELLOW,
         );
-        self.font.draw_text(
+        self.font.draw_text_dyn(
             line2,
             (frame.w - w2) * 0.5,
             232.0,

@@ -130,6 +130,13 @@ pub fn label(
     scale: f32,
     color: Color,
 ) -> bool {
+    // Dynamic-font mode: re-render the shipped label from its text.
+    // Single-character labels (player numbers, single keys) were drawn from
+    // glyph sprites at GLYPH_LABEL_SCALE (0.85). In dynamic mode they keep the
+    // full label scale, which reads larger and was preferred on screen.
+    if font.draw_named_dynamic(name, x, y, scale, color) {
+        return true;
+    }
     // Single-character labels are also indexed as glyph textures by `Font`.
     // Drawing the padded 32-pixel glyph canvas at the `menu_items.dat` box
     // would shrink and offset the digit, so compose it through the glyph
@@ -208,6 +215,18 @@ pub fn label(
     // the old `scale * 0.7` made numbers without a prepared label (`13`, `14`,
     // volume `20`..`100`) visibly smaller, while raw advances made their gaps
     // wider than `1`..`12` / pre-rendered `50`.
+    // The original key-name glyphs are uppercase and cyan; keep both.
+    let upper = name.to_uppercase();
+    // Digit-only strings (player numbers 13/14, volume values) follow the
+    // caller's colour: the pre-rendered `1`..`12` are white, not cyan.
+    let tint = if name.chars().all(|c| c.is_ascii_digit()) {
+        color
+    } else {
+        Color::new(color.r * CYAN.r, color.g * CYAN.g, color.b * CYAN.b, color.a)
+    };
+    if font.draw_dynamic(&upper, x, y, scale, tint).is_some() {
+        return true;
+    }
     font.draw_text_condensed(name, x, y, scale, COMPOSED_X_SCALE, color);
     true
 }
@@ -325,7 +344,8 @@ pub fn label_scaled_from_centre(
         // Key names and a few composed strings have no `menu_items.dat`
         // entry; measure the condensed bitmap font so the centre is correct.
         (
-            font.measure_text_condensed(name, 1.0, COMPOSED_X_SCALE)
+            font.measure_dynamic(&name.to_uppercase(), 1.0)
+                .unwrap_or_else(|| font.measure_text_condensed(name, 1.0, COMPOSED_X_SCALE))
                 .max(8.0),
             16.0,
         )
@@ -465,9 +485,9 @@ impl MainMenu {
         } else {
             marquee
         };
-        let width = font.measure_text(text, 0.5);
+        let width = font.measure_text_dyn(text, 0.5);
         let x = 640.0 - (time as f32 * 100.0) % (width + 640.0);
-        font.draw_text(text, x, 390.0, 0.5, CYAN);
+        font.draw_text_dyn(text, x, 390.0, 0.5, CYAN);
     }
 }
 
@@ -870,7 +890,8 @@ impl SetupScreen {
             "volume",
             VOLUME_LABEL_X,
             VOLUME_Y,
-            1.0,
+            // Same 1.1x base scale as the neighbouring setup labels.
+            1.1,
             MENU_COLOR,
         );
         let volume_text = if settings.volume == 0 {

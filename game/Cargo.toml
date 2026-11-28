@@ -29,6 +29,7 @@ rodio = { version = "0.20", optional = true, default-features = false, features 
     "symphonia-mp3",
 ] }
 openmpt = { version = "0.3", optional = true }
+ab_glyph = "0.2.32"
 
 [features]
 # Audio and original tracker music are on by default. Disable with
