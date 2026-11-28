@@ -19,6 +19,7 @@ use crate::dat::DatBundle;
 use crate::font::Font;
 use crate::keymap;
 use crate::music::MusicEngine;
+use crate::previews::PreviewAssets;
 use crate::render::GameView;
 use crate::sim::settings::{self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
@@ -59,6 +60,7 @@ pub struct App {
     config_path: std::path::PathBuf,
     game: Game,
     view: GameView,
+    previews: PreviewAssets,
     flame_texture: Texture2D,
     menu: MainMenu,
     setup: SetupScreen,
@@ -124,6 +126,7 @@ impl App {
         let settings = settings::load_user_or_shipped_with(Some(&config_path));
         let game = Game::new(settings);
         let view = GameView::new();
+        let previews = PreviewAssets::load().context("loading ability previews")?;
         let flame_texture = make_flame_texture();
 
         let audio_requested = std::env::var("WURMIEMANIA_AUDIO")
@@ -156,6 +159,7 @@ impl App {
             config_path,
             game,
             view,
+            previews,
             flame_texture,
             menu: MainMenu::new(),
             setup: SetupScreen::new(),
@@ -746,6 +750,7 @@ impl App {
                         &self.settings,
                         (self.mouse_x, self.mouse_y),
                         &self.modal_anim,
+                        &self.previews,
                     );
                 }
                 if let Some((i, slot)) = self.rebind {

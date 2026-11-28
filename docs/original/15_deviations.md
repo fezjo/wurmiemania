@@ -23,6 +23,7 @@ bug or a guess.
 | Player numbers 13/14 | no such labels (12-player original) | composed, horizontally condensed, and height-normalized to the 15-px pre-rendered two-digit labels | Keeps the 14-player extension visually consistent with `1`..`12`. |
 | Ability menu order | original order (Traveller first) | Killer, Shooter, Laser Shooter, Infernal, Rocket Launcher, Atomic Bomber, Repeller, Reverser, Warper, Traveller, Teleporter, Speeder, Stopper, Pauser, Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector, Random | User-requested grouping by role; job ids/cfg encoding are unchanged. |
 | OEM key codes | `keys.dat` uses ASCII codes for punctuation, so `.`/`Del`, `` ` ``/Numpad0, `'`/Right and `,`/PrintScreen collide | Windows `VK_OEM_*` codes (`190`, `192`, `222`, `188`, ...) and port fallback names | Makes each physical key bindable and displayable; the original's first-match lookup mislabels period as DEL. |
+| Ability preview | the job popup only lists names | a port-only 182×188 preview pane left of the popup with the web-site screenshot, or `NO PREVIEW` where the site has no art | User feature request; the screenshots are embedded in the binary. It does not affect the picker geometry or hit testing. |
 
 ## Decisions still to make
 

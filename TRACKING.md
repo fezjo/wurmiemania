@@ -29,6 +29,9 @@ sections below.
   `03_ui_shell_and_menu.md` it is *not* a hover item (`+0x30 = 0`).
 - [?] Start-position selector draws its 64×64 `*_pic` diagram at `(464,298)`
   while a row is hovered (`ui.rs`).
+- [?] Job picker draws a port-only ability preview pane to the left of the
+  popup, using the mirrored web-site screenshots; `NO PREVIEW` for jobs the
+  site does not illustrate.
 - [?] Volume control is `0..100` and persisted; the label font itself is being
   handled by the other agent.
 - [?] Speech/sounds/music hit boxes now cover the drawn label and value.
@@ -387,9 +390,17 @@ Comparison sources:
     the right side of the starting-position panel (panel at 206,341,260×128).
   - The previous agent changed it to follow hover, but this is not
     user-verified. Treat as open until compared with the original.
-- [ ] **Ability/job selection should show a preview of what the ability does.**
+- [?] **Ability/job selection shows a preview of what the ability does.**
   - User request: when the job/ability picker is open, show a representative
     preview image, not just the ability name.
+  - 2026-11-28: implemented as a port-only 182×188 pane immediately left of
+    the job popup (`JOB_PREVIEW_X=246`). It follows the highlighted row (or
+    the player's current job when nothing is hovered), letterboxes the image,
+    captions it with the job name, and shows `NO PREVIEW` for the six jobs the
+    web site does not illustrate. The 15 PNGs are embedded from
+    `site/www.michalfarkas.net/wurmiemania/pics` under
+    `game/assets/custom/previews/`, so a release binary does not need the web
+    mirror. Awaiting the user's visual approval.
   - The mirrored Web site already contains images for the documented abilities
     in `site/www.michalfarkas.net/wurmiemania/pics/`:
     `walker.png` (traveller), `killer.png`, `laser.png`, `multiplier.png`,

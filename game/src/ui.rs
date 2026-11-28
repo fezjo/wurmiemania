@@ -14,6 +14,7 @@ use macroquad::prelude::{
 use crate::assets::Assets;
 use crate::dat::DatBundle;
 use crate::font::Font;
+use crate::previews::PreviewAssets;
 use crate::sim::settings::{
     Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, SPEED_OPTIONS,
 };
@@ -254,6 +255,69 @@ pub fn label_centered(
     } else {
         label(font, sizes, name, cx, cy, scale, color)
     }
+}
+
+/// Port-only ability preview pane. The image is letterboxed inside the frame
+/// and the job name is drawn beneath it. Jobs without a mirrored web-site
+/// screenshot use a neutral "NO PREVIEW" panel.
+fn draw_job_preview(
+    font: &Font,
+    sizes: &LabelSizes,
+    previews: &PreviewAssets,
+    job: Job,
+) {
+    let (x, y, w, h) = (
+        JOB_PREVIEW_X,
+        JOB_PREVIEW_Y,
+        JOB_PREVIEW_W,
+        JOB_PREVIEW_H,
+    );
+    draw_rectangle(x, y, w, h, MODAL_BG);
+    let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
+    draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
+    draw_rectangle(fx, fy + fh - 1.0, fw, 1.0, MODAL_BORDER);
+    draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
+    draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
+
+    // Leave room for the caption along the bottom.
+    let area = (x + 5.0, y + 5.0, w - 10.0, h - 26.0);
+    match previews.get(job) {
+        Some(texture) => {
+            let (iw, ih) = (texture.width(), texture.height());
+            let scale = (area.2 / iw).min(area.3 / ih);
+            let (dw, dh) = (iw * scale, ih * scale);
+            draw_texture_ex(
+                texture,
+                area.0 + (area.2 - dw) * 0.5,
+                area.1 + (area.3 - dh) * 0.5,
+                WHITE,
+                DrawTextureParams {
+                    dest_size: Some(Vec2::new(dw, dh)),
+                    ..Default::default()
+                },
+            );
+        }
+        None => {
+            let text = "NO PREVIEW";
+            let tw = font.measure_text(text, 0.5);
+            font.draw_text(
+                text,
+                area.0 + (area.2 - tw) * 0.5,
+                area.1 + area.3 * 0.5 - 8.0,
+                0.5,
+                CYAN,
+            );
+        }
+    }
+    label_centered(
+        font,
+        sizes,
+        job.label(),
+        x + w * 0.5,
+        y + h - 12.0,
+        0.9,
+        MENU_COLOR,
+    );
 }
 
 pub fn item_rect(
@@ -1121,6 +1185,11 @@ const PLAYER_TYPE_ROW_W: f32 = 90.0;
 const JOB_PANEL_X: f32 = 440.0;
 const JOB_PANEL_W: f32 = 188.0;
 const JOB_PANEL_H: f32 = 368.0;
+/// Port-only ability preview pane, immediately left of the job popup.
+const JOB_PREVIEW_X: f32 = 246.0;
+const JOB_PREVIEW_Y: f32 = 8.0;
+const JOB_PREVIEW_W: f32 = 182.0;
+const JOB_PREVIEW_H: f32 = 188.0;
 const JOB_CHOICE_X: f32 = 456.0;
 /// First row is 16 px below the panel top (`008a4a04:180-249`).
 const JOB_CHOICE_TOP: f32 = 16.0;
@@ -1483,9 +1552,10 @@ impl Modal {
         &self,
         font: &Font,
         sizes: &LabelSizes,
-        _settings: &Settings,
+        settings: &Settings,
         mouse: (f32, f32),
         hover: &HoverState<ModalChoice>,
+        previews: &PreviewAssets,
     ) {
         let (px, py, pw, ph) = self.panel_rect();
         draw_rectangle(px, py, pw, ph, MODAL_BG);
@@ -1556,6 +1626,24 @@ impl Modal {
                         color,
                     );
                 }
+
+                // Port-only ability preview: the highlighted job, or the
+                // player's current job while no row is hovered.
+                let preview_job = match hovered_choice {
+                    Some(ModalChoice::Job(_, job)) => job,
+                    _ => match target {
+                        ModalTarget::Player(index) => {
+                            settings.players[index.min(MAX_PLAYERS - 1)].job()
+                        }
+                        ModalTarget::All => settings
+                            .players
+                            .iter()
+                            .find(|player| player.kind.is_active())
+                            .map(|player| player.job())
+                            .unwrap_or(Job::Random),
+                    },
+                };
+                draw_job_preview(font, sizes, previews, preview_job);
             }
             Self::Rebind { .. } => {
                 label(
@@ -1657,8 +1745,9 @@ pub fn draw_modal(
     settings: &Settings,
     mouse: (f32, f32),
     hover: &HoverState<ModalChoice>,
+    previews: &PreviewAssets,
 ) {
-    modal.draw_modal(font, sizes, settings, mouse, hover);
+    modal.draw_modal(font, sizes, settings, mouse, hover, previews);
 }
 
 pub fn modal_hit(modal: &Modal, mx: f32, my: f32) -> Option<ModalChoice> {
