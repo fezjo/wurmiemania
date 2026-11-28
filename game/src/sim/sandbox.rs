@@ -323,6 +323,41 @@ mod tests {
         assert!(g.worms.iter().take(SANDBOX_WORMS).all(|w| w.alive));
     }
 
+    /// Park the controlled worm at the right edge heading out, as a Warper.
+    fn edge_warper(fire: bool) -> (Game, InputSnapshot) {
+        let mut g = game();
+        g.worms[0].job = Job::Warper;
+        g.worms[0].x = 600.0;
+        g.worms[0].y = 200.0;
+        g.worms[0].prev_x = 600.0;
+        g.worms[0].prev_y = 200.0;
+        g.worms[0].heading = 0.0;
+        let mut input = InputSnapshot::default();
+        input.keys[g.settings.players[0].key_fire as usize] = fire;
+        (g, input)
+    }
+
+    #[test]
+    fn the_field_has_walls_that_kill() {
+        let (mut g, input) = edge_warper(false);
+        for _ in 0..30 {
+            g.update(1.0 / 60.0, &input);
+        }
+        assert!(!g.worms[0].alive, "worm should die at the wall");
+    }
+
+    #[test]
+    fn warper_wraps_the_edge_only_while_holding_fire() {
+        let (mut g, input) = edge_warper(true);
+        let mut wrapped = false;
+        for _ in 0..30 {
+            g.update(1.0 / 60.0, &input);
+            wrapped |= g.worms[0].x < 100.0;
+        }
+        assert!(g.worms[0].alive, "warper holding fire must survive");
+        assert!(wrapped, "warper never re-entered on the left side");
+    }
+
     #[test]
     fn job_cycles_and_wraps() {
         let mut g = game();
