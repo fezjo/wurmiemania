@@ -24,6 +24,7 @@ bug or a guess.
 | Ability menu order | original order (Traveller first) | Killer, Shooter, Laser Shooter, Infernal, Rocket Launcher, Atomic Bomber, Repeller, Reverser, Warper, Traveller, Teleporter, Speeder, Stopper, Pauser, Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector, Random | User-requested grouping by role; job ids/cfg encoding are unchanged. |
 | OEM key codes | `keys.dat` uses ASCII codes for punctuation, so `.`/`Del`, `` ` ``/Numpad0, `'`/Right and `,`/PrintScreen collide | Windows `VK_OEM_*` codes (`190`, `192`, `222`, `188`, ...) and port fallback names | Makes each physical key bindable and displayable; the original's first-match lookup mislabels period as DEL. |
 | Ability preview | the job popup only lists names | a port-only 182×188 preview pane left of the popup with the web-site screenshot, or `NO PREVIEW` where the site has no art | User feature request; the screenshots are embedded in the binary. It does not affect the picker geometry or hit testing. |
+| Per-keyboard input | one merged DirectInput keyboard; key events have no device id | Setup `Keyboards: SINGLE/MULTI`, Linux `evdev` device state, per-player device fingerprints, colour-coded list/squares | User request: two players must be able to use the same keys on different keyboards. The default is SINGLE, so parity behaviour is unchanged. Needs `/dev/input` read access; falls back to merged input without it. Fingerprints live in the player record's reserved bytes, so the cfg size is unchanged. |
 
 ## Decisions still to make
 
@@ -33,6 +34,5 @@ bug or a guess.
 | Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
 | Network menu entries | absent | unreachable in v1.6; keep absent. |
 | Multiplayer joystick input | absent | original DXInput joystick support is not ported. |
-| Per-keyboard USB input | not implemented; macroquad/miniquad key events have no device id | user requested per-keyboard colour-coded binding. Deferred: needs an `evdev` backend (read access to `/dev/input`) or XInput2 (uncertain under Wayland). |
 | Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |
 | Atomic AI alarm | `+0xf80` is set only on the launch frame | `atomic_armed` stays true while the atomic entity is alive | only the simplified AI consumes it; recorded here so it is not mistaken for parity. |

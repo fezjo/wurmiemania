@@ -218,6 +218,23 @@ impl PlayerSetup {
         Job::from_code(self.job)
     }
 
+    /// Stable fingerprint of the physical keyboard this player's keys were
+    /// rebound on. `0` means "any keyboard" / the legacy merged input.
+    /// Stored in the first four reserved cfg bytes, so the record size is
+    /// unchanged.
+    pub fn keyboard_id(&self) -> u32 {
+        u32::from_le_bytes([
+            self.reserved[0],
+            self.reserved[1],
+            self.reserved[2],
+            self.reserved[3],
+        ])
+    }
+
+    pub fn set_keyboard_id(&mut self, id: u32) {
+        self.reserved[..4].copy_from_slice(&id.to_le_bytes());
+    }
+
     fn decode(record: &[u8]) -> Self {
         Self {
             kind: PlayerKind::from_u8(record[0]),
@@ -265,7 +282,11 @@ pub struct Settings {
     /// padding byte (`g[17]`, shipped value `0x20` = 32%), so the 164-byte
     /// format is unchanged. 0 means silent.
     pub volume: u8,
-    pub padding: [u8; 2],
+    /// Per-physical-keyboard input (Linux evdev). Stored in padding byte
+    /// `g[18]`; a value other than `1` keeps the legacy merged input.
+    pub per_keyboard: bool,
+    /// Remaining original padding byte (`g[19]`).
+    pub padding_tail: u8,
 }
 
 impl Default for Settings {
@@ -307,7 +328,8 @@ impl Default for Settings {
             music: true,
             stereo_swap: false,
             volume: 0x20,
-            padding: [0x20, 0x20],
+            per_keyboard: false,
+            padding_tail: 0x20,
         }
     }
 }
@@ -356,7 +378,10 @@ impl Settings {
             music: g[15] != 0,
             stereo_swap: g[16] != 0,
             volume: g[17].min(100),
-            padding: [g[18], g[19]],
+            // The shipped file has arbitrary padding (0x20) here. Only the
+            // explicit value 1 enables the port-only per-keyboard mode.
+            per_keyboard: g[18] == 1,
+            padding_tail: g[19],
         })
     }
 
@@ -385,7 +410,8 @@ impl Settings {
         g[15] = self.music as u8;
         g[16] = self.stereo_swap as u8;
         g[17] = self.volume.min(100);
-        g[18..20].copy_from_slice(&self.padding);
+        g[18] = self.per_keyboard as u8;
+        g[19] = self.padding_tail;
         out
     }
 
@@ -526,6 +552,27 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.active_count(), 2);
         assert_eq!(settings.active_team_count(), 1);
+    }
+
+    #[test]
+    fn per_keyboard_flag_and_device_ids_round_trip() {
+        let mut settings = Settings::default();
+        assert!(!settings.per_keyboard, "shipped padding must not enable it");
+        settings.per_keyboard = true;
+        settings.players[0].set_keyboard_id(0xdead_beef);
+        settings.players[1].set_keyboard_id(0x0000_1234);
+
+        let encoded = settings.encode();
+        assert_eq!(encoded[GLOBAL_OFFSET + 18], 1);
+        assert_eq!(
+            &encoded[2..6],
+            &0xdead_beef_u32.to_le_bytes(),
+            "device id lives in the player record's reserved bytes"
+        );
+        let decoded = Settings::decode(&encoded).unwrap();
+        assert_eq!(decoded, settings);
+        assert_eq!(decoded.players[0].keyboard_id(), 0xdead_beef);
+        assert_eq!(decoded.players[1].keyboard_id(), 0x0000_1234);
     }
 
     #[test]

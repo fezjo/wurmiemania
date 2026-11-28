@@ -32,8 +32,16 @@ A second pass fixed these from `docs/original/06_jobs.md` / `05_playfield_and_wo
   the first menu frame), hover-triggered `s_neplayers`/`s_neteams` warnings
   with the red `select_more_*` label, and `crowd.mp3` 4 s after match over
   (0.1 s when Speech is off). All await an audible check.
+- **Ability preview:** port-only job-picker pane with embedded web-site
+  screenshots; left of the popup, follows the hovered job, `NO PREVIEW` for
+  jobs without site art.
+- **Per-keyboard input:** Linux `evdev` backend plus Setup
+  `Keyboards: SINGLE/MULTI`, colour-coded device list and rebinding that
+  records the fingerprint in the cfg's reserved bytes. Needs `/dev/input`
+  access; without it, merged input and a Setup status message. Unit-tested;
+  a real two-keyboard test is still needed.
 
-Tests: **126 pass**. Live-verified with private Xvfb: 12 mana bars and the
+Tests: **144 pass**. Live-verified with private Xvfb: 12 mana bars and the
 12-player round, round-over/main-menu/exit behaviour, hover growth from the
 centre, and a 12-player round after the frame-order change. Nothing here is
 user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
@@ -106,7 +114,7 @@ as the `volume` label; `prepare_assets` does not touch `game/assets/custom/`.
 
 ### Build / test
 
-- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **126 passed**
+- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **144 passed**
 - `WURMIEMANIA_AUDIO=0 cargo build --bin wurmiemania` → clean
 - No user processes were touched. Use only PIDs you start.
 
@@ -434,7 +442,7 @@ DISPLAY=:98 import -window root /tmp/shot.png
 
 ## Build / test status
 
-- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **126 passed**
+- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **144 passed**
 - `WURMIEMANIA_AUDIO=0 cargo build --bin wurmiemania` → succeeds
 - Passing tests are not evidence for the visual complaints.
 

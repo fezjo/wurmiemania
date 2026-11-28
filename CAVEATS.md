@@ -238,6 +238,16 @@ location (or `WURMIEMANIA_CFG`).
 
 Default build has no audio dependencies.
 
+### 4.4 Per-keyboard input needs `/dev/input` access — **Environment**
+
+The port-only `Keyboards: MULTI` mode reads Linux `evdev` nodes directly, so
+the process must be able to open `/dev/input/event*`. On most distributions
+that means membership in the `input` group (or a udev rule for the seat user).
+
+Without permission the Setup hover list says `No access: add user to the
+'input' group` and the game keeps the original merged keyboard input. The
+game never fails to start. Set `WURMIEMANIA_EVDEV=0` to disable the backend.
+
 ---
 
 ## 5. Verification caveats
@@ -253,12 +263,13 @@ did not reach the macroquad window. Therefore:
 - the round-advance “press fire” flow is unit-tested and code-reviewed but
   needs one real-desktop play test.
 
-### 5.2 89 unit tests, but not a frame-exact oracle — **Verification**
+### 5.2 Unit tests and a seeded replay, but not a frame-exact oracle — **Verification**
 
 The tests cover settings round-trips, RNG, grid/physics, jobs, bonuses,
-entities, AI plans, modal hit boxes and match flow. They do not prove the port
-is bit-identical to the original; that would require a frame-by-frame oracle
-and a deterministic seed.
+entities, AI plans, modal hit boxes, match flow, per-keyboard routing and a
+fixed seeded replay. They do not prove the port is bit-identical to the
+original; that would require a frame-by-frame oracle and the original's exact
+startup seed.
 
 ---
 
@@ -267,8 +278,8 @@ and a deterministic seed.
 The port is a complete, playable implementation of WurmieMania’s rules and
 assets. It is closest to the original in movement, trails, jobs, bonuses,
 projectiles, menus and round flow. The largest remaining cosmetic gaps are the
-true 3D worm mesh, the exact GLScene camera/particle effects, and the live
-ability preview images; the largest verification gap is a human-driven
-multi-round test. The AI is faithful to the original’s *design* but still weak
+true 3D worm mesh and the exact GLScene camera/particle effects; the largest
+verification gap is a human-driven multi-round test. The AI is faithful to the
+original’s *design* but still weak
 in practice, which is why the stronger-bot work is tracked separately in
 `TASKS.md`.

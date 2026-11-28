@@ -20,21 +20,66 @@ use crate::sim::settings::Job;
 /// movement/defensive jobs that are missing here; the picker shows a neutral
 /// fallback for those.
 const PREVIEWS: &[(Job, &[u8])] = &[
-    (Job::Traveller, include_bytes!("../assets/custom/previews/walker.png")),
-    (Job::Killer, include_bytes!("../assets/custom/previews/killer.png")),
-    (Job::LaserShooter, include_bytes!("../assets/custom/previews/laser.png")),
-    (Job::Infernal, include_bytes!("../assets/custom/previews/infernal.png")),
-    (Job::RocketLauncher, include_bytes!("../assets/custom/previews/rocket.png")),
-    (Job::AtomicBomber, include_bytes!("../assets/custom/previews/atomic.png")),
-    (Job::Repeller, include_bytes!("../assets/custom/previews/repeller.png")),
-    (Job::Teleporter, include_bytes!("../assets/custom/previews/teleporter.png")),
-    (Job::VirusInfester, include_bytes!("../assets/custom/previews/virus.png")),
-    (Job::VirusController, include_bytes!("../assets/custom/previews/viruses2.png")),
-    (Job::Multiplier, include_bytes!("../assets/custom/previews/multiplier.png")),
-    (Job::Reproducer, include_bytes!("../assets/custom/previews/reproducer.png")),
-    (Job::Erector, include_bytes!("../assets/custom/previews/erector.png")),
-    (Job::Shooter, include_bytes!("../assets/custom/previews/shooter.png")),
-    (Job::Thicker, include_bytes!("../assets/custom/previews/thicker.png")),
+    (
+        Job::Traveller,
+        include_bytes!("../assets/custom/previews/walker.png"),
+    ),
+    (
+        Job::Killer,
+        include_bytes!("../assets/custom/previews/killer.png"),
+    ),
+    (
+        Job::LaserShooter,
+        include_bytes!("../assets/custom/previews/laser.png"),
+    ),
+    (
+        Job::Infernal,
+        include_bytes!("../assets/custom/previews/infernal.png"),
+    ),
+    (
+        Job::RocketLauncher,
+        include_bytes!("../assets/custom/previews/rocket.png"),
+    ),
+    (
+        Job::AtomicBomber,
+        include_bytes!("../assets/custom/previews/atomic.png"),
+    ),
+    (
+        Job::Repeller,
+        include_bytes!("../assets/custom/previews/repeller.png"),
+    ),
+    (
+        Job::Teleporter,
+        include_bytes!("../assets/custom/previews/teleporter.png"),
+    ),
+    (
+        Job::VirusInfester,
+        include_bytes!("../assets/custom/previews/virus.png"),
+    ),
+    (
+        Job::VirusController,
+        include_bytes!("../assets/custom/previews/viruses2.png"),
+    ),
+    (
+        Job::Multiplier,
+        include_bytes!("../assets/custom/previews/multiplier.png"),
+    ),
+    (
+        Job::Reproducer,
+        include_bytes!("../assets/custom/previews/reproducer.png"),
+    ),
+    (
+        Job::Erector,
+        include_bytes!("../assets/custom/previews/erector.png"),
+    ),
+    (
+        Job::Shooter,
+        include_bytes!("../assets/custom/previews/shooter.png"),
+    ),
+    (
+        Job::Thicker,
+        include_bytes!("../assets/custom/previews/thicker.png"),
+    ),
 ];
 
 pub struct PreviewAssets {

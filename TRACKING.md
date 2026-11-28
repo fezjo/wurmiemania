@@ -240,15 +240,21 @@ Latest user reports (2026-11-27, continuation):
   Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector,
   Random. Implemented in `Job::MENU_ORDER`; job ids/cfg encoding unchanged.
   This is a deliberate deviation from the original order.
-- [ ] **Per-keyboard input (feature request, deferred by the user).** Treat
-  each USB keyboard as a separate input, with a setup toggle, a list of
-  keyboards each in a different colour, and key rebinding that records the
-  keyboard and displays its colour.
-  - Constraint: macroquad/miniquad key events carry no device id. The viable
-    Linux backends are raw `evdev` (needs read access to `/dev/input`, e.g.
-    `input` group/udev rule) or XInput2 (no extra permissions, but device
-    separation under Wayland/XWayland is uncertain). The user chose to defer;
-    do not implement without a new decision.
+- [?] **Per-keyboard input implemented (needs a live two-keyboard test).**
+  Each USB keyboard is a separate input device, with a Setup
+  `Keyboards: SINGLE/MULTI` toggle, a colour-coded hover list, and key
+  rebinding that records the keyboard and marks the player's key column with
+  its colour. Two players can use the same keys on different keyboards.
+  - Backend: Linux raw `evdev` in `game/src/keyboard.rs`; no new dependency.
+  - Identity: FNV-1a fingerprint of the kernel name/physical path/unique id,
+    stored in the player record's reserved cfg bytes (file size unchanged).
+  - Permissions: needs read access to `/dev/input/event*` (`input` group or a
+    udev rule). Without it the setup list says `No access` and the game uses
+    the original merged input. `WURMIEMANIA_EVDEV=0` disables the backend.
+  - Verified: unit tests cover Linux-key mapping, press edges/repeat, device
+    routing, cfg round-trip, and the no-device fallback; live UI shows the
+    toggle and permission status. Real two-keyboard separation still needs a
+    machine where the user can read `/dev/input`.
 
 Latest user corrections (2026-11-27):
 

@@ -70,12 +70,20 @@ impl Phase {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct InputSnapshot {
-    /// Windows virtual-key state, indexed by VK code.
+    /// Windows virtual-key state, indexed by VK code. This is the union of
+    /// every keyboard and drives menus and any unassigned player.
     pub keys: [bool; 256],
     /// Set for one frame when a key transitions from up to down.
     pub pressed: [bool; 256],
+    /// Per-player keyboard state when per-keyboard input is active. Players
+    /// with no assigned device (or a missing one) fall back to `keys`.
+    pub player_keys: [[bool; 256]; MAX_PLAYERS],
+    pub player_pressed: [[bool; 256]; MAX_PLAYERS],
+    /// True when `player_keys`/`player_pressed` should be consulted instead of
+    /// the merged arrays. Tests and single-keyboard play leave this false.
+    pub per_player: bool,
     pub mouse_x: f32,
     pub mouse_y: f32,
     pub mouse_clicked: bool,
@@ -86,6 +94,9 @@ impl Default for InputSnapshot {
         Self {
             keys: [false; 256],
             pressed: [false; 256],
+            player_keys: [[false; 256]; MAX_PLAYERS],
+            player_pressed: [[false; 256]; MAX_PLAYERS],
+            per_player: false,
             mouse_x: 0.0,
             mouse_y: 0.0,
             mouse_clicked: false,
@@ -100,6 +111,24 @@ impl InputSnapshot {
 
     pub fn key_pressed(&self, vk: u8) -> bool {
         self.pressed[vk as usize]
+    }
+
+    /// Key state for one player. Falls back to the merged state when
+    /// per-keyboard routing is off or the player has no device.
+    pub fn key_for(&self, player: usize, vk: u8) -> bool {
+        if self.per_player && player < MAX_PLAYERS {
+            self.player_keys[player][vk as usize]
+        } else {
+            self.keys[vk as usize]
+        }
+    }
+
+    pub fn key_pressed_for(&self, player: usize, vk: u8) -> bool {
+        if self.per_player && player < MAX_PLAYERS {
+            self.player_pressed[player][vk as usize]
+        } else {
+            self.pressed[vk as usize]
+        }
     }
 }
 
@@ -450,7 +479,9 @@ impl Game {
                 // key is pressed. CPU players are ready immediately.
                 for i in self.active_indices() {
                     let player = self.settings.players[i];
-                    if player.kind == PlayerKind::Human && input.key_pressed(player.key_fire) {
+                    if player.kind == PlayerKind::Human
+                        && input.key_pressed_for(i, player.key_fire)
+                    {
                         self.ready[i] = true;
                     }
                 }
@@ -546,9 +577,9 @@ impl Game {
             let setup = self.settings.players[i];
             let w = &mut self.worms[i];
             if setup.kind == PlayerKind::Human {
-                w.left = input.key(setup.key_left);
-                w.right = input.key(setup.key_right);
-                w.fire = input.key(setup.key_fire);
+                w.left = input.key_for(i, setup.key_left);
+                w.right = input.key_for(i, setup.key_right);
+                w.fire = input.key_for(i, setup.key_fire);
             } else if self.ai_enabled {
                 ai::update_cpu_with(
                     w,
@@ -987,6 +1018,25 @@ mod tests {
             }
         }
         (replay_digest(&game), frames)
+    }
+
+    #[test]
+    fn per_player_input_overrides_only_when_enabled() {
+        let mut input = InputSnapshot::default();
+        input.keys[37] = true;
+        input.player_keys[0][37] = false;
+        input.player_keys[1][37] = true;
+        assert!(input.key_for(0, 37), "single-keyboard mode uses merged keys");
+
+        input.per_player = true;
+        assert!(!input.key_for(0, 37));
+        assert!(input.key_for(1, 37));
+        // Out-of-range indices fall back instead of panicking.
+        assert!(input.key_for(MAX_PLAYERS, 37));
+
+        input.player_pressed[1][65] = true;
+        assert!(input.key_pressed_for(1, 65));
+        assert!(!input.key_pressed_for(0, 65));
     }
 
     #[test]

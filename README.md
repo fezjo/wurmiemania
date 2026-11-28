@@ -51,6 +51,27 @@ from the shipped `wurmiemania.cfg`:
 Setup supports rebinding by clicking the Left/Right/Fire cell for a player.
 Click the header “Active”/“Job” cells to apply a value to every player.
 
+### Multiple keyboards (Linux)
+
+The port can treat each physical keyboard as a separate device. Click the
+port-only `Keyboards:` row in Setup to switch between `SINGLE` (the original
+merged input) and `MULTI`. In `MULTI`, rebinding a key records the keyboard it
+came from; the player's key column gets a colour-coded square that matches the
+keyboard in the hover list. Two players can then use the same keys (for
+example both arrow keys) on different keyboards.
+
+This uses Linux `evdev`, so the process needs read access to
+`/dev/input/event*`. If Setup says `No access`, add your user to the `input`
+group and log in again:
+
+```bash
+sudo usermod -aG input "$USER"
+```
+
+Alternatively install a udev rule that grants your seat user access. Without
+permission the game keeps the original merged input and never fails to start.
+`WURMIEMANIA_EVDEV=0` disables the backend explicitly.
+
 ## What is implemented
 
 - Original 640×480 frame, playfield `(16,56)` size `608×408`, scanline grid.

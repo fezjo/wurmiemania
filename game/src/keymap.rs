@@ -221,7 +221,9 @@ pub const ALL_KEYS: &[KeyCode] = &[
     KeyCode::Key9,
 ];
 
-pub fn poll_snapshot() -> InputSnapshot {
+/// Read the merged macroquad keyboard state. The evdev backend layers each
+/// physical keyboard on top of this result in `KeyboardManager::poll`.
+pub fn poll_macroquad_snapshot() -> InputSnapshot {
     let mut snap = InputSnapshot::default();
     for &key in ALL_KEYS {
         if let Some(vk) = vk_of(key) {
@@ -230,6 +232,11 @@ pub fn poll_snapshot() -> InputSnapshot {
         }
     }
     snap
+}
+
+/// Backwards-compatible name used by older callers and tests.
+pub fn poll_snapshot() -> InputSnapshot {
+    poll_macroquad_snapshot()
 }
 
 pub fn first_pressed(snap: &InputSnapshot) -> Option<u8> {

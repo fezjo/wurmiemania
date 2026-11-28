@@ -13,6 +13,7 @@ pub mod cooper;
 pub mod dat;
 pub mod font;
 pub mod input;
+pub mod keyboard;
 pub mod label_text;
 pub mod keymap;
 pub mod music;

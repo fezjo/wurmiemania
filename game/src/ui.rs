@@ -14,6 +14,7 @@ use macroquad::prelude::{
 use crate::assets::Assets;
 use crate::dat::DatBundle;
 use crate::font::Font;
+use crate::keyboard::{color_for_index, KeyboardManager};
 use crate::previews::PreviewAssets;
 use crate::sim::settings::{
     Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, SPEED_OPTIONS,
@@ -67,6 +68,7 @@ pub enum SetupHit {
     Music,
     Volume,
     Stereo,
+    PerKeyboard,
     ConstantSpeed,
     FromSpeed,
     ToSpeed,
@@ -254,6 +256,69 @@ pub fn label_centered(
         )
     } else {
         label(font, sizes, name, cx, cy, scale, color)
+    }
+}
+
+/// Colour assigned to a connected keyboard fingerprint, or `None` when the
+/// device is missing (the player then uses the merged input).
+fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
+    if id == 0 {
+        return None;
+    }
+    keyboards.index_of(id).map(|index| {
+        let [r, g, b] = color_for_index(index);
+        Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
+    })
+}
+
+/// Hover popup for the port-only `Keyboards:` row: a colour-coded list of the
+/// detected physical keyboards and which players are bound to each one.
+fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardManager) {
+    let devices = keyboards.devices();
+    let rows = devices.len().clamp(1, 8);
+    let (x, y, w) = (26.0, 56.0, 380.0);
+    let h = 22.0 + rows as f32 * 16.0;
+    draw_rectangle(x, y, w, h, MODAL_BG);
+    let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
+    draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
+    draw_rectangle(fx, fy + fh - 1.0, fw, 1.0, MODAL_BORDER);
+    draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
+    draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
+
+    if devices.is_empty() {
+        let status: String = keyboards.short_status().chars().take(44).collect();
+        font.draw_text_dyn(&status, x + 6.0, y + 4.0, 0.62, MENU_COLOR);
+        return;
+    }
+
+    for (index, device) in devices.iter().take(8).enumerate() {
+        let row_y = y + 5.0 + index as f32 * 16.0;
+        let [r, g, b] = color_for_index(index);
+        draw_rectangle(
+            x + 6.0,
+            row_y + 3.0,
+            9.0,
+            9.0,
+            Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0),
+        );
+        let name: String = device.name.chars().take(30).collect();
+        font.draw_text_dyn(&name, x + 21.0, row_y, 0.62, MENU_COLOR);
+        let users: Vec<String> = settings
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, player)| player.kind.is_active() && player.keyboard_id() == device.id)
+            .map(|(player, _)| format!("P{}", player + 1))
+            .collect();
+        if !users.is_empty() {
+            font.draw_text_dyn(
+                &users.join(" "),
+                x + w - 10.0 - 8.0 * users.len() as f32,
+                row_y,
+                0.62,
+                CYAN,
+            );
+        }
     }
 }
 
@@ -637,6 +702,8 @@ impl SetupScreen {
             // the 17-px rendered label ink.
             (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
             (SetupHit::Stereo, 450.0, 439.0, 56.0, 32.0),
+            // Port-only row above the player table.
+            (SetupHit::PerKeyboard, 26.0, 38.0, 168.0, 18.0),
         ];
         for (id, x, y, w, h) in bottom {
             if hit((x, y, w * 1.1, h * 1.1), mx, my) {
@@ -653,6 +720,7 @@ impl SetupScreen {
         sizes: &LabelSizes,
         assets: &Assets,
         key_name: impl Fn(u8) -> String,
+        keyboards: &KeyboardManager,
     ) {
         // Logo.
         if let Some(entry) = assets.find("gfx", "wurmiemania") {
@@ -693,18 +761,26 @@ impl SetupScreen {
             Some(id) => 0.9 * anim.get(id),
             _ => 0.9,
         };
-        let row_s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
-            label_scaled_from_centre(
-                font,
-                sizes,
-                name,
-                x,
-                y,
-                0.9,
-                row_item_scale(id),
-                MENU_COLOR,
-            );
+        let row_c = |name: &str, x: f32, y: f32, id: Option<SetupHit>, color: Color| {
+            label_scaled_from_centre(font, sizes, name, x, y, 0.9, row_item_scale(id), color);
         };
+        let row_s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
+            row_c(name, x, y, id, MENU_COLOR);
+        };
+
+        // Port-only per-keyboard toggle. The value row sits above the player
+        // table; hovering it opens the colour-coded device list.
+        font.draw_text_dyn("Keyboards:", 26.0, 36.0, 0.9, MENU_COLOR);
+        row_c(
+            if settings.per_keyboard { "multi" } else { "single" },
+            142.0,
+            38.0,
+            Some(SetupHit::PerKeyboard),
+            CYAN,
+        );
+        if self.hovered == Some(SetupHit::PerKeyboard) {
+            draw_keyboard_list(settings, font, keyboards);
+        }
 
         // Header.
         for (name, x, id) in [
@@ -762,6 +838,12 @@ impl SetupScreen {
             );
             // Active type.
             row_s(p.kind.label(), 158.0, y, Some(SetupHit::Active(i)));
+            // Colour-coded keyboard assignment (port-only).
+            if settings.per_keyboard {
+                if let Some(color) = keyboard_color(p.keyboard_id(), keyboards) {
+                    draw_rectangle(247.0, y + 3.0, 6.0, 6.0, color);
+                }
+            }
             // Keys.
             row_s(
                 &key_name(p.key_left),

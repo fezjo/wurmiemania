@@ -24,15 +24,20 @@
 
 ## Deferred user feature requests
 
-- [ ] **Per-keyboard USB input.** Treat each physical keyboard as a separate
-  input device, with a Setup toggle, a colour-coded keyboard list, and key
-  rebinding that records the keyboard and shows its colour. Two players could
-  then both use arrow keys on different keyboards.
-  - **Status:** deferred by the user on 2026-11-27.
-  - **Constraint:** macroquad/miniquad `KeyDown` events carry no device id.
-  - **Options:** Linux raw `evdev` (reliable; needs read access to
-    `/dev/input`, e.g. `input` group or a udev rule) or XInput2 (no extra
-    permissions; device separation under Wayland/XWayland is uncertain).
+- [x] **Per-keyboard USB input.** Each physical keyboard is a separate input
+  device. Setup has a `Keyboards: SINGLE/MULTI` toggle and a colour-coded
+  hover list; rebinding a key records the keyboard and marks the player's key
+  column with its colour. Two players can use the same keys on different
+  keyboards.
+  - **Backend:** Linux raw `evdev` (`/dev/input/event*`), selected by
+    `game/src/keyboard.rs`. It needs read access (`input` group or udev rule);
+    without it the game falls back to the original merged input. Set
+    `WURMIEMANIA_EVDEV=0` to disable.
+  - **Identity:** an FNV-1a fingerprint of the kernel name/physical path/unique
+    id, stored in the player record's reserved cfg bytes. The 164/188-byte
+    file size is unchanged.
+  - **Status:** implemented and unit-tested; a live two-keyboard test still
+    needs a machine with `/dev/input` access.
 
 ## Post-completion AI tasks (start only after final verification)
 

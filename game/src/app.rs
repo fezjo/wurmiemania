@@ -17,6 +17,7 @@ use crate::audio::AudioEngine;
 use crate::config;
 use crate::dat::DatBundle;
 use crate::font::Font;
+use crate::keyboard::KeyboardManager;
 use crate::keymap;
 use crate::music::MusicEngine;
 use crate::previews::PreviewAssets;
@@ -68,6 +69,7 @@ pub struct App {
 
     screen: Screen,
     snap: InputSnapshot,
+    keyboards: KeyboardManager,
     mouse_x: f32,
     mouse_y: f32,
     clicked: bool,
@@ -127,6 +129,8 @@ impl App {
         let game = Game::new(settings);
         let view = GameView::new();
         let previews = PreviewAssets::load().context("loading ability previews")?;
+        let keyboards = KeyboardManager::new();
+        eprintln!("per-keyboard: {}", keyboards.status());
         let flame_texture = make_flame_texture();
 
         let audio_requested = std::env::var("WURMIEMANIA_AUDIO")
@@ -166,6 +170,7 @@ impl App {
             modal: None,
             screen: Screen::MainMenu,
             snap: InputSnapshot::default(),
+            keyboards,
             mouse_x: 0.0,
             mouse_y: 0.0,
             clicked: false,
@@ -208,7 +213,8 @@ impl App {
 
     pub fn tick(&mut self) {
         let dt = get_frame_time().min(0.05) as f64;
-        self.snap = keymap::poll_snapshot();
+        self.snap = keymap::poll_macroquad_snapshot();
+        self.keyboards.poll(&mut self.snap, &self.settings);
         (self.mouse_x, self.mouse_y) = logical_mouse();
         self.snap.mouse_x = self.mouse_x;
         self.snap.mouse_y = self.mouse_y;
@@ -368,6 +374,7 @@ impl App {
                 self.settings =
                     settings::load_user_or_shipped_with(Some(&self.config_path));
                 self.apply_volume();
+                self.keyboards.rescan();
                 self.screen = Screen::Setup;
             }
             Some(MenuAction::About) => {
@@ -407,12 +414,27 @@ impl App {
                 }
             }
             if let Some((player, slot)) = modal.key_slot() {
-                if let Some(vk) = keymap::first_pressed(&self.snap) {
+                // Prefer the evdev edge so the physical keyboard is recorded.
+                // The macroquad fallback keeps single-keyboard play working
+                // when /dev/input is not readable.
+                let captured = if self.settings.per_keyboard {
+                    self.keyboards
+                        .first_pressed()
+                        .or_else(|| keymap::first_pressed(&self.snap).map(|vk| (0, vk)))
+                } else {
+                    keymap::first_pressed(&self.snap).map(|vk| (0, vk))
+                };
+                if let Some((device, vk)) = captured {
                     match slot {
                         ui::KeySlot::Left => self.settings.players[player].key_left = vk,
                         ui::KeySlot::Right => self.settings.players[player].key_right = vk,
                         ui::KeySlot::Fire => self.settings.players[player].key_fire = vk,
                     }
+                    // Binding while per-keyboard mode is off clears any stale
+                    // assignment; binding while it is on locks the player to
+                    // the keyboard that produced the key.
+                    let id = if self.settings.per_keyboard { device } else { 0 };
+                    self.settings.players[player].set_keyboard_id(id);
                     self.modal = None;
                     self.save_settings();
                     self.sound("key.mp3");
@@ -427,12 +449,21 @@ impl App {
                 self.rebind = None;
                 return;
             }
-            if let Some(vk) = keymap::first_pressed(&self.snap) {
+            let captured = if self.settings.per_keyboard {
+                self.keyboards
+                    .first_pressed()
+                    .or_else(|| keymap::first_pressed(&self.snap).map(|vk| (0, vk)))
+            } else {
+                keymap::first_pressed(&self.snap).map(|vk| (0, vk))
+            };
+            if let Some((device, vk)) = captured {
                 match slot {
                     KeySlot::Left => self.settings.players[player].key_left = vk,
                     KeySlot::Right => self.settings.players[player].key_right = vk,
                     KeySlot::Fire => self.settings.players[player].key_fire = vk,
                 }
+                let id = if self.settings.per_keyboard { device } else { 0 };
+                self.settings.players[player].set_keyboard_id(id);
                 self.rebind = None;
                 self.sound("key.mp3");
                 self.save_settings();
@@ -570,6 +601,11 @@ impl App {
             }
             SetupHit::Stereo => {
                 self.settings.stereo_swap = !self.settings.stereo_swap;
+                self.sound("menuclick.mp3");
+            }
+            SetupHit::PerKeyboard => {
+                self.settings.per_keyboard = !self.settings.per_keyboard;
+                self.keyboards.rescan();
                 self.sound("menuclick.mp3");
             }
             SetupHit::ConstantSpeed => {
@@ -741,6 +777,7 @@ impl App {
                     &self.sizes,
                     &self.assets,
                     |vk| keymap::key_name(vk, &self.data.keys),
+                    &self.keyboards,
                 );
                 if let Some(modal) = &self.modal {
                     ui::draw_modal(
