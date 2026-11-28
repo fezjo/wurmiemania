@@ -36,9 +36,6 @@ pub fn screen_y(world_y: f64) -> f32 {
     PLAYFIELD_Y + world_y as f32 * (PLAYFIELD_DRAW_HEIGHT / PLAYFIELD_HEIGHT as f32)
 }
 
-/// Border thickness around the playfield.
-pub const PLAYFIELD_BORDER: f32 = 1.0;
-
 /// Preferred initial window size. The logical 640x480 frame is letterboxed
 /// into whatever size the window ends up being.
 pub const DEFAULT_WINDOW_SCALE: i32 = 2;
@@ -46,7 +43,6 @@ pub const DEFAULT_WINDOW_WIDTH: i32 = FRAME_WIDTH as i32 * DEFAULT_WINDOW_SCALE;
 pub const DEFAULT_WINDOW_HEIGHT: i32 = FRAME_HEIGHT as i32 * DEFAULT_WINDOW_SCALE;
 
 pub const WINDOW_TITLE: &str = "WurmieMania — Rust Port";
-
 
 /// Path to `game/assets`, overridable with `WURMIEMANIA_ASSETS`.
 pub fn assets_root() -> PathBuf {
@@ -87,11 +83,6 @@ pub fn original_root() -> PathBuf {
         .join("..")
         .join("assets")
         .join("original")
-}
-
-/// Directory containing the original extracted BMPs, for the preparation tool.
-pub fn original_bmp_root() -> PathBuf {
-    original_root()
 }
 
 /// Returns `true` when the asset manifest exists at the expected location.

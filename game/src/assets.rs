@@ -135,21 +135,6 @@ impl AssetManifest {
         self.entries.iter().filter(|entry| entry.category == "gfx")
     }
 
-    pub fn item_entries(&self) -> impl Iterator<Item = &AssetEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.category == "items")
-    }
-
-    pub fn labels(&self) -> impl Iterator<Item = &AssetEntry> {
-        self.entries.iter().filter(|entry| entry.label)
-    }
-
-    pub fn glyph(&self, ch: char) -> Option<&AssetEntry> {
-        self.entries
-            .iter()
-            .find(|entry| entry.glyph.as_ref().is_some_and(|glyph| glyph.ch == ch))
-    }
 }
 
 /// A GPU texture plus its logical dimensions.
@@ -202,10 +187,6 @@ impl Assets {
         self.manifest.find(category, name)
     }
 
-    pub fn is_cached(&self, entry: &AssetEntry) -> bool {
-        self.cache.contains_key(&entry.key())
-    }
-
     /// Load an entry if it is not cached yet.
     pub fn ensure_loaded(&mut self, entry: &AssetEntry) -> Result<()> {
         let key = entry.key();
@@ -220,15 +201,6 @@ impl Assets {
 
     pub fn get(&self, entry: &AssetEntry) -> Option<&Sprite> {
         self.cache.get(&entry.key())
-    }
-
-    pub fn ensure_loaded_by_name(&mut self, category: &str, name: &str) -> Result<()> {
-        let entry = self
-            .manifest
-            .find(category, name)
-            .with_context(|| format!("asset {category}/{name} not in manifest"))?
-            .clone();
-        self.ensure_loaded(&entry)
     }
 }
 
@@ -398,14 +370,6 @@ pub fn white_texture_from_entry(root: &Path, entry: &AssetEntry) -> Result<Textu
     Ok(texture)
 }
 
-/// A compact human-readable description of a colour key for the asset browser.
-pub fn color_key_string(key: Option<[u8; 3]>) -> String {
-    match key {
-        Some([r, g, b]) => format!("#{r:02X}{g:02X}{b:02X}"),
-        None => "-".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,12 +440,6 @@ mod tests {
     }
 
     #[test]
-    fn color_key_formatting() {
-        assert_eq!(color_key_string(Some([255, 0, 128])), "#FF0080");
-        assert_eq!(color_key_string(None), "-");
-    }
-
-    #[test]
     fn prepared_manifest_round_trips() {
         if !crate::config::assets_prepared() {
             eprintln!("assets not prepared; skipping manifest round-trip test");
@@ -491,7 +449,7 @@ mod tests {
         assert_eq!(manifest.stats.gfx_count, 307);
         assert_eq!(manifest.stats.item_count, 234);
         assert_eq!(manifest.gfx_entries().count(), 307);
-        assert!(manifest.glyph('A').is_some());
+        assert!(manifest.entries.iter().any(|e| e.glyph.as_ref().is_some_and(|g| g.ch == 'A')));
         assert!(manifest
             .find("items", "press_a_key_sa")
             .is_some_and(|e| e.label));

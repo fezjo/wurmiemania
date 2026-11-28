@@ -420,7 +420,7 @@ Comparison sources:
 - Original game running under Wine + Xvfb.
 - Original screenshots in `analysis/reference/`.
 - Decompiled code in `analysis/decomp/decomp2/`.
-- Specs in `analysis/specs/`.
+- `docs/original/` (`analysis/specs/` is superseded).
 - User reports.
 
 ---
@@ -764,7 +764,7 @@ Comparison sources:
     `crowd.mp3` (4 s, or 0.1 s with Speech off) are now implemented. The menu
     warning label/texture is the original red `select_more_*` art and stays
     visible only while the row is highlighted. Awaiting an audible check.
-- [ ] **Stereo swap option** is stored but not applied to playback.
+- [?] **Stereo swap option** negates the effect pan (`audio::pan_from_x`); not heard.
 
 ---
 
@@ -811,7 +811,7 @@ Comparison sources:
   display after the geometry fixes. A side-by-side original capture is still
   useful for the remaining per-item scale/hit-box differences.
 - [ ] Full multi-round human match and match-over/crowd sequence need a real test.
-- [x] 149 unit tests pass (`cargo test --lib`), including branch movement/
+- [x] Unit tests pass (`cargo test`), including branch movement/
   promotion/edge spawn, bonus-spawn reachability, exact modal geometry,
   additive-alpha classification for fireballs vs the `atomic_bomber_sa` label,
   the requested ability order, unique OEM punctuation VK codes, the job

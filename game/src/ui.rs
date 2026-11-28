@@ -85,7 +85,7 @@ impl LabelSizes {
         let sizes = data
             .menu_items
             .iter()
-            .map(|item| (item.name.clone(), (item.x as f32, item.y as f32)))
+            .map(|item| (item.name.clone(), (item.width as f32, item.height as f32)))
             .collect();
         Self { sizes }
     }

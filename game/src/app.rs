@@ -294,10 +294,9 @@ impl App {
 
         let assets = Assets::load().context("loading asset manifest")?;
         let font = Font::load(assets.manifest()).context("loading bitmap font")?;
-        let sizes = LabelSizes::from_dat(&DatBundle::load(&config::original_root().join("dat"))
-            .context("loading DAT files")?);
         let data = DatBundle::load(&config::original_root().join("dat"))
             .context("loading DAT files")?;
+        let sizes = LabelSizes::from_dat(&data);
 
         let config_path = config_path.unwrap_or_else(settings::user_config_path);
         let settings = settings::load_user_or_shipped_with(Some(&config_path));
@@ -1717,8 +1716,8 @@ impl App {
         };
         self.music_seq.request(Track {
             file: def.file.clone(),
-            fade_in: def.param1 as f64,
-            fade_out: def.param2 as f64,
+            fade_in: def.fade_in as f64,
+            fade_out: def.fade_out as f64,
             duration: def.duration_secs as f64,
         });
     }

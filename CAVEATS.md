@@ -36,20 +36,12 @@ menu labels are drawn at sizes from `menu_items.dat`, and some original items
 appear slightly scaled by the camera.
 
 - What you see: menu text/HUD positions are very close, but not guaranteed to
-  be pixel-identical. The playfield itself is exact: 608×408 at `(16,40)`.
+  be pixel-identical. The playfield itself is exact: 608×408 at `(16,56)`.
 - Why: matching the exact GLScene camera matrices would require reproducing
   GLScene rendering, not just the game rules.
 - Impact: cosmetic; hit boxes follow the drawn menu items.
 
-### 1.3 Background “movement effect” is simplified — **Cosmetic**
-
-The option labelled “Background Effect” in the original draws animated dark
-lines. This port draws the same dark grid and a single moving diagonal pulse.
-
-- What you see: a similar moving background, but not the original line pattern.
-- Impact: cosmetic. Turning the option off removes the moving line.
-
-### 1.4 Sprite transparency can have tiny edge artefacts — **Cosmetic**
+### 1.3 Sprite transparency can have tiny edge artefacts — **Cosmetic**
 
 The 24-bit BMPs have no alpha channel. The original treats the **top-left
 pixel colour** as transparent. Most sprites use black; a few deliberately use
@@ -61,7 +53,7 @@ red/cyan/etc.
   images; the edge case is documented in `game/ASSETS.md`.
 - Impact: cosmetic only.
 
-### 1.5 Some original HUD/scoreboard details are approximated — **Cosmetic/Minor**
+### 1.4 Some original HUD/scoreboard details are approximated — **Cosmetic/Minor**
 
 The HUD labels, timer, real-time clock and per-player score squares are drawn
 at the original coordinates, but a few details are hand-adjusted:
@@ -75,7 +67,7 @@ at the original coordinates, but a few details are hand-adjusted:
 
 Impact: readable and functional; not pixel-perfect.
 
-### 1.6 Bonus beams are positioned by approximation — **Minor**
+### 1.5 Bonus beams are positioned by approximation — **Minor**
 
 The bonus icon and beam lifecycle follow the original timings (beam, icon,
 visible, blinking, final). The beam is a 96×192 sprite anchored around the
@@ -87,21 +79,7 @@ Impact: cosmetic; pickup and effect timing are correct.
 
 ## 2. Gameplay differences
 
-### 2.1 Multiplier/reproducer branch worms — **Minor**
-
-Jobs 8 (multiplier) and 13 (reproducer) create up to five extra worm
-“branches”. Each branch moves, paints trail, can be cut, and can be promoted
-back into the main worm. This port now simulates all of that in
-`src/sim/worm.rs`.
-
-One deliberate relaxation: a branch ignores cells painted by its own worm.
-The original spawns branches directly on the parent trail; applying the literal
-own-cell collision rule would deactivate them on their first frame. Enemy and
-xonix cells still cut a branch.
-
-- Impact: the multi-worm effect now works, with slightly more forgiving
-  self-collision than the original.
-### 2.2 Projectiles test the head and branches — **Minor**
+### 2.1 Projectiles test the head and branches — **Minor**
 
 Projectiles, rockets and lasers test the head plus every active branch and cut
 the touched branch instead of always killing the whole worm. Non-branch body
@@ -110,16 +88,7 @@ segments do not exist in the original; they are only created by jobs 8/13.
 - What you see: near-misses against a branch now remove the branch.
 - Impact: matches the intended original behaviour.
 
-### 2.3 Stopper/pauser stop the whole worm update — **Minor**
-
-The original zeroes the worm’s speed but still runs some collision/trail code.
-This port marks the worm as paused and skips its movement update entirely.
-
-- What you see: mostly identical (the worm stops). The difference is one frame
-  of trail/collision bookkeeping.
-- Impact: small timing difference in rare edge cases.
-
-### 2.4 AI IQ10 follows the original plan search but has gaps — **Behavioural**
+### 2.2 AI IQ10 follows the original plan search but has gaps — **Behavioural**
 
 IQ10 evaluates the 21 fixed manoeuvres plus 200 random plans, like the
 original. It is not a perfect re-creation:
@@ -132,7 +101,7 @@ original. It is not a perfect re-creation:
 
 Impact: CPU matches are playable; IQ10 is not yet a strong opponent.
 
-### 2.5 Random sequences are not identical to the original — **Minor**
+### 2.3 Random sequences are not identical to the original — **Minor**
 
 The port uses the same Delphi LCG algorithm (multiply by `0x08088405`, add 1,
 high-multiply for range), but the seed comes from the clock rather than the
@@ -142,18 +111,18 @@ original process’s exact startup seed.
   the same sequence of random jobs/bonus types as a particular original run.
 - Impact: only matters for frame-exact replays/comparisons.
 
-### 2.6 Floating point and frame timing differ slightly — **Minor**
+### 2.4 Floating point and frame timing differ slightly — **Minor**
 
 The original uses 32-bit x87 80-bit floating point and a GLScene cadence.
-The port uses Rust `f64` and a variable frame delta clamped like the original
-movement code.
+The port uses Rust `f64` and a variable frame delta (clamped to 0.05 s; worm
+movement additionally uses the original `0.1 -> 0.01` replacement).
 
 - What you see: tiny differences in turn angles/timings over long matches.
 - Mitigation: the port uses round-to-nearest-even (`round_ties_even`) where the
   original uses Delphi `Round`.
 - Impact: not visible in normal play; relevant for deterministic replay.
 
-### 2.7 Team mode and match-over flow are implemented but lightly tested — **Verification**
+### 2.5 Team mode and match-over flow are implemented but lightly tested — **Verification**
 
 Team scoring and team-alive checks are implemented and covered by unit tests.
 The full human-driven team match and the match-over/crowd/winner sequence have
@@ -162,7 +131,7 @@ not been played end-to-end on a real display in this session.
 - Impact: code paths exist and compile/test, but human UX validation is
   pending.
 
-### 2.8 Legacy/network menu items are absent — **Intentional**
+### 2.6 Legacy/network menu items are absent — **Intentional**
 
 `network_deathmatch`, `create`, `join`, `start`, `replay`, etc. exist in the
 original data files but were unused/unreachable in v1.6. They are not exposed
@@ -187,7 +156,7 @@ lost in a busy fight.
 
 ### 3.2 Music is rendered offline, not streamed live — **Minor**
 
-With `--features music`, libopenmpt renders the whole tracker track to PCM and
+libopenmpt renders the whole tracker track to PCM and
 queues it in rodio.
 
 - What you hear: the original `.xm`/`.mod` music, sequenced like the original
@@ -243,10 +212,9 @@ location (or `WURMIEMANIA_CFG`).
 
 ### 4.3 Optional features require system libraries — **Environment**
 
-- `--features audio`: ALSA + MP3 decoding (rodio/symphonia).
-- `--features music`: also libopenmpt.
-
-Default build has no audio dependencies.
+The default build includes audio and music (`music` feature): ALSA, MP3
+decoding (rodio/symphonia) and libopenmpt. Build with `--no-default-features`
+on systems without them; the game then runs silent.
 
 ### 4.4 Per-keyboard and gamepad input need `/dev/input` access — **Environment**
 

@@ -705,23 +705,48 @@ behind.
 
 ## Port impact
 
-Rust modules: `game/src/config.rs` (164-byte image and every global field),
-`game/src/dat.rs` (keys/menu/sounds/music/preload parsers),
-`game/src/keymap.rs` (code→name and `"f12"` fallback),
-`game/src/assets.rs` (library/material mapping and BMP names),
-`game/src/audio.rs` and `game/src/music.rs` (id→object tables and lookup by
-name).
+Rust: `sim/settings.rs` (164-byte image, 188-byte extension, load/save and
+paths), `dat.rs` (the five parsers), `keymap.rs` (code to name, `"f12"`
+fallback), `assets.rs` + `bin/prepare_assets.rs` (BMP to PNG, manifest, colour
+key), `audio.rs` / `music.rs` (name-keyed lookup).
 
-The port must preserve:
+The port preserves:
 
-* the exact 164-byte layout and the shipped defaults,
-* score-limit index → 3/10/21/50/100/1000 and speed index → 30..150,
+* the 164-byte layout and shipped defaults (a 188-byte 14-player file is
+  written; `15_deviations.md`),
+* score-limit index -> 3/10/21/50/100/1000 and speed index -> 30..150,
 * the `0xff` random-job sentinel and `Random(20)+1` resolution,
-* two-line `keys.dat` records, three-line `menu_items.dat` records, two-line
-  `sounds.dat`, six-line `music.dat` with a discarded blank, and
-  texture-first `preload.dat`,
-* the append of all menu textures under `GLMLmenu`,
-* missing-entry behaviour (silent sound/music, `"f12"` key label),
-* raw config saves after every Setup mutation,
-* the fact that the original mutates `wurmiemania.cfg` in place; the Rust port
-  uses `$XDG_CONFIG_HOME` and `--config` (see `15_deviations.md`).
+* the line layouts: keys 2, menu_items 3, sounds 2, music 6 with a discarded
+  blank (the last record may lack it), preload texture-first,
+* missing sound/music names being silent,
+* saving after every Setup mutation.
+
+Differences:
+
+* The original extracts `pak\dat.pak` / `gfx.pak` (RAR, password-protected) at
+  start-up and deletes the files; the port reads the already extracted
+  `assets/original/dat` files and PNGs converted once by `prepare_assets`.
+* `preload.dat` and the material libraries are not used at run time (no
+  loading screen, `15_deviations.md`); the sprites are loaded eagerly from the
+  manifest. `prepare_assets` only cross-checks `preload.dat`.
+* `keys.dat` is parsed as strict decimal; the original `Val` also accepts
+  `$`/`0x` hex and signs, which the shipped file does not use.
+* `sounds.dat` ids are not used: the port plays by file name only.
+* The cfg path is `--config`/`WURMIEMANIA_CFG`/XDG, never the install dir.
+
+### Legacy-matching complexity
+
+* `assets.rs::texture_from_entry`: the colour key (top-left pixel), the
+  opaque bonus icons and the brightness-alpha rule for `shot`, `fire_ball`,
+  `mystNN` and `atomicNNN`. The original sets material/texture flags in
+  `FUN_00879894` that the export does not name; the port reproduces the
+  look per sprite. A simpler
+  equivalent is baking the alpha into the PNGs in `prepare_assets` (would
+  remove the runtime name rules but changes the "PNG is exact RGB" invariant).
+* `dat.rs::records(pad_last)`: only for `music.dat`, whose final record lacks
+  the sixth (blank) line in the shipped file; the original reads it through
+  the end of the file. Simpler equivalent: none short of editing the data.
+* `bmp.rs`: a tolerant reader that ignores the stale `bfSize` and reads the
+  fourth byte of 32-bit BI_RGB items as alpha (what the original loader does with it
+  is not visible in the export). Standard decoders reject or drop it; no
+  simpler equivalent.

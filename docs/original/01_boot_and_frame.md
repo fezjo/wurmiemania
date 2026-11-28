@@ -870,21 +870,46 @@ The `TColor` values are Delphi `$00BBGGRR` values; `0xff00` is pure green and
 
 ## Port impact
 
-Rust modules: `game/src/app.rs` (state machine and frame order),
-`game/src/keymap.rs` / `game/src/keyboard.rs` (`FUN_008af568` order), `game/src/audio.rs` /
-`game/src/music.rs` (BASS poll and 20-channel scan), and the timing code that
-currently uses a fixed or frame-based step.
+Rust: `main.rs` (window, 640x480 render target letterboxed into the window,
+frame pacing), `app.rs` (`App::tick`, one call per displayed frame), `sim`
+(`Phase`) and `marquee.rs`.
 
-The port must preserve:
+State mapping (the port has no byte-valued state variable):
 
-* byte-valued state numbering and the exact state numbers for save/UI code,
-* raw `dt` for effects and clamped `dt` only for worm movement,
-* state 2 → 200 → 0xc9 → 0xca → 0xcb → 0xcc countdown order,
-* worms updating during the countdown,
-* the LCG sequence and the QPC-derived seed at boot,
-* 13 worm objects with only 0..11 as players,
-* mana 81.0 at round start,
-* score-limit index → 3/10/21/50/100/1000,
-* the dead `0x0a…0x24` chain and dead yellow loading bar if bit-exact
-  behaviour is required (they can be omitted only as an explicit deviation in
-  `15_deviations.md`).
+| Original state | Port |
+|---|---|
+| 0x28 build menu, 0x29 menu, 0x37 about | `Screen::MainMenu` / `Screen::About` (`Phase::MainMenu`/`About`) |
+| 0x2a..0x35 setup and pickers | `Screen::Setup` plus `ui::Modal` |
+| 0 round start | `Game::start_round` |
+| 2, 0xc8..0xcc | `Phase::GetReady`, `Phase::Countdown { index }` |
+| 1 | `Phase::Playing` |
+| 6, 8 | `Phase::RoundOver` |
+| 6 to 7 (match end) | `Phase::MatchOver` |
+| 4 | `App::abort_match` / result-screen "main menu" |
+| 100, 101 loading | not ported (see below) |
+| 0x0a..0x24 | unreachable in the original, not ported |
+
+The port preserves: raw dt for effects with the `0.1 -> 0.01` replacement only
+in `worm::physics_dt`; the countdown order and worm updates during it; worms
+ticked at speed 15 before the round; the Delphi LCG; the 0.5 s `get_ready`
+and 0.6 s countdown steps; mana 81.0 at round-over; score index -> 3/10/21/50/100/1000.
+
+Deviations (`15_deviations.md`): no loading screen; frame dt is clamped to
+0.05 s; the clock-derived seed; the cfg lives in the user config dir and is
+read at start-up and on entering Setup and saved on every Setup change,
+but not re-read at every round start (the same bytes unless edited externally);
+window pacing (`WURMIEMANIA_FPS`, vsync otherwise) and letterboxing.
+
+### Legacy-matching complexity
+
+* `Phase::Countdown { index }` plus `GetReady` is five original states
+  (2, 0xc8..0xcc) with separate timers and labels. Forced by the original
+  timings (0.5/0.6/0.6/0.6/0.5 s) and by worms moving during them; a single
+  timer would not reproduce the label/sound schedule. No simpler equivalent.
+* `worm::physics_dt` keeps a `> 0.1 -> 0.01` replacement that `App::tick`'s
+  0.05 s clamp makes unreachable in normal play. It is kept so `Game::update`
+  alone (tests, sandbox) stays equal to the original for long frames.
+* The welcome-speech deadline (0.35 s after the first menu frame) and the
+  `crowd.mp3` deadline (4 s or 0.1 s) are one-shot timers on the wall clock /
+  state clock, as in the original; they cannot be folded into the music
+  sequencer because they are cancelled by leaving the state.

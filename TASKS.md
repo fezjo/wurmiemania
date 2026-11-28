@@ -12,7 +12,7 @@
 - [x] HUD labels, timer, real time, scoreboard.
 - [x] MP3 effects and libopenmpt tracker music (`--features music`).
 - [x] Site mirror, manual extraction, reverse-engineering specs.
-- [x] 116 unit tests passing; default and `music` feature builds check.
+- [x] Unit tests pass; default (audio + music) build checks.
 
 ## Final verification pass
 - [ ] Play a full multi-round match with two humans on a real display.
@@ -40,8 +40,7 @@
 - [x] Fix game stuttering in both builds (`[profile.dev] opt-level = 2`;
   debug ~6.9 ms/frame).
 - [x] Per-keyboard popup lists merged-input players too.
-- [ ] Replace the composed menu marquee with the original 81-sprite marquee
-  (optional parity item).
+- [?] Original 81-sprite menu marquee (`game/src/marquee.rs`); awaiting a look.
 
 ## Deferred user feature requests
 

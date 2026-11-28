@@ -19,7 +19,8 @@ cargo run --release --bin wurmiemania                       # play
 Both build profiles are usable for play. The dev profile is compiled with
 `opt-level = 2` so `cargo run` stays smooth; `--release` is still faster.
 
-`WURMIEMANIA_FPS=N` disables vsync and caps the frame rate at `N` (for example
+`--config PATH` keeps settings out of the XDG config dir; `--sandbox` (or F9 on
+the main menu) opens a debug test level. `WURMIEMANIA_FPS=N` disables vsync and caps the frame rate at `N` (for example
 `WURMIEMANIA_FPS=240`). `WURMIEMANIA_FPS=0` runs uncapped.
 
 Sound and music are on by default. On Linux they need the ALSA development
@@ -33,7 +34,7 @@ gamepad through evdev. Default keys:
 | Player | Left       | Right       | Fire       |
 |--------|------------|-------------|------------|
 | 1      | Left arrow | Right arrow | Down arrow |
-| 2      | A          | D           | S          |
+| 2      | Q          | Z           | A          |
 
 Gamepads default to left-stick left/right and the south (A/Cross) button. All
 three controls are remappable in Setup: click a control cell and press the
@@ -59,8 +60,8 @@ screen to a PNG and exits (debugging aid).
 
 ## Known gaps
 
-Worm heads are drawn in code instead of the original 3D model, and a few visual
-quirks are approximate. See [`CAVEATS.md`](CAVEATS.md).
+Worm heads are not drawn (only the trail), and a few visual quirks are
+approximate. See [`CAVEATS.md`](CAVEATS.md).
 
 ## License
 

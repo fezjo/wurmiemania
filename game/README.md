@@ -8,7 +8,7 @@ Quick start:
 ```bash
 cargo run --bin prepare_assets
 cargo run --release --bin wurmiemania
-cargo run --release --features music --bin wurmiemania   # MP3 + tracker music
+cargo run --release --no-default-features --bin wurmiemania   # silent build
 ```
 
 `prepare_assets` converts the 541 BMPs from `../assets/original` into
@@ -21,13 +21,14 @@ Module map:
 |---|---|
 | `src/sim/` | raster physics, jobs, bonuses, projectiles, AI, settings, match state |
 | `src/ui.rs` | original label-based menus, setup, modal pickers |
-| `src/app.rs` | screen state machine, HUD, audio/music wiring |
-| `src/render.rs` | playfield texture, trails, heads |
+| `src/app.rs`, `src/main.rs` | frame loop, screen state, HUD, audio/music wiring |
+| `src/marquee.rs`, `src/keymap.rs`, `src/keyboard.rs` | welcome marquee; key/gamepad input |
+| `src/render.rs`, `src/firefx.rs` | playfield texture, trails, infernal fire |
 | `src/assets.rs`, `src/font.rs`, `src/dat.rs` | asset/label/DAT loading |
 | `src/audio.rs`, `src/music.rs` | MP3 sound effects; libopenmpt music |
 | `src/bin/prepare_assets.rs` | BMP conversion + manifest |
 
-The reverse-engineering notes are under `../analysis/specs/`.
+Behaviour references are in `../docs/original/`.
 
 ## Debug sandbox (testing sounds, jobs, bonuses)
 

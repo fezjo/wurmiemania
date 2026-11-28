@@ -1,23 +1,15 @@
-//! Parsers for the original CRLF-delimited `*.dat` configuration files.
+//! Parsers for the five CRLF-delimited data files (`02_config_data_assets.md`):
+//! one value per line, fixed field order per record.
 //!
-//! The DAT files are not INI files: they are flat sequences of values, one
-//! value per CRLF-terminated line. The meaning of each position is fixed by
-//! the original Delphi code. This module turns them into typed structs so the
-//! rest of the Rust port never has to index raw string slices.
+//! | file             | lines per record | fields                                       |
+//! |------------------|------------------|----------------------------------------------|
+//! | `keys.dat`       | 2                | key code, name                               |
+//! | `menu_items.dat` | 3                | name, width, height                          |
+//! | `sounds.dat`     | 2                | id, file                                     |
+//! | `preload.dat`    | 2                | texture name, material library               |
+//! | `music.dat`      | 6                | id, file, fade-in, fade-out, duration, blank |
 //!
-//! Layouts recovered from the distribution:
-//!
-//! | file              | fields per record | layout                                   |
-//! |-------------------|-------------------|------------------------------------------|
-//! | `keys.dat`        | 2                 | `virtual_key_code`, `name`               |
-//! | `menu_items.dat`  | 3                 | `name`, `x`, `y`                         |
-//! | `sounds.dat`      | 2                 | `id`, `file`                             |
-//! | `preload.dat`     | 2                 | `texture_name`, `package_name`           |
-//! | `music.dat`       | 6                 | `id`, `file`, `param1`, `param2`, `seconds`, `blank` |
-//!
-//! `music.dat` records end with an empty line. The final record in the
-//! distributed file has no trailing newline, so the parser pads the last
-//! record when needed.
+//! The last `music.dat` record has no trailing blank line, so the parser pads it.
 
 use std::fs;
 use std::path::Path;
@@ -27,9 +19,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyBinding {
-    /// Windows virtual-key code as written in the original file.
+    /// Key code as written in the file (ASCII for punctuation, see `15_deviations.md`).
     pub code: u32,
-    /// Internal name such as `a`, `f1`, `kleft`, or `num0`.
+    /// Display name such as `a`, `f1`, `kleft`, or `num0`.
     pub name: String,
 }
 
@@ -37,8 +29,8 @@ pub struct KeyBinding {
 pub struct MenuItem {
     /// Label texture stem, for example `press_a_key`.
     pub name: String,
-    pub x: i32,
-    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,21 +43,19 @@ pub struct SoundDef {
 pub struct MusicDef {
     pub id: u32,
     pub file: String,
-    /// Meaning not yet confirmed. Values observed: 1 or 2.
-    pub param1: u32,
-    /// Meaning not yet confirmed. Values observed: 2 or 3.
-    pub param2: u32,
-    /// Track length in seconds according to the original file.
+    /// Seconds of the volume slide up when the track starts.
+    pub fade_in: u32,
+    /// Seconds of the slide down at the end.
+    pub fade_out: u32,
+    /// Seconds after which the track is cut and faded out.
     pub duration_secs: u32,
-    /// Trailing blank field; preserved so the round-trip layout is visible.
-    pub reserved: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreloadEntry {
-    /// Texture stem, for example `logo` or `cherry1`.
+    /// Texture name, for example `logo` or `cherry1`.
     pub name: String,
-    /// Original GLScene texture package, for example `GLMLshots`.
+    /// Material library, for example `GLMLshots`.
     pub package: String,
 }
 
@@ -94,19 +84,6 @@ impl DatBundle {
         })
     }
 
-    /// Find the MP3 file associated with a numeric sound id.
-    pub fn sound_file(&self, id: u32) -> Option<&str> {
-        self.sounds
-            .iter()
-            .find(|sound| sound.id == id)
-            .map(|sound| sound.file.as_str())
-    }
-
-    /// Find a sound record by its MP3 file name.
-    pub fn sound_by_file(&self, file: &str) -> Option<&SoundDef> {
-        self.sounds.iter().find(|sound| sound.file == file)
-    }
-
     /// Human-readable summary used by the debug HUD.
     pub fn summary(&self) -> String {
         format!(
@@ -124,22 +101,20 @@ fn read_dat(path: &Path) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-/// Split CRLF text into records of `fields_per_record` non-empty lines.
-/// A final short record is padded only when `pad_last` is true (used by
-/// `music.dat`, whose final blank separator is absent).
+/// Split CRLF text into records of `fields_per_record` lines. A short final
+/// record is padded only when `pad_last` is true (`music.dat`).
 fn records(text: &str, fields_per_record: usize, pad_last: bool) -> Result<Vec<Vec<String>>> {
     let mut lines: Vec<String> = text
         .lines()
         .map(|line| line.trim_end_matches('\r').to_string())
         .collect();
 
-    // Remove a single trailing empty line, if present. Internal empty lines
-    // are significant (music.dat uses one as the record terminator).
+    // Internal empty lines are significant (`music.dat` record terminator).
     if lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
 
-    if !pad_last && lines.len() % fields_per_record != 0 {
+    if !pad_last && !lines.len().is_multiple_of(fields_per_record) {
         bail!(
             "expected a multiple of {fields_per_record} fields, found {} lines",
             lines.len()
@@ -189,8 +164,8 @@ pub fn parse_menu_items(text: &str) -> Result<Vec<MenuItem>> {
     for record in records(text, 3, false)? {
         out.push(MenuItem {
             name: record[0].clone(),
-            x: parse_i32(&record[1], "menu x")?,
-            y: parse_i32(&record[2], "menu y")?,
+            width: parse_i32(&record[1], "menu width")?,
+            height: parse_i32(&record[2], "menu height")?,
         });
     }
     Ok(out)
@@ -210,18 +185,15 @@ pub fn parse_sounds(text: &str) -> Result<Vec<SoundDef>> {
 pub fn parse_music(text: &str) -> Result<Vec<MusicDef>> {
     let mut out = Vec::new();
     for record in records(text, 6, true)? {
-        // A padded record that is entirely blank is an artifact of the final
-        // separator; skip it.
         if record.iter().all(|field| field.is_empty()) {
             continue;
         }
         out.push(MusicDef {
             id: parse_u32(&record[0], "music id")?,
             file: record[1].clone(),
-            param1: parse_u32(&record[2], "music param1")?,
-            param2: parse_u32(&record[3], "music param2")?,
+            fade_in: parse_u32(&record[2], "music fade-in")?,
+            fade_out: parse_u32(&record[3], "music fade-out")?,
             duration_secs: parse_u32(&record[4], "music duration")?,
-            reserved: record[5].clone(),
         });
     }
     Ok(out)
@@ -267,7 +239,7 @@ mod tests {
         let items = parse_menu_items("empty\r\n16\r\n16\r\npress_a_key\r\n106\r\n18\r\n").unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].name, "press_a_key");
-        assert_eq!((items[1].x, items[1].y), (106, 18));
+        assert_eq!((items[1].width, items[1].height), (106, 18));
     }
 
     #[test]
@@ -278,7 +250,26 @@ mod tests {
         assert_eq!(music[0].file, "track.xm");
         assert_eq!(music[0].duration_secs, 42);
         assert_eq!(music[1].file, "track2.mod");
-        assert_eq!(music[1].reserved, "");
+        assert_eq!(music[1].duration_secs, 47);
+    }
+
+    #[test]
+    fn shipped_files_have_original_record_counts() {
+        let dir = crate::config::original_root().join("dat");
+        if !dir.is_dir() {
+            return;
+        }
+        let d = DatBundle::load(&dir).unwrap();
+        assert_eq!(
+            (
+                d.keys.len(),
+                d.menu_items.len(),
+                d.sounds.len(),
+                d.music.len(),
+                d.preload.len()
+            ),
+            (93, 234, 42, 20, 176)
+        );
     }
 
     #[test]

@@ -1,8 +1,6 @@
 //! WurmieMania Rust port — shared library.
 //!
-//! This crate intentionally keeps game *rules* out of the infrastructure
-//! modules for now. See `analysis/specs/` for the game-logic specifications
-//! that will be implemented on top of this scaffold.
+//! Behaviour is specified by `docs/original/`; the game rules live in `sim`.
 
 pub mod app;
 pub mod assets;
@@ -15,8 +13,8 @@ pub mod firefx;
 pub mod font;
 pub mod keyboard;
 pub mod label_text;
-pub mod marquee;
 pub mod keymap;
+pub mod marquee;
 pub mod music;
 pub mod previews;
 pub mod render;

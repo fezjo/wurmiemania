@@ -4,7 +4,7 @@
 > pen, with a shadow that is not blended into antialiased edges. See
 > `docs/original/font_inventory.md`, `game/src/cooper.rs` and
 > `analysis/tools/font_match/`. Everything below is the historical record of the
-> failed attempts; its "§7 What to try next" and the Antique pick are obsolete.
+> failed attempts; the Antique pick is obsolete.
 
 **Date:** 2026-11-28
 **Scope:** resolving the `Volume:` label font for the setup screen
@@ -152,70 +152,14 @@ merged the letters. It must not be quoted as a match.
 
 ---
 
-## 6. Current tree state
+## 6. Where the result lives
 
-- `game/assets/custom/volume_sa.png` — rebuilt from **Antique, native size 18,
-  cap 13**, natural spacing, soft shadow; white ink 77×13 at (1,1) on a 128×32
-  canvas.
-- `game/src/ui.rs`:
-  - `VOLUME_LABEL_X = 295`
-  - `VOLUME_VALUE_X = 390` (was 400)
-  - `VOLUME_ROW_W = 125` (was 140)
-  - `VOLUME_Y = 430`
-- Build clean; `cargo test --lib` → **126 passed**.
-- The last in-game screenshot (`/tmp/wmfont/setup_small.png`) predates the
-  current asset: it was taken with the Star Black version.
-
----
-
-## 7. What to try next
-
-1. **Do not supersample.** The reference is a native 1-px-grid rasterisation.
-2. Control the **horizontal phase** instead: rasterise at 2× or 4× and
-   downsample with a chosen sample offset (BOX, phase (1,0) gives a stem edge of
-   ~252 next to 255 instead of ~120), or use a library with real sub-pixel
-   positioning (FreeType `FT_Set_Transform`, cairo/pango). Upstream, Pillow
-   cannot sub-pixel-position glyphs.
-3. Compare **all faces at exactly cap 13**, natural advances, no tracking.
-4. Show **grayscale** images at native size (1× or small integer zoom), one row,
-   reference first. Keep diff overlays soft (R = reference alpha, G = font
-   alpha); no binary masks in the displayed image.
-5. Decide on the face by **dimensions first**: only the Antique at native 18
-   gives 178 px at cap 13 among native integer sizes. Verify the stem phase
-   before any further scoring.
-
----
-
-## 8. Files
-
-### Repo
-- `game/assets/custom/volume_sa.png`
-- `game/src/ui.rs` (volume constants)
-- `game/assets/items/bonus_sa.png`, `background_effect_sa.png`
-
-### Fonts
-- `/tmp/fonts/COOPBL.ttf` — Cooper Black
-- `/tmp/fonts/cooper_std/CooperBlackStd.otf` — Cooper Std Black
-- `/tmp/fonts/CooperStar-Black.ttf`, `CooperStar-ExtraBold.ttf`
-- `/tmp/fonts/user_antique/Cooper Becker Antique Cond Regular/…ttf`
-- `/home/fezjo/Downloads/cooper-becker-antique.ttf` — regular Antique
-- `/tmp/fonts/user_new/owf/Cooper Black Pro Poster/…ttf`
-- `/tmp/fonts/user_new/poster/Cooper-Black-Poster Regular/…ttf`
-
-### Scripts and images (`/tmp/wmfont`)
-- `ef_test.py` — reference mask, word render, XOR/IoU
-- `size_sweep.py`, `gdi_sweep.py` — sweeps and charts
-- `gdirender2.c` — GDI renderer (build:
-  `mise x zig@0.17.1 -- zig cc -target x86_64-windows-gnu -O2 gdirender2.c -o gdirender2.exe -lgdi32 -luser32`)
-- `make_volume.py` — builds `volume_sa.png`
-- `diff_antique18.png`, `starblack_pair.png`, `antialiased_row_1x.png`,
-  `ef_diff_sheet.png`, `antialiased_with_diff.png`
-
-### GDI harness usage
-```bash
-DISPLAY=:97 WINEPREFIX=/tmp/wmfont/wp WINEDEBUG=-all \
-  wine /tmp/wmfont/gdirender2.exe <fontfile> <family> <weight> <text> \
-       <outprefix> <h0> <h1> [aa:0|1] [tracking]
-```
-Wine's GDI is a FreeType-based reimplementation, not Windows GDI. It is useful
-for a single-rasterizer comparison, not for reproducing Windows pixel output.
+- `game/src/cooper.rs` (renderer), `game/src/label_text.rs` (label strings),
+  `game/src/font.rs` (routing, `DYNAMIC_FONT_DEFAULT`),
+  `game/assets/custom/volume_sa.png` (regenerated with the same pipeline),
+  `game/assets/fonts/COOPBL.ttf`.
+- Rules and measurements: `docs/original/font_inventory.md`; comparison
+  scripts: `analysis/tools/font_match/`.
+- Sections 1-5 above are kept only as the list of mistakes to avoid: compare
+  at one common cap height, show grayscale at native size, never supersample,
+  and do not trust GDI family names containing `*`.
