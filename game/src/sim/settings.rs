@@ -563,6 +563,19 @@ mod tests {
     }
 
     #[test]
+    fn default_matches_the_shipped_cfg() {
+        let path = crate::config::original_root().join("wurmiemania.cfg");
+        let Ok(shipped) = fs::read(&path) else {
+            return;
+        };
+        let encoded = Settings::default().encode();
+        let records = 12 * PLAYER_RECORD_SIZE;
+        assert_eq!(encoded[..records], shipped[..records]);
+        // Globals up to the port's per-keyboard flag; the shipped padding is 0x20.
+        assert_eq!(encoded[GLOBAL_OFFSET..GLOBAL_OFFSET + 18], shipped[records..records + 18]);
+    }
+
+    #[test]
     fn active_and_team_counts() {
         let settings = Settings::default();
         assert_eq!(settings.active_count(), 2);

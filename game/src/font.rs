@@ -293,6 +293,23 @@ impl Font {
             .unwrap_or_else(|| self.measure_text(text, scale))
     }
 
+    /// Draw a glyph's whole texture stretched to `w` x `h` around the centre
+    /// `(cx, cy)`, like a `TGLHUDSprite` (the marquee sprites).
+    pub fn draw_glyph_stretched(&self, ch: char, cx: f32, cy: f32, w: f32, h: f32, color: Color) {
+        if let Some(glyph) = self.glyphs.get(&ch.to_ascii_uppercase()) {
+            macroquad::prelude::draw_texture_ex(
+                &glyph.sprite.texture,
+                cx - w * 0.5,
+                cy - h * 0.5,
+                color,
+                DrawTextureParams {
+                    dest_size: Some(Vec2::new(w, h)),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
     }

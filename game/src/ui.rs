@@ -15,6 +15,7 @@ use crate::assets::Assets;
 use crate::dat::DatBundle;
 use crate::font::Font;
 use crate::keyboard::{color_for_index, gamepad_control_name, DeviceKind, KeyboardManager};
+use crate::marquee::Marquee;
 use crate::previews::PreviewAssets;
 use crate::sim::settings::{
     Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, MAX_TEAMS, SPEED_OPTIONS,
@@ -87,6 +88,15 @@ impl LabelSizes {
             .map(|item| (item.name.clone(), (item.x as f32, item.y as f32)))
             .collect();
         Self { sizes }
+    }
+
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = (&'a str, (f32, f32))>) -> Self {
+        Self {
+            sizes: entries
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s))
+                .collect(),
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<(f32, f32)> {
@@ -592,6 +602,13 @@ fn hit(rect: (f32, f32, f32, f32), mx: f32, my: f32) -> bool {
     mx > x && mx < x + w && my > y && my < y + h
 }
 
+/// `mania` sprite: 256x256 centred at (320, 144) in the menu (`008a60e0:1943-1948`)
+/// and moved to y = 106 by the setup renderer (`008a2b20:111`).
+const LOGO_SIZE: f32 = 256.0;
+const LOGO_X: f32 = 320.0 - LOGO_SIZE / 2.0;
+const LOGO_MENU_Y: f32 = 144.0 - LOGO_SIZE / 2.0;
+const LOGO_SETUP_Y: f32 = 106.0 - LOGO_SIZE / 2.0;
+
 pub struct MainMenu {
     pub hovered: Option<MenuAction>,
     anim: HoverState<MenuAction>,
@@ -647,8 +664,7 @@ impl MainMenu {
         font: &Font,
         sizes: &LabelSizes,
         assets: &Assets,
-        time: f64,
-        marquee: &str,
+        marquee: &Marquee,
         warning: Option<&str>,
     ) {
         // Logo is a gfx texture, not a menu label.
@@ -656,11 +672,11 @@ impl MainMenu {
             if let Some(sprite) = assets.get(entry) {
                 macroquad::prelude::draw_texture_ex(
                     &sprite.texture,
-                    183.0,
-                    18.0,
+                    LOGO_X,
+                    LOGO_MENU_Y,
                     WHITE,
                     macroquad::prelude::DrawTextureParams {
-                        dest_size: Some(macroquad::prelude::Vec2::new(282.0, 282.0)),
+                        dest_size: Some(macroquad::prelude::Vec2::new(LOGO_SIZE, LOGO_SIZE)),
                         ..Default::default()
                     },
                 );
@@ -700,20 +716,132 @@ impl MainMenu {
         label(font, sizes, "copyright", 210.0, 460.0, 1.0, WHITE);
 
         if let Some(w) = warning {
-            label(font, sizes, w, 250.0, 110.0, 1.2, RED);
+            let x = if w == "select_more_teams" {
+                262.0
+            } else {
+                250.0
+            };
+            label(font, sizes, w, x, 110.0, 1.2, RED);
         }
-
-        // Cyan scrolling welcome marquee.
-        let text = if marquee.is_empty() {
-            "WELCOME TO WURMIEMANIA"
-        } else {
-            marquee
-        };
-        let width = font.measure_text_dyn(text, 0.5);
-        let x = 640.0 - (time as f32 * 100.0) % (width + 640.0);
-        font.draw_text_dyn(text, x, 390.0, 0.5, CYAN);
+        marquee.draw(font);
     }
 }
+
+/// Clickable value items of the setup's bottom section: id, material,
+/// top-left and base scale (`008a2b20:941-1076`; values are scale 1.0, the
+/// stereo glyphs 1.1). Shared by drawing and hit testing.
+fn bottom_values(settings: &Settings) -> Vec<(SetupHit, String, f32, f32, f32)> {
+    let on_off = |on: bool| if on { "on" } else { "off" }.to_string();
+    let show_hide = |show: bool, off: &str| if show { "show" } else { off }.to_string();
+    let mut v = vec![
+        (SetupHit::Bonus, on_off(settings.bonuses), 100.0, 302.0, 1.0),
+        (
+            SetupHit::SpeedMode,
+            if settings.constant_speed {
+                "constant"
+            } else {
+                "accelerating"
+            }
+            .to_string(),
+            100.0,
+            327.0,
+            1.0,
+        ),
+    ];
+    if settings.constant_speed {
+        let name = format!("{}b", settings.constant_speed());
+        v.push((SetupHit::ConstantSpeed, name, 222.0, 329.0, 1.0));
+    } else {
+        let from = format!("{}b", settings.from_speed());
+        let to = format!("{}b", settings.to_speed());
+        v.push((SetupHit::FromSpeed, from, 320.0, 329.0, 1.0));
+        v.push((SetupHit::ToSpeed, to, 448.0, 329.0, 1.0));
+    }
+    let start = START_POSITION_NAMES[settings.start_position.min(5) as usize];
+    v.extend([
+        (
+            SetupHit::StartPosition,
+            start.to_string(),
+            222.0,
+            351.0,
+            1.0,
+        ),
+        (
+            SetupHit::Games,
+            format!("{}b", settings.game_count()),
+            200.0,
+            377.0,
+            1.0,
+        ),
+        (
+            SetupHit::GameNumberFlag,
+            show_hide(settings.show_game_number, "hide"),
+            520.0,
+            375.0,
+            1.0,
+        ),
+        (
+            SetupHit::GameTimeFlag,
+            show_hide(settings.show_game_time, "hide"),
+            200.0,
+            391.0,
+            1.0,
+        ),
+        (
+            SetupHit::RealTimeFlag,
+            show_hide(settings.show_real_time, "hide"),
+            520.0,
+            391.0,
+            1.0,
+        ),
+        (
+            SetupHit::ScoreFlag,
+            show_hide(settings.show_score, "hide"),
+            200.0,
+            407.0,
+            1.0,
+        ),
+        (
+            SetupHit::PositionsFlag,
+            show_hide(settings.show_positions, "surprise"),
+            520.0,
+            407.0,
+            1.0,
+        ),
+        (
+            SetupHit::Background,
+            on_off(settings.background_effect),
+            230.0,
+            431.0,
+            1.0,
+        ),
+        (SetupHit::Sounds, on_off(settings.sounds), 114.0, 455.0, 1.0),
+        (SetupHit::Speech, on_off(settings.speech), 256.0, 455.0, 1.0),
+        (SetupHit::Music, on_off(settings.music), 387.0, 455.0, 1.0),
+        (
+            SetupHit::Stereo,
+            if settings.stereo_swap {
+                "rightleft"
+            } else {
+                "leftright"
+            }
+            .to_string(),
+            450.0,
+            439.0,
+            1.1,
+        ),
+    ]);
+    v
+}
+
+const START_POSITION_NAMES: [&str; 6] = [
+    "into_the_middle",
+    "away_from_the_middle",
+    "circle",
+    "proportional_random",
+    "random",
+    "race",
+];
 
 pub struct SetupScreen {
     pub hovered: Option<SetupHit>,
@@ -728,8 +856,8 @@ impl SetupScreen {
         }
     }
 
-    pub fn hover(&mut self, mx: f32, my: f32) {
-        self.hovered = self.hit_test(mx, my);
+    pub fn hover(&mut self, settings: &Settings, sizes: &LabelSizes, mx: f32, my: f32) {
+        self.hovered = self.hit_test(settings, sizes, mx, my);
         self.anim
             .update(self.hovered, macroquad::prelude::get_frame_time());
     }
@@ -738,7 +866,13 @@ impl SetupScreen {
         self.hovered
     }
 
-    pub fn hit_test(&self, mx: f32, my: f32) -> Option<SetupHit> {
+    pub fn hit_test(
+        &self,
+        settings: &Settings,
+        sizes: &LabelSizes,
+        mx: f32,
+        my: f32,
+    ) -> Option<SetupHit> {
         let header = [
             (SetupHit::AllTeams, "team", 84.0, 78.0, 52.0, 16.0),
             (SetupHit::AllActive, "active", 158.0, 78.0, 61.0, 16.0),
@@ -774,31 +908,21 @@ impl SetupScreen {
                 return Some(SetupHit::Job(i));
             }
         }
+        for (id, name, x, y, scale) in bottom_values(settings) {
+            let (rx, ry, rw, rh) = item_rect(sizes, &name, x, y, scale);
+            if hit((rx, ry, rw, rh), mx, my) {
+                return Some(id);
+            }
+        }
+        // Port extension: the word of the sound rows toggles it too, and the
+        // volume and device rows exist only in the port.
         let bottom = [
-            (SetupHit::Bonus, 26.0, 302.0, 64.0, 15.0),
-            (SetupHit::SpeedMode, 100.0, 327.0, 86.0, 16.0),
-            (SetupHit::ConstantSpeed, 222.0, 329.0, 40.0, 16.0),
-            (SetupHit::FromSpeed, 320.0, 329.0, 40.0, 16.0),
-            (SetupHit::ToSpeed, 448.0, 329.0, 40.0, 16.0),
-            (SetupHit::StartPosition, 222.0, 351.0, 205.0, 19.0),
-            (SetupHit::Games, 200.0, 377.0, 44.0, 16.0),
-            (SetupHit::GameNumberFlag, 520.0, 375.0, 54.0, 16.0),
-            (SetupHit::GameTimeFlag, 200.0, 391.0, 54.0, 16.0),
-            (SetupHit::RealTimeFlag, 520.0, 391.0, 54.0, 16.0),
-            (SetupHit::ScoreFlag, 200.0, 407.0, 54.0, 16.0),
-            (SetupHit::PositionsFlag, 520.0, 407.0, 92.0, 16.0),
-            (SetupHit::Background, 230.0, 431.0, 40.0, 16.0),
-            // Cover both the word and its ON/OFF value so clicking either
-            // toggles the setting. These x ranges match the draw layout below.
             (SetupHit::Sounds, 26.0, 455.0, 130.0, 16.0),
             (SetupHit::Speech, 170.0, 455.0, 130.0, 16.0),
             (SetupHit::Music, 314.0, 455.0, 140.0, 16.0),
-            // Master volume: right of `Background Effect`, above `Music`, and
-            // left of the original `LEFT RIGHT` stereo glyphs. 18 px covers
-            // the 17-px rendered label ink.
+            // Right of `Background Effect`, above `Music`, left of the stereo
+            // glyphs; 18 px covers the 17-px rendered label ink.
             (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
-            (SetupHit::Stereo, 450.0, 439.0, 56.0, 32.0),
-            // Port-only row above the player table.
             (SetupHit::PerKeyboard, 26.0, 38.0, 168.0, 18.0),
         ];
         for (id, x, y, w, h) in bottom {
@@ -823,11 +947,11 @@ impl SetupScreen {
             if let Some(sprite) = assets.get(entry) {
                 macroquad::prelude::draw_texture_ex(
                     &sprite.texture,
-                    205.0,
-                    -22.0,
+                    LOGO_X,
+                    LOGO_SETUP_Y,
                     WHITE,
                     macroquad::prelude::DrawTextureParams {
-                        dest_size: Some(macroquad::prelude::Vec2::new(230.0, 230.0)),
+                        dest_size: Some(macroquad::prelude::Vec2::new(LOGO_SIZE, LOGO_SIZE)),
                         ..Default::default()
                     },
                 );
@@ -972,164 +1096,39 @@ impl SetupScreen {
         }
 
         // Bottom section.
-        s("bonus", 26.0, 302.0, None);
-        s(
-            if settings.bonuses { "on" } else { "off" },
-            100.0,
-            302.0,
-            Some(SetupHit::Bonus),
-        );
-        s("speed", 26.0, 326.0, None);
-        s(
-            if settings.constant_speed {
-                "constant"
-            } else {
-                "accelerating"
-            },
-            100.0,
-            327.0,
-            Some(SetupHit::SpeedMode),
-        );
+        for (name, x, y) in [
+            ("bonus", 26.0, 302.0),
+            ("speed", 26.0, 326.0),
+            ("starting_position", 26.0, 350.0),
+            ("score_limit", 26.0, 374.0),
+            ("game_number", 340.0, 374.0),
+            ("game_time", 26.0, 390.0),
+            ("real_time", 340.0, 390.0),
+            ("score", 26.0, 406.0),
+            ("positions", 340.0, 406.0),
+            ("background_effect", 26.0, 430.0),
+            ("sounds", 26.0, 454.0),
+            ("speech", 170.0, 454.0),
+            ("music", 314.0, 454.0),
+        ] {
+            s(name, x, y, None);
+        }
         if !settings.constant_speed {
             s("from", 240.0, 327.0, None);
-            label_scaled_from_centre(
-                font,
-                sizes,
-                &format!("{}b", settings.from_speed()),
-                320.0,
-                329.0,
-                1.1,
-                item_scale(Some(SetupHit::FromSpeed)),
-                MENU_COLOR,
-            );
             s("to", 400.0, 327.0, None);
+        }
+        for (id, name, x, y, base) in bottom_values(settings) {
             label_scaled_from_centre(
                 font,
                 sizes,
-                &format!("{}b", settings.to_speed()),
-                448.0,
-                329.0,
-                1.1,
-                item_scale(Some(SetupHit::ToSpeed)),
-                MENU_COLOR,
-            );
-        } else {
-            label_scaled_from_centre(
-                font,
-                sizes,
-                &format!("{}b", settings.constant_speed()),
-                222.0,
-                329.0,
-                1.1,
-                item_scale(Some(SetupHit::ConstantSpeed)),
+                &name,
+                x,
+                y,
+                base,
+                base * anim.get(id),
                 MENU_COLOR,
             );
         }
-        s("starting_position", 26.0, 350.0, None);
-        let pos_name = [
-            "into_the_middle",
-            "away_from_the_middle",
-            "circle",
-            "proportional_random",
-            "random",
-            "race",
-        ][settings.start_position.min(5) as usize];
-        s(pos_name, 222.0, 351.0, Some(SetupHit::StartPosition));
-
-        s("score_limit", 26.0, 374.0, None);
-        label_scaled_from_centre(
-            font,
-            sizes,
-            &format!("{}b", settings.game_count()),
-            200.0,
-            377.0,
-            1.1,
-            item_scale(Some(SetupHit::Games)),
-            MENU_COLOR,
-        );
-        s("game_number", 340.0, 374.0, None);
-        s(
-            if settings.show_game_number {
-                "show"
-            } else {
-                "hide"
-            },
-            520.0,
-            375.0,
-            Some(SetupHit::GameNumberFlag),
-        );
-        s("game_time", 26.0, 390.0, None);
-        s(
-            if settings.show_game_time {
-                "show"
-            } else {
-                "hide"
-            },
-            200.0,
-            391.0,
-            Some(SetupHit::GameTimeFlag),
-        );
-        s("real_time", 340.0, 390.0, None);
-        s(
-            if settings.show_real_time {
-                "show"
-            } else {
-                "hide"
-            },
-            520.0,
-            391.0,
-            Some(SetupHit::RealTimeFlag),
-        );
-        s("score", 26.0, 406.0, None);
-        s(
-            if settings.show_score { "show" } else { "hide" },
-            200.0,
-            407.0,
-            Some(SetupHit::ScoreFlag),
-        );
-        s("positions", 340.0, 406.0, None);
-        s(
-            if settings.show_positions {
-                "show"
-            } else {
-                "surprise"
-            },
-            520.0,
-            407.0,
-            Some(SetupHit::PositionsFlag),
-        );
-        s("background_effect", 26.0, 430.0, None);
-        s(
-            if settings.background_effect {
-                "on"
-            } else {
-                "off"
-            },
-            230.0,
-            431.0,
-            Some(SetupHit::Background),
-        );
-        s("sounds", 26.0, 454.0, None);
-        s(
-            if settings.sounds { "on" } else { "off" },
-            114.0,
-            455.0,
-            Some(SetupHit::Sounds),
-        );
-        s("speech", 170.0, 454.0, None);
-        s(
-            if settings.speech { "on" } else { "off" },
-            256.0,
-            455.0,
-            Some(SetupHit::Speech),
-        );
-        s("music", 314.0, 454.0, None);
-        s(
-            if settings.music { "on" } else { "off" },
-            387.0,
-            455.0,
-            Some(SetupHit::Music),
-        );
         // Port-only title-case label (`Volume:`) with a rendered serif style,
         // then the value in the same cyan used by the other setting rows.
         // Every value uses the same fallback path, so `off`, `10` and
@@ -1159,17 +1158,6 @@ impl SetupScreen {
             item_scale(Some(SetupHit::Volume)),
             CYAN,
         );
-        s(
-            if settings.stereo_swap {
-                "rightleft"
-            } else {
-                "leftright"
-            },
-            450.0,
-            439.0,
-            Some(SetupHit::Stereo),
-        );
-
         // Draw the port-only keyboard list last so it sits above the player
         // rows and header instead of being painted over.
         if self.hovered == Some(SetupHit::PerKeyboard) {
@@ -2028,47 +2016,28 @@ pub fn modal_hit(modal: &Modal, mx: f32, my: f32) -> Option<ModalChoice> {
     modal.modal_hit(mx, my)
 }
 
-pub fn about(font: &Font, sizes: &LabelSizes, assets: &Assets) {
+pub fn about(font: &Font, sizes: &LabelSizes) {
     draw_rectangle(60.0, 26.0, 520.0, 344.0, Color::new(0.0, 0.0, 0.0, 1.0));
-    let _ = assets;
     if !font.draw_label_sized("about_pic", 64.0, 30.0, 512.0, 336.0, WHITE) {
         label(font, sizes, "about", 280.0, 180.0, 2.0, MENU_COLOR);
     }
 }
 
-/// Cycle helpers shared by the setup click handler.
-pub fn cycle_kind(kind: PlayerKind) -> PlayerKind {
-    kind.cycle()
-}
-
-pub fn cycle_job(job: u8) -> u8 {
-    let current = Job::from_code(job);
-    let index = Job::MENU_ORDER
-        .iter()
-        .position(|j| *j == current)
-        .unwrap_or(0);
-    Job::MENU_ORDER[(index + 1) % Job::MENU_ORDER.len()].code()
-}
-
-pub fn cycle_team(team: u8) -> u8 {
-    if team >= MAX_TEAMS as u8 {
-        1
-    } else {
-        team + 1
-    }
-}
-
-pub fn cycle_speed_index(index: u8) -> u8 {
-    (index + 1) % SPEED_OPTIONS.len() as u8
-}
-
-pub fn cycle_games_index(index: u8) -> u8 {
-    (index + 1) % GAME_COUNT_OPTIONS.len() as u8
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_sizes() -> LabelSizes {
+        LabelSizes::from_entries([
+            ("on", (30.0, 16.0)),
+            ("off", (40.0, 16.0)),
+            ("constant", (86.0, 16.0)),
+            ("50b", (23.0, 14.0)),
+            ("leftright", (56.0, 32.0)),
+            ("show", (54.0, 16.0)),
+            ("circle", (60.0, 16.0)),
+        ])
+    }
 
     #[test]
     fn hover_grows_multiplicatively_to_the_official_cap() {
@@ -2319,19 +2288,80 @@ mod tests {
     #[test]
     fn setup_audio_hitboxes_match_the_drawn_labels_and_values() {
         let setup = SetupScreen::new();
-        assert_eq!(setup.hit_test(30.0, 460.0), Some(SetupHit::Sounds));
-        assert_eq!(setup.hit_test(180.0, 460.0), Some(SetupHit::Speech));
-        assert_eq!(setup.hit_test(260.0, 460.0), Some(SetupHit::Speech));
-        assert_eq!(setup.hit_test(320.0, 460.0), Some(SetupHit::Music));
-        assert_eq!(setup.hit_test(400.0, 460.0), Some(SetupHit::Music));
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 30.0, 460.0),
+            Some(SetupHit::Sounds)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 180.0, 460.0),
+            Some(SetupHit::Speech)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 260.0, 460.0),
+            Some(SetupHit::Speech)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 320.0, 460.0),
+            Some(SetupHit::Music)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 400.0, 460.0),
+            Some(SetupHit::Music)
+        );
         // Volume moved right of `Background Effect`, above `Music`, and left
         // of the stereo glyphs.
-        assert_eq!(setup.hit_test(310.0, 438.0), Some(SetupHit::Volume));
-        assert_eq!(setup.hit_test(430.0, 438.0), Some(SetupHit::Volume));
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 310.0, 438.0),
+            Some(SetupHit::Volume)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 430.0, 438.0),
+            Some(SetupHit::Volume)
+        );
         // The background-effect and volume hit boxes do not overlap.
-        assert_eq!(setup.hit_test(250.0, 438.0), Some(SetupHit::Background));
-        assert_eq!(setup.hit_test(500.0, 445.0), Some(SetupHit::Stereo));
-        assert_eq!(setup.hit_test(600.0, 460.0), Some(SetupHit::Back));
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 250.0, 438.0),
+            Some(SetupHit::Background)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 500.0, 445.0),
+            Some(SetupHit::Stereo)
+        );
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 600.0, 460.0),
+            Some(SetupHit::Back)
+        );
+    }
+
+    #[test]
+    fn bottom_values_are_hit_at_their_own_position_and_size() {
+        let setup = SetupScreen::new();
+        let sizes = test_sizes();
+        let mut settings = Settings::default();
+        // Bonus is the value at x = 100 (30 wide when on, 40 when off), not the word.
+        assert_eq!(
+            setup.hit_test(&settings, &sizes, 120.0, 308.0),
+            Some(SetupHit::Bonus)
+        );
+        assert_eq!(setup.hit_test(&settings, &sizes, 135.0, 308.0), None);
+        settings.bonuses = false;
+        assert_eq!(
+            setup.hit_test(&settings, &sizes, 135.0, 308.0),
+            Some(SetupHit::Bonus)
+        );
+        assert_eq!(setup.hit_test(&settings, &sizes, 60.0, 308.0), None);
+        assert_eq!(
+            setup.hit_test(&settings, &sizes, 230.0, 335.0),
+            Some(SetupHit::ConstantSpeed)
+        );
+    }
+
+    #[test]
+    fn value_items_are_scale_one_and_stereo_glyphs_scale_1_1() {
+        let values = bottom_values(&Settings::default());
+        assert!(values
+            .iter()
+            .all(|v| (v.4 == 1.0) != (v.0 == SetupHit::Stereo)));
     }
 
     #[test]
@@ -2397,7 +2427,10 @@ mod tests {
     #[test]
     fn team_header_is_clickable() {
         let setup = SetupScreen::new();
-        assert_eq!(setup.hit_test(90.0, 82.0), Some(SetupHit::AllTeams));
+        assert_eq!(
+            setup.hit_test(&Settings::default(), &test_sizes(), 90.0, 82.0),
+            Some(SetupHit::AllTeams)
+        );
     }
 
     #[test]

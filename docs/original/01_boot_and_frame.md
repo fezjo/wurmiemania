@@ -871,7 +871,7 @@ The `TColor` values are Delphi `$00BBGGRR` values; `0xff00` is pure green and
 ## Port impact
 
 Rust modules: `game/src/app.rs` (state machine and frame order),
-`game/src/input.rs` (`FUN_008af568` order), `game/src/audio.rs` /
+`game/src/keymap.rs` / `game/src/keyboard.rs` (`FUN_008af568` order), `game/src/audio.rs` /
 `game/src/music.rs` (BASS poll and 20-channel scan), and the timing code that
 currently uses a fixed or frame-based step.
 

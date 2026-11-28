@@ -213,8 +213,10 @@ converting the item's top-left layout anchor `(x,y)` into the sprite's
 resize is symmetric about that same constructed centre; position is never
 recomputed.
 
-The cast to `int` truncates toward zero, so the centre can be up to one pixel
-left/above the exact half-size point.
+The `(int)` casts Ghidra prints in front of these calls are decompiler noise:
+the disassembly (`0x894839`, `0x89485e`) stores the sum with `fstp dword`, so
+`Position` is the exact float `x + width/2`, `y + height/2`; nothing is
+truncated.
 
 Finally `Visible := true` is unconditional at line `85`; the `+0x30` byte is
 **not** the sprite visibility, only the hover/click flag.
@@ -787,6 +789,21 @@ Spawn (`FUN_008c1628`):
 `FUN_008c1628` is called from state `0x29` (`008a60e0:2062`) and state `0x37`
 (About, `008a60e0:3240`), so the marquee runs behind the About overlay.
 
+Port notes (`game/src/marquee.rs`):
+
+* The text is the eight lowercase strings of `FormCreate`
+  (`00895d90:83-106`, lengths 33, 208, 210, 215, 225, 60, 64, 80 = 1095 =
+  `0x447`, which confirms the concatenation order). It includes the job
+  descriptions after the welcome sentences.
+* The glyph material is the one-character name (`a`..`z`, the `*_sa` pixel
+  set, which only has capitals); `menu_items.dat` holds `a`..`z`, `0`..`9`
+  with the metrics the table scan reads. Position is the sprite centre.
+* The new glyph's advance is stored for the *next* spawn:
+  `x_new = x_last + advance_last + kerning(new)`, with
+  `advance = 0.8 * w - kerning(self)`; spaces advance 9.0 without kerning.
+* Spaces are not drawn (material `" "` does not exist in the table; what the
+  original shows for a 1.6x1.6 sprite without a texture is unknown).
+
 ### 14. Results, countdown, and where hover runs
 
 `FUN_0089f130` is called only in these state cases:
@@ -983,8 +1000,9 @@ The result/main-menu scales are Delphi doubles passed as two words:
     only `'b'` actually moves.
 11. **The restart threshold and the scroll speed are the same constant 100.0**
     (`0x8c1ab4`).
-12. **Sprite position uses integer truncation**, so the centre can be off by
-    one pixel from the exact half-size point.
+12. **Sprite positions are plain f32.** The `(int)` casts in the Ghidra text
+    (constructor and marquee) are not conversions; the code stores `fstp dword`
+    (`0x894839`, `0x8c19f9`).
 13. **`FUN_0089f130`'s own arguments are ignored**; it reads the global manager,
    cursor and layer directly.
 
@@ -1026,57 +1044,58 @@ The result/main-menu scales are Delphi doubles passed as two words:
    destructor breakpoint would confirm whether the sprites are freed or just
    detached.
 
+8. **Marquee space sprites.** Spaces get a 1.6x1.6 sprite with material `" "`,
+   which has no texture in `menu_items.dat`; the port draws nothing.
+
 ## Port impact
 
-Relevant Rust: `game/src/ui.rs` (`HoverState`, `MainMenu::hover`,
-`label_scaled_from_centre`), `game/src/app.rs` (result-screen hit layout and
-`result_anim`).
+Relevant Rust: `game/src/ui.rs` (`HoverState`, `MainMenu`, `SetupScreen`,
+`label_scaled_from_centre`), `game/src/marquee.rs`, `game/src/app.rs`.
 
-* `HoverState::update` currently multiplies a hovered key **twice per frame**
-  (once in the loop if it is already tracked, then again in the `entry`
-  block). The original applies the factor exactly once per visible item per
-  frame. At 60 fps this makes growth roughly twice as fast as the original
-  until the cap. Fix: update every tracked item once; on the first hover just
-  insert it at its current size.
-* `HoverState` tracks only items that have been hovered. The original applies
-  the shrink branch to every visible item whose width is still above rest, but
-  untracked items in the port are already at rest, so the visible result is the
-  same. If the port ever changes sizes outside hover, this becomes a
-  difference.
-* `dt` is clamped to `0.1` in `HoverState::update`; the original feeds the raw
-  GLCadencer delta (double) into the factor.
-* The original's hit box uses `+0x18/+0x1c * baseScale`, while the drawn size
-  and the 1.05 cap use `+0x10/+0x14 * baseScale`. The port currently uses the
-  same label-size table for both drawing and hit testing. If the texture and
-  table sizes differ, the port's hit boxes and cap are wrong even though the
-  per-frame formula is right.
-* `MainMenu::hover` returns the **first** hit (`iter().find`). The original
-  returns the **last** hit in list order and grows every hit item. With the
-  current non-overlapping menu the id is the same, but the animation of an
-  overlapped item differs.
-* `label_scaled_from_centre` is **consistent** with the original: the sprite's
-  position is its centre and never changes, so growth is centred. It is not a
-  deviation. (The prompt's "guess" premise does not hold for this helper.)
-  There is no `hover_pulse` sine anywhere in `ui.rs` today; if one is
-  reintroduced it would be wrong, because `0x89f130` has no sine.
-* `label_scaled_from_centre` computes the centre with the **base** width, which
-  matches the fixed centre computed in `FUN_0089468c`. Keep that.
-* Result-screen hit boxes in `app.rs` are hard-coded `97×15` and `118×18`;
-  the original uses the `menu_items.dat` metrics times 1.1. Use the same table
-  as the main menu.
-* Round-over winner label scale: original winner string is 1.4, port draws 1.0;
-  team winner positions differ. Match-over `congratulations` is correct.
-* `MainMenu` hover must remain disabled in About and countdown states (the port
-  already draws About statically; ensure no hover/animation runs there).
-* The click latch must be consumed even when the hover id is 0, and the click
-  action uses the hover computed in the same frame.
+* `HoverState` applies the multiplicative step once per tracked item per
+  frame, caps at 1.05 and snaps back to 1.0 like the original. It clamps `dt`
+  to 0.1 s (the original feeds the raw cadencer delta); untracked items are at
+  rest, so tracking only hovered items is equivalent.
+* Hit boxes use the `menu_items.dat` table times the base scale, never the
+  animated size. The port also uses the table as the layout box of the drawn
+  label and for the hover cap, where the original uses the texture size
+  (`+0x10/+0x14`); labels are drawn at their natural ink size (see
+  `TRACKING.md`), so the two are not proven equal.
+* `MainMenu::hover` returns the first hit; the original returns the last. The
+  five menu rows never overlap, so the result is identical.
+* `label_scaled_from_centre` matches the original: the sprite centre is fixed
+  and growth is symmetric about it.
+* The marquee is the original 81-slot sprite scroller (`marquee.rs`, section
+  13): the 1095-character text, `menu_items.dat` metrics, 1.6x sprite size,
+  kerning, 100 px/s, restart below x = 100. It restarts whenever the menu is
+  re-entered from setup or a match (state `0x28`), not after About, and keeps
+  scrolling behind the About overlay.
+* The marquee glyph sprites stretch the whole 32 px glyph canvas to
+  `1.6 * table size`, which equals the `0.85` glyph scale used elsewhere.
+* The setup screen's clickable value items (bonus, speed, start position,
+  score limit, flags, sounds) are scale `1.0` and hit-tested with the exact
+  table size of the *currently shown* material (`bottom_values`); header
+  labels and the stereo glyphs are `1.1`.
+
+## Legacy-matching complexity
+
+* `marquee.rs`: the deferred advance (`x_new = x_last + advance_last +
+  kerning(new)`), the `'b'` baseline shift, the restart threshold equal to the
+  scroll speed and the 81-slot pool are forced by the original's layout of
+  proportional glyph sprites. A simpler equivalent (draw the whole string with
+  one pen offset) would only match the glyph spacing if the metrics were
+  applied in the same way, so the slot model is kept; the pool size could be a
+  `Vec` without any visible change.
+* `HoverState`: per-frame multiplicative growth with a snap at the cap and at
+  rest is dt-dependent in the original (about 10 frames to the cap at 60 fps);
+  a time-based tween would feel different at other frame rates.
 
 ## Implementation checklist
 
 Numbers the Rust port must reproduce exactly:
 
 1. Item anchor `(x,y)` is the **top-left** of the resting sprite. Stored sprite
-   centre is `(trunc(x + fullW/2), trunc(y + fullH/2))` where
+   centre is `(x + fullW/2, y + fullH/2)` (f32, no truncation) where
    `fullW = textureWidth * baseScale`, `fullH = textureHeight * baseScale`.
    Never recompute position on resize; growth is about that centre.
 2. Per frame, for every item with `+0x30 != 0`:
@@ -1107,10 +1126,7 @@ Numbers the Rust port must reproduce exactly:
 8. Result buttons: match-over `(380,370)/(380,390)`, round-over
    `(350,350)/(350,370)`, both scale 1.1, ids 20000/20001. Hover runs in both
    states. 20000 → main menu, 20001 → quit. Winner labels are hoverable 0.
-9. Marquee: 81 slots, 16×16, spawn x 650 first then
-   `last.x + prevAdvance + kerning`, y 400 (`'b'` → 401), size
-   `1.6 × glyphMetric`, speed `100*dt` left, remove below `-40`, restart after
-   1095 chars when last x `< 100`.
+9. Marquee: see section 13; implemented in `game/src/marquee.rs`.
 10. Click latch is a one-bit flag consumed on the next frame; no click position.
 
 ## Functions documented

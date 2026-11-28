@@ -59,8 +59,10 @@ The exceptions and the new reports below stay open.
 - [x] Stutter: fixed in both debug and release. `[profile.dev] opt-level = 2`
   was added; the debug build now measures ~6.9 ms/frame here (was ~75 ms). A
   startup warning/README note is still present.
-- [ ] Menu marquee is still composed glyphs, not the original 81-sprite
-  marquee. This is the scrolling welcome text at the bottom of the main menu.
+- [?] Menu marquee is now the original 81-slot sprite scroller
+  (`marquee.rs`) with the full 1095-character text. Also changed to the
+  decompiled values and awaiting a visual check: menu/setup logo geometry,
+  setup value-item scale and hit boxes, inverted on/off feedback sounds.
 
 ### UI / setup
 - [x] Hover grows from the centre, multiplicative `1+0.3·dt`, cap 1.05, and
@@ -559,8 +561,7 @@ Comparison sources:
 - [x] **Worm head glow/body thickness may differ.**
   - The original shows a bright GLScene head/glow. Added a ~26 px concentric
     white/player-colour glow at each live head with a small sine pulse.
-- [ ] **Menu marquee is composed glyphs, not the original 81-sprite marquee.**
-  - Looks similar; speed/spacing may differ.
+- [?] **Menu marquee ported from `FUN_008c1628`** (see the UI section above).
 
 ### Weapons / effects
 

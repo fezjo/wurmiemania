@@ -699,7 +699,7 @@ questions*.
   key-rebind states have no `DAT_009053bf` check.
 * Escape in the main setup state `0x2a` is not handled at all; only the non-key
   popup states check `DAT_009053bf`. There is no Escape-to-main-menu path in the
-  decompiled state `0x2a`.
+  decompiled state `0x2a` (the port adds one, see `15_deviations.md`).
 
 ## Constants
 
@@ -820,10 +820,7 @@ Little-endian halves are passed as `(low, high)`; e.g. `0x9999999a` +
 ## Port impact
 
 Current implementation: `game/src/ui.rs` (`SetupScreen`, `Modal`,
-`label_scaled_from_centre`) and `game/src/app.rs` (`tick_setup`). Do **not**
-edit as part of this document; the following are the places where the current
-port is a guess or contradicts the decompiled code. Accepted deviations should
-be recorded in `15_deviations.md` with a reason and owner.
+`label_scaled_from_centre`) and `game/src/app.rs` (`tick_setup`).
 
 Confirmed-correct geometry in the port:
 
@@ -879,64 +876,55 @@ Fixed in the port (previously listed here):
 8. **Panels clamped.** Popups are no longer clamped to the 640×480 frame; the
    original places them at the raw cursor-relative coordinates.
 
-Guesses / contradictions to fix later:
+Fixed in the port (second pass):
 
-9. **Hit boxes and scales.** `game/src/ui.rs` uses guessed widths/heights
-   and applies `1.1` to headers; the original uses material extents at `+0x18/
-   +0x1c` and the per-item scale (`1.1` headers/`back`/`leftright`, `1.0`
-   values and popup rows, `0.9` swatches) (`0089f130:29-36`,
-   `008a2b20:113-316`, `008a2b20:941-1076`). The 14-player rows deliberately
-   use `0.9` to fit the compressed pitch.
-10. **Modal background/border/colour.** `game/src/ui.rs:1326-1327` draws a
-    black rectangle and cyan border, and `game/src/ui.rs:1395` draws
-    `press_a_key` in yellow. More generally the port tints label textures with
-    `MENU_COLOR`/`WHITE`/`YELLOW`; the original sets a **material name** and
-    lets the material supply the pixels (`0089468c:51-53`, `0087783c`). The
-    decompiled original only sets the `empty` material and the `press_a_key`
-    material (`008a5534:16`, `008a4914:75`); any border/colour must come from
-    those materials.
-11. **Rebind acceptance and Escape.** `game/src/app.rs:270-317` accepts the
-    first pressed key and closes on Escape. The original requires press+release
-    and exactly one key (`008a60e0:2770-2777`). The original key states have
-    **no** `DAT_009053bf` Escape-cancel path; Escape is bindable like any other
-    key, and the only non-binding cancel is a click with id `0`
-    (`008a60e0:2807-2812`, `2857-2862`, `2907-2912`).
-12. **Escape closes the whole setup screen.** `game/src/app.rs:319-323` saves
-    and returns to the main menu. State `0x2a` has no `DAT_009053bf` check, so
-    the original has no such path (`008a60e0:2180-2545`).
-13. **Dead bulk arms filter active players.** `game/src/app.rs:346-360` filters
-    `player.kind.is_active()`. `Modal::from_setup_hit` intercepts those hits
-    first, and the reachable modal `All` path at `game/src/ui.rs:900-921`
-    applies to all twelve records, which matches the original
-    (`008a60e0:2588-2613`, `2697-2723`). The dead arms are a misleading guess,
-    not a reachable difference.
-14. **Dead direct-cycle arms.** `game/src/app.rs:362-370` cycles type/team/job.
-    `Modal::from_setup_hit` intercepts those hits first, so the reachable path
-    opens the modal, matching the original (`008a60e0:2218-2356`). The cycle
-    arms are unreachable dead code, not a reachable difference.
-15. **Logo placement.** `game/src/ui.rs:520-531` draws a 230×230 logo at
-    `(205,-22)`. The original only sets the `mania` sub-object to Y 106.0, X
-    remaining 320 from the menu (`008a2b20:111`; `008a60e0:1948-1949`), so the
-    port's logo geometry is a guess.
-16. **Toggle sounds are not inverted like the original.**
-    `game/src/app.rs:1166-1168` plays `on.mp3` when a flag turns on and
-    `off.mp3` when it turns off. The original's `off.mp3`/`on.mp3` choice is
-    inverted (`008a60e0:2186-2193`, `2465-2472`). The five hide/show flags
-    (`GameNumberFlag`, `GameTimeFlag`, `RealTimeFlag`, `ScoreFlag`,
-    `PositionsFlag`) use `menuclick.mp3` in the port (`game/src/app.rs:400-419`)
-    but `off.mp3`/`on.mp3` in the original (`008a60e0:2382-2389`,
-    `2412-2419`, `2424-2431`, `2186-2193`, `2453-2460`).
-17. **Zero values draw placeholder labels.** `PlayerKind::Empty` and `Job::None`
-    both have a `label()` (`game/src/sim/settings.rs:42-49`, `130-132`), so the
-    port draws `off` for kind 0 and `empty` for job 0. The original adds **no
-    item at all** for kind 0 or job 0 (`008a2b20:206-302`, `424-937`), and also
-    for kind >4. This only shows up with a zeroed or hand-edited cfg, but it is
-    a real difference from the decompiled renderer.
-18. **Missing key-name fallback.** The original uses `f12` for any key code
-    absent from `keys.dat` (`0089f3e8:34-36`, string at `0x89f46c`). The port's
-    `key_name` (`game/src/keymap.rs:235-253`) returns `vk{code}` or a
-    punctuation name instead. The first-match behaviour itself matches
-    (including `kright` for 39).
+9. **Value scales and hit boxes.** The clickable bottom-section values are
+   scale `1.0` and hit-tested with the table size of the material currently
+   shown (`on` 30, `off` 40, `constant` 86, `accelerating` 118, ...); before,
+   they were drawn at 1.1 and the `Bonus` hit box covered the word instead of
+   the value at x = 100. Headers, `back` and the stereo glyphs stay 1.1.
+10. **Logo.** `mania` is 256x256 centred at (320,144) in the menu and
+    (320,106) in setup (`008a60e0:1943-1948`, `008a2b20:111`).
+11. **Dead handler arms.** The direct-cycle and bulk arms in `tick_setup`
+    (type, team, job, start position, score limit, speeds, bulk headers) were
+    unreachable because `Modal::from_setup_hit` opens a popup for them; the arms
+    and the second `rebind` code path are removed.
+12. **Flag feedback sounds** follow the inverted original: turning a flag on
+    plays `off.mp3`, turning it off plays `on.mp3`, before the flag changes, for
+    bonus, the five hide/show flags, sounds, speech, music and background effect
+    (`008a60e0:2186-2193`, `2381-2494`; strings `0x8aac24` = `on.mp3`,
+    `0x8aac34` = `off.mp3`). Speed mode and stereo play `menuclick.mp3`.
+
+Still different from the original (see `15_deviations.md`):
+
+* Row hit boxes (team, active, keys, job) use generous fixed widths with the
+  14-player 14 px pitch instead of the exact table sizes at scale 1.0.
+* Escape cancels the key-rebind popup (the original binds Escape) and leaves
+  the setup screen (the original has no such path). The port also lets a click
+  on the word of the sounds/speech/music rows toggle the flag.
+* A missing key name shows `vk<code>`/a punctuation name, not `f12`.
+* Kind 0 / job 0 draw a placeholder label; the original draws nothing.
+* Modal frames are a black/cyan rectangle; the original shows the `empty`
+  material.
+
+## Legacy-matching complexity
+
+* `ui.rs` `Modal` geometry: popup rectangles are derived from the raw mouse
+  position with the original's offsets (job popup `-(mouseY/2)+58+16p`, score
+  `mouse-38/-46`, start-position last row 17 px gap, player-kind row order
+  human/off). They are forced by the original's builders (`008a4a04`,
+  `008a57a4`, `008a5534`, `008a60e0:2218-2346`); there is no simpler layout
+  rule that reproduces them.
+* `bottom_values` / `item_rect`: hit boxes depend on the width of the *shown*
+  material (`on` 30 vs `off` 40, `accelerating` 118, ...), which is how the
+  original hit-tests (`+0x18/+0x1c` of the current item).
+* `sim/settings.rs`: the 12-byte player record with unused bytes `+2..+7`, the
+  164-byte global block and its padding bytes are kept byte-compatible so the
+  shipped `wurmiemania.cfg` loads unchanged; the port's volume, per-keyboard
+  flag and device ids live in those padding/reserved bytes.
+* `keymap.rs`: `keys.dat` uses ASCII codes for punctuation that collide with
+  real VK codes; the port uses `VK_OEM_*` codes plus a first-match name lookup.
+  Simpler: one scancode table, but the cfg must stay compatible.
 
 ## Implementation checklist
 

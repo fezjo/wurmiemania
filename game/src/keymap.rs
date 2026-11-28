@@ -234,11 +234,6 @@ pub fn poll_macroquad_snapshot() -> InputSnapshot {
     snap
 }
 
-/// Backwards-compatible name used by older callers and tests.
-pub fn poll_snapshot() -> InputSnapshot {
-    poll_macroquad_snapshot()
-}
-
 pub fn first_pressed(snap: &InputSnapshot) -> Option<u8> {
     (0..256u16).find(|&vk| snap.pressed[vk as usize]).map(|vk| vk as u8)
 }

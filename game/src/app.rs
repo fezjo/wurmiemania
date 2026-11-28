@@ -22,6 +22,7 @@ use crate::keyboard::{
     default_gamepad_controls, default_keyboard_controls, CapturedInput, DeviceKind, KeyboardManager,
 };
 use crate::keymap;
+use crate::marquee::Marquee;
 use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
 use crate::previews::PreviewAssets;
 use crate::render::GameView;
@@ -30,7 +31,7 @@ use crate::sim::settings::{
     self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
 };
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
-use crate::ui::{self, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
+use crate::ui::{self, KeySlot, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -38,13 +39,6 @@ enum Screen {
     Setup,
     About,
     Match,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeySlot {
-    Left,
-    Right,
-    Fire,
 }
 
 /// Clickable items on the round-over / match-over screens. The original adds
@@ -77,6 +71,7 @@ pub struct App {
     /// Two `TGLFireFXManager` equivalents per worm: A (red) and B (green).
     fire: Vec<[FireFx; 2]>,
     menu: MainMenu,
+    marquee: Marquee,
     setup: SetupScreen,
     modal: Option<ui::Modal>,
 
@@ -93,7 +88,6 @@ pub struct App {
     abort_confirm: bool,
     warning: Option<&'static str>,
     warning_timer: f64,
-    rebind: Option<(usize, KeySlot)>,
     modal_anim: ui::HoverState<ui::ModalChoice>,
     result_anim: ui::HoverState<ResultButton>,
     last_countdown: Option<u8>,
@@ -111,8 +105,6 @@ pub struct App {
     crowd_delay: f64,
     match_over_time: f64,
 }
-
-const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
 
 // Fixed Windows virtual-key codes for the sandbox debug hotkeys. Letters and
 // digits map to their ASCII values; Tab and Escape use the Windows codes.
@@ -356,6 +348,7 @@ impl App {
             fire_material,
             fire,
             menu: MainMenu::new(),
+            marquee: Marquee::new(),
             setup: SetupScreen::new(),
             modal: None,
             screen: Screen::MainMenu,
@@ -368,7 +361,6 @@ impl App {
             abort_confirm: false,
             warning: None,
             warning_timer: 0.0,
-            rebind: None,
             modal_anim: ui::HoverState::new(),
             result_anim: ui::HoverState::new(),
             last_countdown: None,
@@ -445,6 +437,9 @@ impl App {
             }
         }
 
+        if matches!(self.screen, Screen::MainMenu | Screen::About) {
+            self.marquee.step(&self.sizes, dt);
+        }
         match self.screen {
             Screen::MainMenu => self.tick_main_menu(),
             Screen::Setup => self.tick_setup(),
@@ -463,10 +458,16 @@ impl App {
         }
     }
 
+    /// Entering state `0x28` rebuilds the menu and restarts the marquee.
+    fn enter_main_menu(&mut self) {
+        self.screen = Screen::MainMenu;
+        self.marquee = Marquee::new();
+    }
+
     fn abort_match(&mut self) {
         // Original in-game abort returns to the main menu (state 4).
         self.abort_confirm = false;
-        self.screen = Screen::MainMenu;
+        self.enter_main_menu();
         self.game.phase = Phase::MainMenu;
         self.sound("menuclick.mp3");
         self.play_music("dlz-i1rm.xm", true);
@@ -584,7 +585,8 @@ impl App {
     }
 
     fn tick_setup(&mut self) {
-        self.setup.hover(self.mouse_x, self.mouse_y);
+        self.setup
+            .hover(&self.settings, &self.sizes, self.mouse_x, self.mouse_y);
 
         if let Some(modal) = self.modal {
             let hovered = match modal.modal_hit(self.mouse_x, self.mouse_y) {
@@ -651,11 +653,6 @@ impl App {
                 // The macroquad fallback keeps single-keyboard play working
                 // when /dev/input is not readable.
                 if let Some(captured) = self.capture_setup_input() {
-                    let slot = match slot {
-                        ui::KeySlot::Left => KeySlot::Left,
-                        ui::KeySlot::Right => KeySlot::Right,
-                        ui::KeySlot::Fire => KeySlot::Fire,
-                    };
                     self.apply_captured_binding(player, slot, captured);
                     self.modal = None;
                     self.save_settings();
@@ -666,23 +663,9 @@ impl App {
             return;
         }
 
-        if let Some((player, slot)) = self.rebind {
-            if self.snap.key_pressed(27) {
-                self.rebind = None;
-                return;
-            }
-            if let Some(captured) = self.capture_setup_input() {
-                self.apply_captured_binding(player, slot, captured);
-                self.rebind = None;
-                self.sound("key.mp3");
-                self.save_settings();
-            }
-            return;
-        }
-
         if self.snap.key_pressed(27) {
             self.save_settings();
-            self.screen = Screen::MainMenu;
+            self.enter_main_menu();
             self.sound("menuclick.mp3");
             return;
         }
@@ -698,110 +681,82 @@ impl App {
             self.modal_anim = ui::HoverState::new();
             return;
         }
-        let mut changed = true;
         match hit {
             SetupHit::Back => {
                 self.save_settings();
-                self.screen = Screen::MainMenu;
+                self.enter_main_menu();
                 self.sound("menuclick.mp3");
                 self.play_music("dlz-i1rm.xm", true);
                 return;
             }
-            SetupHit::AllActive => {
-                let next = self.settings.players[0].kind.cycle();
-                for player in &mut self.settings.players {
-                    if player.kind.is_active() {
-                        player.kind = next;
-                    }
-                }
-            }
-            SetupHit::AllJobs => {
-                let next = ui::cycle_job(self.settings.players[0].job);
-                for player in &mut self.settings.players {
-                    if player.kind.is_active() {
-                        player.job = next;
-                    }
-                }
-            }
-            SetupHit::AllTeams => {
-                // Handled by `Modal::from_setup_hit` above: the header opens
-                // the team picker in apply-to-all mode.
-                changed = false;
-            }
-            SetupHit::Active(i) => {
-                self.settings.players[i].kind = self.settings.players[i].kind.cycle();
-            }
-            SetupHit::Team(i) => {
-                self.settings.players[i].team = ui::cycle_team(self.settings.players[i].team);
-            }
-            SetupHit::Job(i) => {
-                self.settings.players[i].job = ui::cycle_job(self.settings.players[i].job);
-            }
-            SetupHit::LeftKey(i) => {
-                self.rebind = Some((i, KeySlot::Left));
-                changed = false;
-            }
-            SetupHit::RightKey(i) => {
-                self.rebind = Some((i, KeySlot::Right));
-                changed = false;
-            }
-            SetupHit::FireKey(i) => {
-                self.rebind = Some((i, KeySlot::Fire));
-                changed = false;
-            }
+            SetupHit::AllActive
+            | SetupHit::AllJobs
+            | SetupHit::AllTeams
+            | SetupHit::Active(_)
+            | SetupHit::Team(_)
+            | SetupHit::Job(_)
+            | SetupHit::LeftKey(_)
+            | SetupHit::RightKey(_)
+            | SetupHit::FireKey(_)
+            | SetupHit::StartPosition
+            | SetupHit::Games
+            | SetupHit::ConstantSpeed
+            | SetupHit::FromSpeed
+            | SetupHit::ToSpeed => unreachable!("these open a modal"),
             SetupHit::Bonus => {
-                self.settings.bonuses = !self.settings.bonuses;
-                self.toggle_sound(self.settings.bonuses);
+                let on = !self.settings.bonuses;
+                self.flag_sound(on);
+                self.settings.bonuses = on;
             }
             SetupHit::SpeedMode => {
                 self.settings.constant_speed = !self.settings.constant_speed;
                 self.sound("menuclick.mp3");
             }
-            SetupHit::StartPosition => {
-                self.settings.start_position = (self.settings.start_position + 1) % 6;
-                self.sound("menuclick.mp3");
-            }
-            SetupHit::Games => {
-                self.settings.game_count_index =
-                    ui::cycle_games_index(self.settings.game_count_index);
-                self.sound("menuclick.mp3");
-            }
             SetupHit::GameNumberFlag => {
-                self.settings.show_game_number = !self.settings.show_game_number;
-                self.sound("menuclick.mp3");
+                let on = !self.settings.show_game_number;
+                self.flag_sound(on);
+                self.settings.show_game_number = on;
             }
             SetupHit::GameTimeFlag => {
-                self.settings.show_game_time = !self.settings.show_game_time;
-                self.sound("menuclick.mp3");
+                let on = !self.settings.show_game_time;
+                self.flag_sound(on);
+                self.settings.show_game_time = on;
             }
             SetupHit::RealTimeFlag => {
-                self.settings.show_real_time = !self.settings.show_real_time;
-                self.sound("menuclick.mp3");
+                let on = !self.settings.show_real_time;
+                self.flag_sound(on);
+                self.settings.show_real_time = on;
             }
             SetupHit::ScoreFlag => {
-                self.settings.show_score = !self.settings.show_score;
-                self.sound("menuclick.mp3");
+                let on = !self.settings.show_score;
+                self.flag_sound(on);
+                self.settings.show_score = on;
             }
             SetupHit::PositionsFlag => {
-                self.settings.show_positions = !self.settings.show_positions;
-                self.sound("menuclick.mp3");
+                let on = !self.settings.show_positions;
+                self.flag_sound(on);
+                self.settings.show_positions = on;
             }
             SetupHit::Background => {
-                self.settings.background_effect = !self.settings.background_effect;
-                self.toggle_sound(self.settings.background_effect);
+                let on = !self.settings.background_effect;
+                self.flag_sound(on);
+                self.settings.background_effect = on;
             }
             SetupHit::Sounds => {
-                self.settings.sounds = !self.settings.sounds;
-                self.toggle_sound(self.settings.sounds);
+                let on = !self.settings.sounds;
+                self.flag_sound(on);
+                self.settings.sounds = on;
             }
             SetupHit::Speech => {
-                self.settings.speech = !self.settings.speech;
-                self.toggle_sound(self.settings.speech);
+                let on = !self.settings.speech;
+                self.flag_sound(on);
+                self.settings.speech = on;
             }
             SetupHit::Music => {
-                self.settings.music = !self.settings.music;
-                self.toggle_sound(self.settings.music);
-                if self.settings.music {
+                let on = !self.settings.music;
+                self.flag_sound(on);
+                self.settings.music = on;
+                if on {
                     self.play_music("dlz-i1rm.xm", true);
                 } else {
                     self.stop_music_now();
@@ -822,25 +777,8 @@ impl App {
                 self.keyboards.rescan();
                 self.sound("menuclick.mp3");
             }
-            SetupHit::ConstantSpeed => {
-                self.settings.constant_speed_index =
-                    ui::cycle_speed_index(self.settings.constant_speed_index);
-                self.sound("menuclick.mp3");
-            }
-            SetupHit::FromSpeed => {
-                self.settings.from_speed_index =
-                    ui::cycle_speed_index(self.settings.from_speed_index);
-                self.sound("menuclick.mp3");
-            }
-            SetupHit::ToSpeed => {
-                self.settings.to_speed_index =
-                    ui::cycle_speed_index(self.settings.to_speed_index);
-                self.sound("menuclick.mp3");
-            }
         }
-        if changed {
-            self.save_settings();
-        }
+        self.save_settings();
     }
 
     /// Advance the two GLScene fire managers of every worm. The flame
@@ -984,7 +922,7 @@ impl App {
                 self.mouse_x,
                 self.mouse_y,
             ) {
-                self.screen = Screen::MainMenu;
+                self.enter_main_menu();
                 self.game.phase = Phase::MainMenu;
                 self.sound("menuclick.mp3");
                 self.play_music("dlz-i1rm.xm", true);
@@ -1009,8 +947,7 @@ impl App {
                     &self.font,
                     &self.sizes,
                     &self.assets,
-                    macroquad::prelude::get_time(),
-                    MARQUEE,
+                    &self.marquee,
                     self.warning,
                 );
             }
@@ -1034,23 +971,11 @@ impl App {
                         &self.previews,
                     );
                 }
-                if let Some((i, slot)) = self.rebind {
-                    let text = match slot {
-                        KeySlot::Left => "LEFT KEY",
-                        KeySlot::Right => "RIGHT KEY",
-                        KeySlot::Fire => "FIRE KEY",
-                    };
-                    self.font.draw_text_dyn(
-                        &format!("PLAYER {}: PRESS A KEY OR PAD CONTROL FOR {}", i + 1, text),
-                        80.0,
-                        220.0,
-                        0.5,
-                        ui::YELLOW,
-                    );
-                }
             }
             Screen::About => {
-                ui::about(&self.font, &self.sizes, &self.assets);
+                self.menu
+                    .draw(&self.font, &self.sizes, &self.assets, &self.marquee, None);
+                ui::about(&self.font, &self.sizes);
             }
             Screen::Match => {
                 self.view.draw(&self.game);
@@ -1879,8 +1804,11 @@ impl App {
         }
     }
 
-    fn toggle_sound(&mut self, on: bool) {
-        self.sound(if on { "on.mp3" } else { "off.mp3" });
+    /// Setup feedback for an on/off flag. The original plays `off.mp3` when
+    /// the flag turns on and `on.mp3` when it turns off (`008a60e0:2186-2193`),
+    /// before the flag changes, so toggling `sounds` is heard only when it was on.
+    fn flag_sound(&mut self, new_value: bool) {
+        self.sound(if new_value { "off.mp3" } else { "on.mp3" });
     }
 }
 
