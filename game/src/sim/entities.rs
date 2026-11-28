@@ -1205,7 +1205,7 @@ impl Default for Entities {
 
 /// Sprite bounds of projectiles: sprite x/y outside -10..650 / -10..490.
 fn is_outside(x: f64, y: f64) -> bool {
-    x < -26.0 || x > 634.0 || y < -66.0 || y > 434.0
+    !(-26.0..=634.0).contains(&x) || !(-66.0..=434.0).contains(&y)
 }
 
 fn update_killer_fireball(

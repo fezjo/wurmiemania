@@ -549,9 +549,9 @@ mod tests {
         assert_eq!(settings.players[1].key_right, 68);
         assert_eq!(settings.players[1].key_fire, 83);
         assert_eq!(settings.players[2].job, 0xff);
-        assert_eq!(settings.background_effect, true);
-        assert_eq!(settings.music, true);
-        assert_eq!(settings.stereo_swap, false);
+        assert!(settings.background_effect);
+        assert!(settings.music);
+        assert!(!settings.stereo_swap);
         assert_eq!(settings.game_count(), 50);
         assert_eq!(settings.constant_speed(), 50);
         assert_eq!(settings.from_speed(), 70);

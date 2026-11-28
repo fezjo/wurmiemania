@@ -543,10 +543,7 @@ impl<K: Eq + std::hash::Hash + Copy> HoverState<K> {
             }
         }
         if let Some(key) = hovered {
-            if !self.scales.contains_key(&key) {
-                self.scales
-                    .insert(key, (1.0 * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX));
-            }
+            self.scales.entry(key).or_insert_with(|| (1.0 * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX));
         }
         // Drop fully shrunk non-hovered entries; keep the current one.
         self.scales
@@ -612,6 +609,12 @@ const LOGO_SETUP_Y: f32 = 106.0 - LOGO_SIZE / 2.0;
 pub struct MainMenu {
     pub hovered: Option<MenuAction>,
     anim: HoverState<MenuAction>,
+}
+
+impl Default for MainMenu {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MainMenu {
@@ -848,6 +851,12 @@ pub struct SetupScreen {
     anim: HoverState<SetupHit>,
 }
 
+impl Default for SetupScreen {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SetupScreen {
     pub fn new() -> Self {
         Self {
@@ -1012,7 +1021,7 @@ impl SetupScreen {
         }
         s("back", 574.0, 454.0, Some(SetupHit::Back));
 
-        for i in 0..MAX_PLAYERS {
+        for (i, swatch) in PLAYER_SWATCHES.iter().enumerate().take(MAX_PLAYERS) {
             let y = 98.0 + 14.0 * i as f32;
             let p = settings.players[i];
             // Player number. 1..12 have pre-rendered labels. 13/14 are
@@ -1040,7 +1049,7 @@ impl SetupScreen {
                 );
             }
             // Colour swatch (not clickable itself).
-            label(font, sizes, PLAYER_SWATCHES[i], 7.0, y + 2.0, 0.75, WHITE);
+            label(font, sizes, swatch, 7.0, y + 2.0, 0.75, WHITE);
             // Team digit + c.
             label_scaled_from_centre(
                 font,
@@ -1466,7 +1475,7 @@ impl Modal {
     /// that row. Use [`Modal::job_at`] to reproduce the original mouse-relative
     /// placement.
     pub fn job(target: ModalTarget) -> Self {
-        let row_y = 98.0 + 14.0 * target.anchor_row() as f32;
+        let row_y = 98.0 + 14.0 * target.anchor_row();
         Self::job_at(target, 476.0, row_y)
     }
 

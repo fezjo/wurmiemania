@@ -238,32 +238,6 @@ mod backend {
         Ok(pcm)
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        /// The worker-thread render must produce audible PCM for a shipped
-        /// module and report a clean error for a missing one.
-        #[test]
-        fn render_module_works_off_thread() {
-            let dir = crate::config::original_root().join("music");
-            let path = dir.join("antipa38.mod");
-            if !path.exists() {
-                eprintln!("no music at {}; skipping", path.display());
-                return;
-            }
-            let (tx, rx) = mpsc::channel();
-            let p = path.clone();
-            thread::spawn(move || tx.send(render_module(&p)).unwrap());
-            let pcm = rx.recv().unwrap().expect("render failed");
-            assert!(pcm.len() > RATE as usize * 2 * 5, "suspiciously short");
-            assert!(pcm.iter().any(|s| s.abs() > 0.01), "rendered silence");
-
-            let err = render_module(&dir.join("nope.xm")).unwrap_err();
-            assert!(err.contains("nope.xm"));
-        }
-    }
-
     pub struct Backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
@@ -374,6 +348,32 @@ mod backend {
 
         pub fn status(&self) -> &str {
             &self.status
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The worker-thread render must produce audible PCM for a shipped
+        /// module and report a clean error for a missing one.
+        #[test]
+        fn render_module_works_off_thread() {
+            let dir = crate::config::original_root().join("music");
+            let path = dir.join("antipa38.mod");
+            if !path.exists() {
+                eprintln!("no music at {}; skipping", path.display());
+                return;
+            }
+            let (tx, rx) = mpsc::channel();
+            let p = path.clone();
+            thread::spawn(move || tx.send(render_module(&p)).unwrap());
+            let pcm = rx.recv().unwrap().expect("render failed");
+            assert!(pcm.len() > RATE as usize * 2 * 5, "suspiciously short");
+            assert!(pcm.iter().any(|s| s.abs() > 0.01), "rendered silence");
+
+            let err = render_module(&dir.join("nope.xm")).unwrap_err();
+            assert!(err.contains("nope.xm"));
         }
     }
 }

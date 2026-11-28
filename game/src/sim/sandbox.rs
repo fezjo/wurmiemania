@@ -391,8 +391,8 @@ mod tests {
             g.update(1.0 / 60.0, &input);
         }
         assert_ne!((g.worms[0].x, g.worms[0].y), before[0]);
-        for i in 1..SANDBOX_WORMS {
-            assert_eq!((g.worms[i].x, g.worms[i].y), before[i], "worm {i} moved");
+        for (i, b) in before.iter().enumerate().take(SANDBOX_WORMS).skip(1) {
+            assert_eq!((g.worms[i].x, g.worms[i].y), *b, "worm {i} moved");
         }
         g.sandbox_next_worm();
         let before: Vec<(f64, f64)> = g.worms.iter().map(|w| (w.x, w.y)).collect();

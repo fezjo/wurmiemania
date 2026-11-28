@@ -399,6 +399,7 @@ impl Font {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_text_impl(
         &self,
         text: &str,
@@ -495,7 +496,7 @@ impl Font {
             } else if let Some(glyph) = self.glyphs.get(&raw.to_ascii_uppercase()) {
                 width += glyph.meta.advance * scale * x_scale + COMPOSED_TRACKING * scale;
             } else {
-                let dims = measure_text(&raw.to_string(), None, 18, 1.0);
+                let dims = measure_text(raw.to_string(), None, 18, 1.0);
                 width += dims.width * scale * x_scale + COMPOSED_TRACKING * scale;
             }
         }
@@ -513,7 +514,7 @@ impl Font {
             } else if let Some(glyph) = self.glyphs.get(&raw.to_ascii_uppercase()) {
                 width += glyph.meta.advance * scale;
             } else {
-                let dims = measure_text(&raw.to_string(), None, 18, 1.0);
+                let dims = measure_text(raw.to_string(), None, 18, 1.0);
                 width += dims.width * scale;
             }
         }

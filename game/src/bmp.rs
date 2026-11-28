@@ -126,7 +126,7 @@ pub fn decode(bytes: &[u8]) -> Result<Bitmap> {
     let h = height.unsigned_abs();
     let top_down = height < 0;
     let bytes_per_pixel = (bpp / 8) as usize;
-    let row_stride = ((w as usize * bytes_per_pixel + 3) / 4) * 4;
+    let row_stride = (w as usize * bytes_per_pixel).div_ceil(4) * 4;
     let needed = row_stride
         .checked_mul(h as usize)
         .context("BMP dimensions overflow address space")?;
@@ -183,7 +183,7 @@ mod tests {
 
     fn make_bmp(width: u32, height: u32, bpp: u16, pixels: &[[u8; 4]]) -> Vec<u8> {
         let bytes_per_pixel = (bpp / 8) as usize;
-        let row_stride = ((width as usize * bytes_per_pixel + 3) / 4) * 4;
+        let row_stride = (width as usize * bytes_per_pixel).div_ceil(4) * 4;
         let pixel_size = row_stride * height as usize;
         let mut out = vec![0u8; 54 + pixel_size];
 

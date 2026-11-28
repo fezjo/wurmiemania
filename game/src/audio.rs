@@ -100,76 +100,6 @@ mod backend {
         }
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use rodio::buffer::SamplesBuffer;
-
-        fn panned(channels: u16, samples: Vec<f32>, pan: i32) -> Vec<f32> {
-            let inner = SamplesBuffer::new(channels, 44_100, samples);
-            Panned {
-                in_channels: channels,
-                inner,
-                gains: pan_gains(pan),
-                pending_right: None,
-            }
-            .collect()
-        }
-
-        /// Every shipped effect must decode and come out as non-silent,
-        /// panned stereo. Skipped when the original assets are absent.
-        #[test]
-        fn shipped_sounds_decode_and_pan() {
-            let dir = crate::config::original_root().join("snd");
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                eprintln!("no snd dir at {}; skipping", dir.display());
-                return;
-            };
-            let mut checked = 0;
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("mp3") {
-                    continue;
-                }
-                let file = File::open(&path).unwrap();
-                let dec = Decoder::new(BufReader::new(file))
-                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                let src = dec.convert_samples::<f32>();
-                let in_channels = src.channels();
-                let left_only: Vec<f32> = Panned {
-                    in_channels,
-                    inner: src,
-                    gains: pan_gains(-100),
-                    pending_right: None,
-                }
-                .collect();
-                assert_eq!(left_only.len() % 2, 0, "{}", path.display());
-                let (mut l, mut r) = (0.0f32, 0.0f32);
-                for f in left_only.chunks(2) {
-                    l = l.max(f[0].abs());
-                    r = r.max(f[1].abs());
-                }
-                assert!(l > 0.01, "{} is silent", path.display());
-                assert_eq!(r, 0.0, "{} leaked into the far channel", path.display());
-                checked += 1;
-            }
-            eprintln!("decoded and panned {checked} sounds");
-            assert!(checked > 0);
-        }
-
-        #[test]
-        fn mono_is_duplicated_and_panned() {
-            assert_eq!(panned(1, vec![1.0, 0.5], -100), vec![1.0, 0.0, 0.5, 0.0]);
-            assert_eq!(panned(1, vec![1.0], 100), vec![0.0, 1.0]);
-            assert_eq!(panned(1, vec![1.0], 0), vec![1.0, 1.0]);
-        }
-
-        #[test]
-        fn stereo_keeps_channels_and_scales_far_side() {
-            assert_eq!(panned(2, vec![0.2, 0.8, 0.4, 0.6], 50), vec![0.1, 0.8, 0.2, 0.6]);
-        }
-    }
-
     pub struct Backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
@@ -261,6 +191,76 @@ mod backend {
             sink.append(panned);
             self.voices.push(sink);
             Ok(true)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use rodio::buffer::SamplesBuffer;
+
+        fn panned(channels: u16, samples: Vec<f32>, pan: i32) -> Vec<f32> {
+            let inner = SamplesBuffer::new(channels, 44_100, samples);
+            Panned {
+                in_channels: channels,
+                inner,
+                gains: pan_gains(pan),
+                pending_right: None,
+            }
+            .collect()
+        }
+
+        /// Every shipped effect must decode and come out as non-silent,
+        /// panned stereo. Skipped when the original assets are absent.
+        #[test]
+        fn shipped_sounds_decode_and_pan() {
+            let dir = crate::config::original_root().join("snd");
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                eprintln!("no snd dir at {}; skipping", dir.display());
+                return;
+            };
+            let mut checked = 0;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("mp3") {
+                    continue;
+                }
+                let file = File::open(&path).unwrap();
+                let dec = Decoder::new(BufReader::new(file))
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let src = dec.convert_samples::<f32>();
+                let in_channels = src.channels();
+                let left_only: Vec<f32> = Panned {
+                    in_channels,
+                    inner: src,
+                    gains: pan_gains(-100),
+                    pending_right: None,
+                }
+                .collect();
+                assert_eq!(left_only.len() % 2, 0, "{}", path.display());
+                let (mut l, mut r) = (0.0f32, 0.0f32);
+                for f in left_only.chunks(2) {
+                    l = l.max(f[0].abs());
+                    r = r.max(f[1].abs());
+                }
+                assert!(l > 0.01, "{} is silent", path.display());
+                assert_eq!(r, 0.0, "{} leaked into the far channel", path.display());
+                checked += 1;
+            }
+            eprintln!("decoded and panned {checked} sounds");
+            assert!(checked > 0);
+        }
+
+        #[test]
+        fn mono_is_duplicated_and_panned() {
+            assert_eq!(panned(1, vec![1.0, 0.5], -100), vec![1.0, 0.0, 0.5, 0.0]);
+            assert_eq!(panned(1, vec![1.0], 100), vec![0.0, 1.0]);
+            assert_eq!(panned(1, vec![1.0], 0), vec![1.0, 1.0]);
+        }
+
+        #[test]
+        fn stereo_keeps_channels_and_scales_far_side() {
+            assert_eq!(panned(2, vec![0.2, 0.8, 0.4, 0.6], 50), vec![0.1, 0.8, 0.2, 0.6]);
         }
     }
 }

@@ -105,11 +105,9 @@ impl FireFx {
             self.particles[i].time_to_live -= dt;
             if self.particles[i].time_to_live > 0.0 {
                 let p = &mut self.particles[i];
-                for k in 0..3 {
-                    p.speed[k] += FIRE_DIR[k] * dt;
-                }
-                for k in 0..3 {
-                    p.pos[k] += p.speed[k] * dt;
+                for ((speed, pos), dir) in p.speed.iter_mut().zip(&mut p.pos).zip(FIRE_DIR) {
+                    *speed += dir * dt;
+                    *pos += *speed * dt;
                 }
                 i += 1;
             } else {

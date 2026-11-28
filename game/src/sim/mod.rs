@@ -346,8 +346,8 @@ impl Game {
 
         // `FUN_008a2354` runs for all twelve slots and rolls the IQ0 timers
         // whatever the slot's kind.
-        for i in 0..MAX_PLAYERS {
-            self.worms[i] = Worm::from_setup(i, &self.settings.players[i], WORM_COLORS[i]);
+        for (i, &color) in WORM_COLORS.iter().enumerate().take(MAX_PLAYERS) {
+            self.worms[i] = Worm::from_setup(i, &self.settings.players[i], color);
             ai::init_iq0_timers(&mut self.worms[i], 0.0, &mut self.rng);
         }
 
@@ -842,6 +842,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::field_reassign_with_default)]
     use super::*;
     use crate::sim::settings::Settings;
 

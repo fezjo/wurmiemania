@@ -1442,7 +1442,7 @@ impl App {
             return;
         }
         let per_row = members.len().div_ceil(rows).max(1);
-        let pitch = (max_w / per_row as f32).min(9.0).max(3.0);
+        let pitch = (max_w / per_row as f32).clamp(3.0, 9.0);
         let size = (pitch - 1.5).max(2.0);
         for (n, &player) in members.iter().enumerate() {
             let (row, col) = (n / per_row, n % per_row);
