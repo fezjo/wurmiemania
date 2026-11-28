@@ -172,31 +172,39 @@ in the port.
 
 ## 3. Audio differences
 
-### 3.1 Positional sound is not implemented — **Minor**
+### 3.1 Positional sound is stereo pan only — **Intentional**
 
-The original pans/attenuates sounds based on where the worm/entity is on
-screen. The port plays the MP3 straight through rodio.
+Like the original (BASS, no 3D, no distance attenuation), effects are panned
+by the source's world X: `pan = clamp(round(x*200/608) - 100, -100, 100)`,
+negated by the `leftright/rightleft` setup toggle. UI sounds and speech are
+centred. At most 20 effects play at once; unlike the original (which drops
+the *new* sound), the port cuts the oldest voice so death/pickup cues are never
+lost in a busy fight.
 
-- What you hear: correct sound effects at correct moments, but no left/right
-  panning or distance volume.
-- Impact: cosmetic/audio mix, not gameplay.
+- Differences: pan is applied as a linear far-side attenuation in software
+  (rodio has no pan), which approximates BASS 1.2's curve.
+- Not yet verified by ear on a real device.
 
 ### 3.2 Music is rendered offline, not streamed live — **Minor**
 
 With `--features music`, libopenmpt renders the whole tracker track to PCM and
 queues it in rodio.
 
-- What you hear: the original `.xm`/`.mod` music, looped.
-- Differences: track start has a short decode pause; looping is sample-buffer
-  looping rather than the original BASS module playback. There is a 5-minute
-  safety cap per track.
+- What you hear: the original `.xm`/`.mod` music, sequenced like the original
+  (`FUN_008c1010`): fade in (1 s) to volume 75 % of the effects level, cut
+  after the `music.dat` duration with a 2 s fade-out, 1 s fade on a track
+  change, then a random track from the 18-track rotation (menu and
+  between-rounds tracks excluded). The match-over screen fades music out
+  over 1 s.
+- Differences: track start has a short decode pause (whole-module offline
+  render, 5-minute safety cap per track), not BASS live playback.
 - Requirement: `libopenmpt` and ALSA must be present at build/runtime.
 
 ### 3.3 Speech/music event coverage is partial — **Minor**
 
-Countdown speech, warning speech and the winner speech are wired. The
-first-entry welcome speech and some rare menu/music transitions are not
-guaranteed to match the original exactly.
+Welcome, countdown, warning and winner speech are all wired; speech plays
+even when sound effects are off, as in the original. Rare menu/music
+transitions may still differ slightly from the original.
 
 ### 3.4 No audio device means silence, not failure — **Environment**
 

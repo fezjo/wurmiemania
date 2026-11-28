@@ -271,7 +271,8 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
         };
         if edge {
             // One sound per press, regardless of how many targets are hit.
-            game.pending_sounds.push("pause.mp3");
+            let sx = game.worms[stopper].x;
+            game.cue_at("pause.mp3", sx);
         }
         for target in 0..game.worms.len() {
             if target == stopper {
@@ -318,12 +319,13 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
             (w.job, w.fire_edge && w.mana > MANA_FLOOR)
         };
         if pressed {
+            let wx = game.worms[i].x;
             // Input-stage activation sounds (`008af568:226-247,377-419,479-535`).
             match job {
-                Job::Traveller => game.pending_sounds.push("traveller.mp3"),
-                Job::Speeder => game.pending_sounds.push("speeder.mp3"),
-                Job::Repeller => game.pending_sounds.push("repeller.mp3"),
-                Job::Infernal => play_debounced(game, 1, "infernal.mp3"),
+                Job::Traveller => game.cue_at("traveller.mp3", wx),
+                Job::Speeder => game.cue_at("speeder.mp3", wx),
+                Job::Repeller => game.cue_at("repeller.mp3", wx),
+                Job::Infernal => play_debounced(game, 1, "infernal.mp3", wx),
                 _ => {}
             }
         }
@@ -444,10 +446,10 @@ fn wrap360(angle: f64) -> f64 {
 /// thick]`.
 const JOB_SOUND_DEBOUNCE: f64 = 0.3;
 
-fn play_debounced(game: &mut Game, slot: usize, name: &'static str) {
+fn play_debounced(game: &mut Game, slot: usize, name: &'static str, x: f64) {
     if game.game_time - game.job_sound_debounce[slot] >= JOB_SOUND_DEBOUNCE {
         game.job_sound_debounce[slot] = game.game_time;
-        game.pending_sounds.push(name);
+        game.cue_at(name, x);
     }
 }
 
@@ -625,7 +627,8 @@ fn apply_thicker(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<J
     };
     if pressed {
         // `008af568:432-450`, global 0.3 s debounce.
-        play_debounced(game, 2, "thick.mp3");
+        let wx = game.worms[worm_index].x;
+        play_debounced(game, 2, "thick.mp3", wx);
     }
     let (cx, cy, radius, value, active, growing) = {
         let w = &mut game.worms[worm_index];
@@ -708,7 +711,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 let from = (w.x, w.y);
                 w.apply_reverser();
                 let to = (w.x, w.y);
-                game.pending_sounds.push("reverser.mp3");
+                game.cue_at("reverser.mp3", from.0);
                 events.push(JobEvent::Reversed {
                     worm: worm_index,
                     from,
@@ -796,7 +799,8 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
             } else if w.try_spend(MULTIPLIER_COST) {
                 let branches = multiplier_branches(w);
                 w.spawn_branches(branch_seeds(&branches));
-                game.pending_sounds.push("multiplier.mp3");
+                let wx = w.x;
+                game.cue_at("multiplier.mp3", wx);
                 events.push(JobEvent::Branches {
                     worm: worm_index,
                     job,
@@ -821,7 +825,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 if paid {
                     game.entities
                         .spawn_viruses(worm_index, x, y, false, &mut game.rng);
-                    game.pending_sounds.push("viruses.mp3");
+                    game.cue_at("viruses.mp3", x);
                     events.push(JobEvent::Viruses {
                         worm: worm_index,
                         count: 16,
@@ -932,7 +936,8 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
             } else if w.try_spend(REPRODUCER_COST) {
                 let branches = reproducer_branches(w);
                 w.spawn_branches(branch_seeds(&branches));
-                game.pending_sounds.push("multiplier.mp3");
+                let wx = w.x;
+                game.cue_at("multiplier.mp3", wx);
                 events.push(JobEvent::Branches {
                     worm: worm_index,
                     job,
@@ -950,7 +955,8 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
             // Press-edge sound with the global 0.3 s debounce (`008af568`
             // `erekcia.mp3`).
             if game.worms[worm_index].mana > MANA_FLOOR {
-                play_debounced(game, 0, "erekcia.mp3");
+                let wx = game.worms[worm_index].x;
+                play_debounced(game, 0, "erekcia.mp3", wx);
             }
             let (ax, ay, hx, hy, value, paid) = {
                 let w = &mut game.worms[worm_index];
@@ -1056,7 +1062,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 if paid {
                     game.entities
                         .spawn_viruses(worm_index, x, y, true, &mut game.rng);
-                    game.pending_sounds.push("viruses.mp3");
+                    game.cue_at("viruses.mp3", x);
                     events.push(JobEvent::Viruses {
                         worm: worm_index,
                         count: 24,
@@ -2091,7 +2097,7 @@ mod tests {
             hold_fire(&mut game, i);
             update(&mut game, 0.1);
             assert!(
-                game.pending_sounds.contains(&sound),
+                game.pending_sounds.iter().any(|s| *s == sound),
                 "job {job} did not queue {sound}: {:?}",
                 game.pending_sounds
             );

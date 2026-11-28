@@ -13,13 +13,13 @@ use macroquad::prelude::{
 };
 
 use crate::assets::{AssetEntry, Assets};
-use crate::audio::AudioEngine;
+use crate::audio::{self, AudioEngine};
 use crate::config;
 use crate::dat::DatBundle;
 use crate::font::Font;
 use crate::keyboard::KeyboardManager;
 use crate::keymap;
-use crate::music::MusicEngine;
+use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
 use crate::previews::PreviewAssets;
 use crate::render::GameView;
 use crate::sim::settings::{self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
@@ -56,6 +56,9 @@ pub struct App {
     data: DatBundle,
     audio: AudioEngine,
     music: MusicEngine,
+    music_seq: MusicSequencer,
+    /// Seconds until the next automatic "random track" request is allowed.
+    music_retry: f64,
 
     settings: Settings,
     config_path: std::path::PathBuf,
@@ -159,6 +162,8 @@ impl App {
             data,
             audio,
             music,
+            music_seq: MusicSequencer::new(),
+            music_retry: 0.0,
             settings,
             config_path,
             game,
@@ -213,6 +218,7 @@ impl App {
 
     pub fn tick(&mut self) {
         let dt = get_frame_time().min(0.05) as f64;
+        self.update_music(dt);
         self.snap = keymap::poll_macroquad_snapshot();
         self.keyboards.poll(&mut self.snap, &self.settings);
         (self.mouse_x, self.mouse_y) = logical_mouse();
@@ -590,7 +596,7 @@ impl App {
                 if self.settings.music {
                     self.play_music("dlz-i1rm.xm", true);
                 } else {
-                    self.music.stop();
+                    self.stop_music_now();
                 }
             }
             SetupHit::Volume => {
@@ -655,7 +661,8 @@ impl App {
             match self.game.phase {
                 Phase::RoundOver => self.play_music("antipa38.mod", false),
                 Phase::MatchOver => {
-                    self.music.stop();
+                    // `008a60e0:1064-1067`: fade the music to 0 over 1 s.
+                    self.music_seq.fade_out(crate::music::SWITCH_FADE);
                     self.speech("s_winner.mp3");
                     // `008a60e0:1070-1075`: crowd.mp3 is scheduled 4 s after
                     // the final round, or 0.1 s when speech is disabled.
@@ -682,7 +689,7 @@ impl App {
         }
 
         for sound in std::mem::take(&mut self.game.pending_sounds) {
-            self.sound(sound);
+            self.sound_at(sound.name, sound.x);
         }
 
         for i in 0..MAX_PLAYERS {
@@ -1432,34 +1439,101 @@ impl App {
         }
     }
 
-    fn play_music(&mut self, file: &str, loop_play: bool) {
+    /// Request a track through the original fade/timer state machine. The
+    /// `_loop_play` flag is obsolete: tracks are cut by their `music.dat`
+    /// duration and followed by a random one.
+    fn play_music(&mut self, file: &str, _loop_play: bool) {
         if !self.settings.music {
             return;
         }
-        let path = config::original_root().join("music").join(file);
-        self.music.play(&path, loop_play);
+        let Some(def) = self.data.music.iter().find(|m| m.file == file) else {
+            return;
+        };
+        self.music_seq.request(Track {
+            file: def.file.clone(),
+            fade_in: def.param1 as f64,
+            fade_out: def.param2 as f64,
+            duration: def.duration_secs as f64,
+        });
+    }
+
+    fn stop_music_now(&mut self) {
+        for cmd in self.music_seq.stop_now() {
+            self.apply_music_cmd(cmd);
+        }
+    }
+
+    fn apply_music_cmd(&mut self, cmd: MusicCmd) {
+        match cmd {
+            MusicCmd::Load(file) => {
+                self.music.set_level(0.0);
+                let path = config::original_root().join("music").join(file);
+                self.music.play(&path, false);
+            }
+            MusicCmd::Gain(g) => self.music.set_level(g),
+            MusicCmd::Stop => self.music.stop(),
+        }
+    }
+
+    /// Pick one of the 18 random-rotation tracks (`FUN_008c0828`): every
+    /// track except the menu and between-rounds ones.
+    fn random_music_file(&self) -> Option<String> {
+        use rand::seq::SliceRandom;
+        let pool: Vec<&str> = self
+            .data
+            .music
+            .iter()
+            .map(|m| m.file.as_str())
+            .filter(|f| *f != "dlz-i1rm.xm" && *f != "antipa38.mod")
+            .collect();
+        pool.choose(&mut rand::thread_rng()).map(|f| f.to_string())
     }
 
     fn start_match_music(&mut self) {
-        if self.data.music.is_empty() {
-            return;
+        if let Some(file) = self.random_music_file() {
+            self.play_music(&file, false);
         }
-        let index = (macroquad::prelude::get_time() * 100.0) as usize % self.data.music.len();
-        let file = self.data.music[index].file.clone();
-        self.play_music(&file, true);
     }
 
+    /// Drive the music state machine, and queue a random track whenever the
+    /// channel is idle during menus or play (`008a60e0:972,2046`).
+    fn update_music(&mut self, dt: f64) {
+        let active = self.music.is_playing();
+        for cmd in self.music_seq.tick(dt, active) {
+            self.apply_music_cmd(cmd);
+        }
+        self.music_retry = (self.music_retry - dt).max(0.0);
+        let between = matches!(self.game.phase, Phase::RoundOver | Phase::MatchOver)
+            && self.screen == Screen::Match;
+        if self.settings.music
+            && self.music.available()
+            && self.music_seq.is_idle()
+            && !between
+            && self.music_retry <= 0.0
+        {
+            self.music_retry = 1.0;
+            self.start_match_music();
+        }
+    }
+
+    /// Centred sound (UI feedback), pan 0.
     fn sound(&mut self, file: &str) {
+        self.sound_at(file, None);
+    }
+
+    /// Sound panned by the source's world X (`FUN_008c0674`); `None` = centre.
+    fn sound_at(&mut self, file: &str, x: Option<f64>) {
         if self.settings.sounds {
+            let pan = x.map_or(0, |x| audio::pan_from_x(x, self.settings.stereo_swap));
             self.audio
-                .play_sound(&config::original_root().join("snd"), file);
+                .play_sound(&config::original_root().join("snd"), file, pan);
         }
     }
 
     fn speech(&mut self, file: &str) {
         if self.settings.speech {
             self.audio
-                .play_sound(&config::original_root().join("snd"), file);
+                .play_sound(&config::original_root().join("snd"), file, 0);
         }
     }
 

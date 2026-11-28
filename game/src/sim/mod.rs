@@ -29,6 +29,20 @@ pub enum MatchMode {
     TeamDeathmatch,
 }
 
+/// A queued sound effect. `x` is the source's world X for stereo panning
+/// (`FUN_008c0674`); `None` plays centred (UI/speech-style sounds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoundCue {
+    pub name: &'static str,
+    pub x: Option<f64>,
+}
+
+impl PartialEq<&str> for SoundCue {
+    fn eq(&self, other: &&str) -> bool {
+        self.name == *other
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     MainMenu,
@@ -145,7 +159,7 @@ pub struct Game {
     pub worms: [Worm; MAX_PLAYERS],
     pub entities: Entities,
     pub bonus: BonusSystem,
-    pub pending_sounds: Vec<&'static str>,
+    pub pending_sounds: Vec<SoundCue>,
     pub rng: DelphiRng,
     pub phase: Phase,
     pub mode: MatchMode,
@@ -183,6 +197,16 @@ pub struct Game {
 }
 
 impl Game {
+    /// Queue a sound panned by the world X of its source.
+    pub fn cue_at(&mut self, name: &'static str, x: f64) {
+        self.pending_sounds.push(SoundCue { name, x: Some(x) });
+    }
+
+    /// Queue a centred sound.
+    pub fn cue(&mut self, name: &'static str) {
+        self.pending_sounds.push(SoundCue { name, x: None });
+    }
+
     /// Build a game with an explicit RNG seed. The normal constructor mirrors
     /// the original's clock-derived startup seed; tests and replays use this
     /// so the same inputs produce the same match.
@@ -526,7 +550,7 @@ impl Game {
             }
             self.deaths.push((index, x, y, 0.0));
             self.deaths_total += 1;
-            self.pending_sounds.push("death.mp3");
+            self.cue_at("death.mp3", x);
         }
     }
 
@@ -627,7 +651,7 @@ impl Game {
             }
             self.worms[i].warp_events = 0;
             for _ in 0..wraps {
-                self.pending_sounds.push("teleport.mp3");
+                self.cue_at("teleport.mp3", self.worms[i].x);
             }
         }
         for (index, x, y) in new_deaths {
@@ -636,7 +660,7 @@ impl Game {
             }
             self.deaths.push((index, x, y, 0.0));
             self.deaths_total += 1;
-            self.pending_sounds.push("death.mp3");
+            self.cue_at("death.mp3", x);
         }
 
         self.update_effects(dt);
@@ -668,8 +692,10 @@ impl Game {
         );
         for event in events {
             match event {
-                BonusEvent::Spawn { sound, .. } | BonusEvent::Pickup { sound, .. } => {
-                    self.pending_sounds.push(sound);
+                BonusEvent::Spawn { sound, x, .. } => self.cue_at(sound, x as f64),
+                BonusEvent::Pickup { sound, worm, .. } => {
+                    let x = self.worms.get(worm).map_or(304.0, |w| w.x);
+                    self.cue_at(sound, x);
                 }
                 BonusEvent::Fireball {
                     owner,
@@ -701,7 +727,7 @@ impl Game {
         };
         self.entities.update(&mut ctx, dt);
         for sound in self.entities.take_sounds() {
-            self.pending_sounds.push(sound.name);
+            self.cue_at(sound.name, sound.x);
         }
     }
 
@@ -713,7 +739,7 @@ impl Game {
                 // here. Only job-inflicted kills need a death marker/sound.
                 JobEvent::Teleported { to, .. } => {
                     self.teleport_fx.push((to.0, to.1, 0.0));
-                    self.pending_sounds.push("teleport.mp3");
+                    self.cue_at("teleport.mp3", to.0);
                 }
                 JobEvent::WormKilled { victim, .. } => {
                     if let Some(worm) = self.worms.get(victim) {
@@ -721,7 +747,7 @@ impl Game {
                         self.entities.spawn_rip(victim, x, y, heading);
                         self.deaths.push((victim, x, y, 0.0));
                         self.deaths_total += 1;
-                        self.pending_sounds.push("death.mp3");
+                        self.cue_at("death.mp3", x);
                     }
                 }
                 _ => {}
