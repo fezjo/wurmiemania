@@ -18,16 +18,16 @@ Severity labels:
 
 ## 1. Visual differences
 
-### 1.1 Worm heads are 2D, not the original 3D model — **Cosmetic**
+### 1.1 Worm heads are not drawn — **Cosmetic**
 
-The original draws each worm head as a small 3D GLScene model with lighting.
-This port draws a coloured circle with eyes at the same position.
+The original draws each worm head as a runtime GLScene light/glow object. The
+port shows only the coloured raster trail; the head graphic was removed at the
+user's request.
 
-- What you see: the trails, colours, movement and collisions are the same; the
-  head looks simpler.
-- Why: the 3D mesh is built at runtime inside GLScene and is not stored as a
-  BMP in the pak files.
-- Impact: none on gameplay.
+- What you see: the trail ends at the head position, with no white glow.
+- Why: the 3D light/glow graph is built inside GLScene and is not stored as a
+  BMP in the pak files; the port's earlier 2D approximations were rejected.
+- Impact: none on gameplay; movement, trails and collisions are unchanged.
 
 ### 1.2 The original camera/projection is approximated — **Cosmetic**
 

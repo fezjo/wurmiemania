@@ -37,3 +37,5 @@ bug or a guess.
 | Multiplayer joystick input | absent | original DXInput joystick support is not ported. |
 | Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |
 | Atomic AI alarm | `+0xf80` is set only on the launch frame | `atomic_armed` stays true while the atomic entity is alive | only the simplified AI consumes it; recorded here so it is not mistaken for parity. |
+| Team count | team ids `1..4` | team ids `1..14`; the team popup is top-aligned so all rows fit | User request. The cfg byte is unchanged. Team mode's HUD compresses above five teams (drops the `team` word) so every active team stays on screen. |
+| Team headers | `team` header is not clickable; each row opens the picker | `Team` header opens the same picker and writes the chosen team to every active player | User request; same pattern as the `Active` and `Job` headers. Individual rows still open the single-player picker. |

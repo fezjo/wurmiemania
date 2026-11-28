@@ -37,24 +37,30 @@ The user confirmed the following as good on 2026-11-28:
 
 The exceptions and the new reports below stay open.
 
+> **Sound/audio work is owned by a separate subagent.** Do not change audio
+> code or audio-specific behaviour here.
+
 ### New user-reported items (2026-11-28, after the confirmation pass)
-- [!] Start-position diagram must move lower so it is level with the
-  start-position selection popup (the diagram content itself is good).
-- [!] Atomic-bomber blast animation should sit a little more to the right.
+- [x] Start-position diagram moved lower and centered beside the selection
+  popup. User-confirmed good.
+- [x] Atomic-bomber blast cloud shifted right by 8 px. User-confirmed good.
+- [x] While the team popup is open, typing a digit selects that team
+  (`2` selects team 2). User-confirmed working.
+- [x] Per-keyboard popup now lists merged-input players too. User says the
+  `P#` display works now.
 - [!] Infernal visual is not the original effect; the original is visible in the
   job-preview image (`infernal.png`): a large vertical fire/particle column at
-  the head, not two small side dots.
-- [!] Worm head rendering is a high-priority mismatch. The original is a bright
-  white/blue glow, not a player-coloured circle.
-- [!] Team popup: the `1c`..`4c` rows are not aligned inside the panel (the 4th
-  row falls outside it), and the popup must support more than four teams.
-- [!] Clicking the `Team` column header must fill out every active player's team
-  (analogous to the `Active` and `Job` headers).
-- [!] While the team popup is open, typing a digit must select that team
-  (for example, `2` selects team 2).
-- [!] The game stutters; frame pacing needs investigation.
-- [!] Per-keyboard popup: unassigned players fall back to the merged input and
-  use the same keyboard, but only explicitly assigned players are listed.
+  the head, not two small side dots. **Do this last.**
+- [x] Worm head graphic **removed** at the user's request. The trail is now
+  the only worm body marker.
+- [x] Team popup supports 14 teams, keeps every row inside the panel, starts
+  near the top (no empty rows), and shows plain cyan numbers.
+  User-confirmed working.
+- [x] Clicking the `Team` header opens the same picker in apply-to-all mode;
+  choosing a team writes it to every active player. User-confirmed working.
+- [x] Stutter: fixed in both debug and release. `[profile.dev] opt-level = 2`
+  was added; the debug build now measures ~6.9 ms/frame here (was ~75 ms). A
+  startup warning/README note is still present.
 - [ ] Menu marquee is still composed glyphs, not the original 81-sprite
   marquee. This is the scrolling welcome text at the bottom of the main menu.
 
@@ -64,8 +70,8 @@ The exceptions and the new reports below stay open.
 - [x] Round-over `Main menu` / `Exit program` hover and are distinct actions.
   `hit_the_fire_button` pulses with `1.5*(1+0.03*sin(4t))`; per
   `03_ui_shell_and_menu.md` it is *not* a hover item (`+0x30 = 0`).
-- [!] Start-position selector draws its 64×64 `*_pic` diagram at `(464,298)`
-  while a row is hovered (`ui.rs`); move it lower to align with the panel.
+- [x] Start-position selector draws its 64×64 `*_pic` diagram centered beside
+  the selection panel while a row is hovered. User-confirmed good.
 - [x] Job picker draws a port-only ability preview pane to the left of the
   popup, using the mirrored web-site screenshots; `NO PREVIEW` for jobs the
   site does not illustrate.
@@ -80,15 +86,15 @@ The exceptions and the new reports below stay open.
 - [x] Score/rank offsets, real-time `HH:MM` digit positions, and setup/menu
   label scaling.
 - [x] `Atomic Bomber` label.
-- [x] Team score row.
-- [!] Worm head is a procedural coloured circle; the original is a white/blue
-  glow. User says this is crucial.
+- [x] Team score row, including the 5+ team compact layout. User-confirmed.
+- [x] Worm head graphic removed per user request; the raster trail is the only
+  body marker.
 
 ### Weapons / jobs / effects
 - [x] Rocket impact excludes its owner.
 - [x] Bomb fuse is lethal within 7 px; blast uses the five sample points.
-- [!] Atomic cloud size/animation is confirmed, but the blast animation needs a
-  small rightward offset.
+- [x] Atomic cloud size/animation and the +8 px rightward blast offset are
+  user-confirmed good.
 - [x] Reproducer branch no longer dies on spawn (could not reproduce it in the
   current build; branch now moves/probes on its creation frame).
 - [!] Infernal/flamethrower damage/clear geometry is correct, but the visual is
@@ -115,15 +121,18 @@ The exceptions and the new reports below stay open.
   confirmed; the complete match-over sequence is still worth one run-through.
 
 ### Runtime / input / teams
-- [!] Game stutters. Investigate frame pacing, per-frame texture uploads,
-  keyboard rescans and dynamic-font cache churn.
+- [x] Game stutter fixed in both builds. Debug now uses `opt-level = 2` and
+  measured ~6.9 ms/frame here (was ~75 ms); release measured ~6.8 ms/frame.
+  A startup warning/README note remains for clarity.
 - [x] Per-keyboard input works (evdev/XInput2, rebinding, multiple players).
-- [!] Per-keyboard popup must also list players using the merged input, not
-  just players explicitly assigned to that device.
-- [!] Team popup must support more than four teams and keep every row inside
-  the panel.
-- [!] `Team` header must be clickable to fill out all active players.
-- [!] Typing a digit while the team popup is open must select that team.
+- [x] Per-keyboard popup lists both explicitly assigned players (`P1`) and
+  merged-input players (`P2*`), with a legend. User says the `P#` display works.
+- [x] Team popup supports 14 teams, keeps every row inside the panel, starts
+  near the top, and shows plain cyan numbers. User-confirmed working.
+- [x] `Team` header opens the team picker in apply-to-all mode.
+  User-confirmed working.
+- [x] Typing a digit while the team popup is open selects that team.
+  User-confirmed working.
 
 ## 2026-11-27 — documentation-first rewrite
 
@@ -763,7 +772,7 @@ Comparison sources:
   display after the geometry fixes. A side-by-side original capture is still
   useful for the remaining per-item scale/hit-box differences.
 - [ ] Full multi-round human match and match-over/crowd sequence need a real test.
-- [x] 126 unit tests pass (`cargo test --lib`), including branch movement/
+- [x] 149 unit tests pass (`cargo test --lib`), including branch movement/
   promotion/edge spawn, bonus-spawn reachability, exact modal geometry,
   additive-alpha classification for fireballs vs the `atomic_bomber_sa` label,
   the requested ability order, unique OEM punctuation VK codes, the job

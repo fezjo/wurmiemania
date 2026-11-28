@@ -16,6 +16,9 @@ cargo run --bin prepare_assets                              # first time only
 cargo run --release --bin wurmiemania                       # play
 ```
 
+Both build profiles are usable for play. The dev profile is compiled with
+`opt-level = 2` so `cargo run` stays smooth; `--release` is still faster.
+
 Sound and music are on by default. On Linux they need the ALSA development
 libraries and `libopenmpt`; without those, build with `--no-default-features`.
 

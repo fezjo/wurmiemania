@@ -18,7 +18,7 @@ use crate::sim::entities::{Entities, EntityContext};
 use crate::sim::grid::{Grid, WORM_COLORS};
 use crate::sim::jobs::JobEvent;
 use crate::sim::rng::DelphiRng;
-use crate::sim::settings::{PlayerKind, Settings};
+use crate::sim::settings::{PlayerKind, Settings, MAX_TEAMS};
 use crate::sim::worm::{Worm, MAX_MANA};
 
 pub use crate::sim::settings::MAX_PLAYERS;
@@ -150,7 +150,7 @@ pub struct Game {
     pub phase: Phase,
     pub mode: MatchMode,
     pub scores: [u32; MAX_PLAYERS],
-    pub team_scores: [u32; 4],
+    pub team_scores: [u32; MAX_TEAMS],
     pub remaining_games: u32,
     pub game_number: u32,
     pub game_time: f64,
@@ -212,7 +212,7 @@ impl Game {
             phase: Phase::MainMenu,
             mode: MatchMode::Deathmatch,
             scores: [0; MAX_PLAYERS],
-            team_scores: [0; 4],
+            team_scores: [0; MAX_TEAMS],
             remaining_games: settings.game_count(),
             game_number: 0,
             game_time: 0.0,
@@ -269,9 +269,9 @@ impl Game {
     }
 
     pub fn alive_team_count(&self) -> usize {
-        let mut teams = [false; 5];
+        let mut teams = [false; MAX_TEAMS + 1];
         for w in &self.worms {
-            if w.active && w.alive && (1..=4).contains(&w.team) {
+            if w.active && w.alive && (1..=MAX_TEAMS as u8).contains(&w.team) {
                 teams[w.team as usize] = true;
             }
         }
@@ -281,7 +281,7 @@ impl Game {
     pub fn start_match(&mut self, mode: MatchMode) {
         self.mode = mode;
         self.scores = [0; MAX_PLAYERS];
-        self.team_scores = [0; 4];
+        self.team_scores = [0; MAX_TEAMS];
         self.remaining_games = self.settings.game_count();
         self.game_number = 0;
         self.last_result = None;
@@ -747,14 +747,14 @@ impl Game {
                 let mut teams: Vec<u8> = self
                     .worms
                     .iter()
-                    .filter(|w| w.active && w.alive && (1..=4).contains(&w.team))
+                    .filter(|w| w.active && w.alive && (1..=MAX_TEAMS as u8).contains(&w.team))
                     .map(|w| w.team)
                     .collect();
                 teams.sort_unstable();
                 teams.dedup();
                 let winner_team = if teams.len() == 1 { Some(teams[0]) } else { None };
                 if let Some(t) = winner_team {
-                    if (1..=4).contains(&t) {
+                    if (1..=MAX_TEAMS as u8).contains(&t) {
                         self.team_scores[(t - 1) as usize] += 1;
                     }
                 }
@@ -797,7 +797,7 @@ impl Game {
     }
 
     pub fn team_score(&self, team: u8) -> u32 {
-        if (1..=4).contains(&team) {
+        if (1..=MAX_TEAMS as u8).contains(&team) {
             self.team_scores[(team - 1) as usize]
         } else {
             0
@@ -877,6 +877,24 @@ mod tests {
         game.finish_round();
         assert_eq!(game.team_scores[1], 1);
         assert!(matches!(game.phase, Phase::RoundOver));
+    }
+
+    #[test]
+    fn team_mode_supports_more_than_four_teams() {
+        let mut settings = Settings::default();
+        for index in 0..6 {
+            settings.players[index].kind = PlayerKind::Human;
+            settings.players[index].team = index as u8 + 1;
+        }
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::TeamDeathmatch);
+        assert_eq!(game.alive_team_count(), 6);
+        for index in 0..5 {
+            game.worms[index].die();
+        }
+        game.finish_round();
+        assert_eq!(game.team_score(6), 1);
+        assert_eq!(game.team_scores.len(), MAX_TEAMS);
     }
 
     #[test]
@@ -1005,12 +1023,14 @@ mod tests {
         game.ai_enabled = false;
 
         let mut input = InputSnapshot::default();
+        let p0_fire = settings.players[0].key_fire as usize;
+        let p1_fire = settings.players[1].key_fire as usize;
         let mut frames = 0;
         for frame in 0..360 {
             input.keys = [false; 256];
             input.keys[if (frame / 30) % 2 == 0 { 37 } else { 39 }] = true;
-            input.keys[40] = true; // player 0 fire
-            input.keys[65] = true; // player 1 fire
+            input.keys[p0_fire] = true; // player 0 fire
+            input.keys[p1_fire] = true; // player 1 fire
             game.update(1.0 / 60.0, &input);
             frames += 1;
             if matches!(game.phase, Phase::RoundOver | Phase::MatchOver) {
@@ -1048,7 +1068,7 @@ mod tests {
         // Regression anchor: update deliberately if simulation behaviour
         // changes. `eprintln!` shows the new value under `--nocapture`.
         eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
-        assert_eq!(first, (0xd8ae_0fee_0f3f_225e, 360));
+        assert_eq!(first, (0xe8f3_f2ed_fa26_2b1e, 360));
     }
 
     #[test]

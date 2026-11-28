@@ -44,7 +44,7 @@ A second pass fixed these from `docs/original/06_jobs.md` / `05_playfield_and_wo
   keyd. Unit-tested; XInput2 capture/rebinding was live-tested on Xvfb. A real
   two-keyboard test without keyd is still needed.
 
-Tests: **144 pass**. Live-verified with private Xvfb: 12 mana bars and the
+Tests: **149 pass** at the 2026-11-28 team/render checkpoint. Live-verified with private Xvfb: 12 mana bars and the
 12-player round, round-over/main-menu/exit behaviour, hover growth from the
 centre, and a 12-player round after the frame-order change. Nothing here is
 user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
@@ -55,6 +55,12 @@ user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
   UI modal behaviour except the start-position diagram placement, HUD
   rendering, jobs/weapons/effects except the atomic blast position and infernal
   visual, bonuses, audio, and per-keyboard input.
+- **Later 2026-11-28 confirmations:** start-position diagram, atomic-blast
+  offset, typing a digit to select a team, the `P#` keyboard display, the team
+  popup, the Team header, and the 5+ team HUD.
+- Worm head graphic **removed** at the user's request.
+- Stutter fixed in both builds: `[profile.dev] opt-level = 2`; debug measured
+  ~6.9 ms/frame (was ~75 ms), release ~6.8 ms/frame.
 - The four earlier visual items are good: `Atomic Bomber` label, fireball glow,
   volume row frame, modal geometry.
 - Key-code collisions are good (backquote/period fixed).
@@ -64,20 +70,12 @@ user-confirmed yet; `TRACKING.md` keeps the `[!]` flags.
 
 ### Open after the 2026-11-28 confirmation pass
 
-- Start-position diagram: move it lower, level with the selection popup.
-- Atomic-bomber blast: shift the cloud animation slightly right.
-- Infernal visual: replace the current stand-in with the original-looking fire
-  column shown in the job preview.
-- Worm head: replace the coloured-circle approximation with the original
-  white/blue glow (high priority).
-- Team popup: align `1c`..`4c`, keep rows inside the panel, and support more
-  than four teams.
-- Team column header: make it clickable to fill out all active players.
-- Team popup: typing a digit selects that team.
-- Stuttering frame pacing.
-- Per-keyboard popup: list players using the merged input as well.
+- **Infernal visual (do last):** replace the current stand-in with the
+  original-looking fire column shown in the job preview.
 - Menu marquee: still composed glyphs instead of the original 81-sprite
   marquee (the scrolling welcome line at the bottom of the main menu).
+- A full 14-player match through match-over still deserves one run-through.
+- Sound/audio is owned by a separate subagent; do not edit it here.
 
 ### Label font — RESOLVED (2026-11-28)
 
@@ -109,7 +107,7 @@ against the sprite mode.
 
 ### Build / test
 
-- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **144 passed**
+- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **149 passed**
 - `WURMIEMANIA_AUDIO=0 cargo build --bin wurmiemania` → clean
 - No user processes were touched. Use only PIDs you start.
 
@@ -433,7 +431,7 @@ DISPLAY=:98 import -window root /tmp/shot.png
 
 ## Build / test status
 
-- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **144 passed**
+- `WURMIEMANIA_AUDIO=0 cargo test --lib` → **149 passed**
 - `WURMIEMANIA_AUDIO=0 cargo build --bin wurmiemania` → succeeds
 - Passing tests are not evidence for the visual complaints.
 

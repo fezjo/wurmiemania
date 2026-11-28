@@ -12,6 +12,10 @@ use anyhow::{bail, Context, Result};
 /// The port supports up to 14 players. The original engine has 12 worm slots
 /// plus a 13th object, so this is a deliberate extension.
 pub const MAX_PLAYERS: usize = 14;
+/// The original cfg stores team ids `1..=4`; the port keeps the same byte but
+/// allows one team per player so 14-player matches can use more than four
+/// teams. This is a deliberate extension, not original behaviour.
+pub const MAX_TEAMS: usize = MAX_PLAYERS;
 pub const PLAYER_RECORD_SIZE: usize = 12;
 /// Legacy 12-player `wurmiemania.cfg` length (12*12 + 20).
 pub const LEGACY_CFG_SIZE: usize = 12 * PLAYER_RECORD_SIZE + 20;
@@ -436,9 +440,9 @@ impl Settings {
     }
 
     pub fn active_team_count(&self) -> usize {
-        let mut teams = [false; 5];
+        let mut teams = [false; MAX_TEAMS + 1];
         for p in &self.players {
-            if p.kind.is_active() && (1..=4).contains(&p.team) {
+            if p.kind.is_active() && (1..=MAX_TEAMS as u8).contains(&p.team) {
                 teams[p.team as usize] = true;
             }
         }
