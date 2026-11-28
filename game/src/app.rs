@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use macroquad::prelude::{
     clear_background, draw_rectangle, draw_rectangle_lines, draw_texture_ex, get_frame_time,
     is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color, MouseButton, Rect,
-    Vec2, BLACK, WHITE,
+    Texture2D, Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
@@ -21,7 +21,7 @@ use crate::keymap;
 use crate::music::MusicEngine;
 use crate::render::GameView;
 use crate::sim::settings::{self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
-use crate::sim::{Game, InputSnapshot, MatchMode, Phase};
+use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
 use crate::ui::{self, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,14 @@ enum KeySlot {
     Fire,
 }
 
+/// Clickable items on the round-over / match-over screens. The original adds
+/// them as ordinary menu items, so they use the same hover animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ResultButton {
+    MainMenu,
+    ExitProgram,
+}
+
 pub struct App {
     assets: Assets,
     font: Font,
@@ -51,6 +59,7 @@ pub struct App {
     config_path: std::path::PathBuf,
     game: Game,
     view: GameView,
+    flame_texture: Texture2D,
     menu: MainMenu,
     setup: SetupScreen,
     modal: Option<ui::Modal>,
@@ -62,12 +71,20 @@ pub struct App {
     clicked: bool,
 
     quit: bool,
+    /// Two-step in-match abort. A single Escape only asks for confirmation so
+    /// an accidental key press cannot throw away a long match.
+    abort_confirm: bool,
+    abort_confirm_timer: f64,
     warning: Option<&'static str>,
     warning_timer: f64,
     rebind: Option<(usize, KeySlot)>,
+    modal_anim: ui::HoverState<ui::ModalChoice>,
+    result_anim: ui::HoverState<ResultButton>,
     last_countdown: Option<u8>,
     last_phase: Phase,
-    last_ready: [bool; 12],
+    /// Seconds since the round-over screen was entered (state 8 timestamp).
+    round_over_time: f64,
+    last_ready: [bool; MAX_PLAYERS],
 }
 
 const MARQUEE: &str = "WELCOME TO WURMIEMANIA THE ULTIMATE WORMS DEATHMATCH EXPERIENCE     CLICK THE SETUP MENU ITEM TO PREPARE YOUR WORMS     CLICK ONE OF THE DEATHMATCH MENU ITEMS TO START THE GAME     GOOD LUCK";
@@ -92,6 +109,7 @@ impl App {
         let settings = settings::load_user_or_shipped_with(Some(&config_path));
         let game = Game::new(settings);
         let view = GameView::new();
+        let flame_texture = make_flame_texture();
 
         let audio_requested = std::env::var("WURMIEMANIA_AUDIO")
             .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
@@ -123,6 +141,7 @@ impl App {
             config_path,
             game,
             view,
+            flame_texture,
             menu: MainMenu::new(),
             setup: SetupScreen::new(),
             modal: None,
@@ -132,17 +151,31 @@ impl App {
             mouse_y: 0.0,
             clicked: false,
             quit: false,
+            abort_confirm: false,
+            abort_confirm_timer: 0.0,
             warning: None,
             warning_timer: 0.0,
             rebind: None,
+            modal_anim: ui::HoverState::new(),
+            result_anim: ui::HoverState::new(),
             last_countdown: None,
             last_phase: Phase::MainMenu,
-            last_ready: [false; 12],
+            round_over_time: 0.0,
+            last_ready: [false; MAX_PLAYERS],
         };
+        app.apply_volume();
         if settings.music {
             app.play_music("dlz-i1rm.xm", true);
         }
         Ok(app)
+    }
+
+    /// Apply the persisted master volume to both output engines. There is no
+    /// hidden per-engine factor: one setup value controls effects and music.
+    fn apply_volume(&mut self) {
+        let master = self.settings.volume.min(100) as f32 / 100.0;
+        self.audio.set_volume(master);
+        self.music.set_volume(master);
     }
 
     pub fn should_quit(&self) -> bool {
@@ -162,6 +195,36 @@ impl App {
             self.warning = None;
         }
 
+        // Escape during a match is destructive (it drops the whole match), so
+        // require a second press. The first press pauses and shows an overlay;
+        // any other input cancels it. The original aborts immediately, but the
+        // user explicitly asked for this safety deviation.
+        if self.screen == Screen::Match && self.snap.key_pressed(27) {
+            if self.abort_confirm {
+                self.abort_match();
+            } else {
+                self.abort_confirm = true;
+                self.abort_confirm_timer = 3.0;
+                self.sound("menuclick.mp3");
+            }
+            return;
+        }
+        if self.abort_confirm {
+            if self.screen != Screen::Match {
+                self.abort_confirm = false;
+            } else {
+                self.abort_confirm_timer -= dt;
+                let other_input =
+                    self.clicked || keymap::first_pressed(&self.snap).is_some();
+                if self.abort_confirm_timer <= 0.0 || other_input {
+                    self.abort_confirm = false;
+                } else {
+                    // Pause the match while the confirmation is on screen.
+                    return;
+                }
+            }
+        }
+
         match self.screen {
             Screen::MainMenu => self.tick_main_menu(),
             Screen::Setup => self.tick_setup(),
@@ -175,17 +238,19 @@ impl App {
             Screen::Match => self.tick_match(dt),
         }
 
-        if self.snap.key_pressed(27) && self.screen == Screen::Match {
-            // Original in-game abort returns to the main menu (state 4).
-            self.screen = Screen::MainMenu;
-            self.game.phase = Phase::MainMenu;
-            self.sound("menuclick.mp3");
-            self.play_music("dlz-i1rm.xm", true);
-        }
-
         if self.screen == Screen::Match {
             self.view.update(&self.game, dt);
         }
+    }
+
+    fn abort_match(&mut self) {
+        // Original in-game abort returns to the main menu (state 4).
+        self.abort_confirm = false;
+        self.abort_confirm_timer = 0.0;
+        self.screen = Screen::MainMenu;
+        self.game.phase = Phase::MainMenu;
+        self.sound("menuclick.mp3");
+        self.play_music("dlz-i1rm.xm", true);
     }
 
     fn tick_main_menu(&mut self) {
@@ -224,7 +289,12 @@ impl App {
             }
             Some(MenuAction::Setup) => {
                 self.sound("menuclick.mp3");
-                self.settings = settings::load_user_or_shipped();
+                // Reload the same file the app was started with. Previously
+                // this ignored `--config` and silently used the XDG/shipped
+                // file, so a clean test config was not actually loaded.
+                self.settings =
+                    settings::load_user_or_shipped_with(Some(&self.config_path));
+                self.apply_volume();
                 self.screen = Screen::Setup;
             }
             Some(MenuAction::About) => {
@@ -243,6 +313,11 @@ impl App {
         self.setup.hover(self.mouse_x, self.mouse_y);
 
         if let Some(modal) = self.modal {
+            let hovered = match modal.modal_hit(self.mouse_x, self.mouse_y) {
+                Some(ui::ModalChoice::Cancel) | None => None,
+                other => other,
+            };
+            self.modal_anim.update(hovered, get_frame_time());
             if self.snap.key_pressed(27) {
                 self.modal = None;
                 return;
@@ -307,6 +382,7 @@ impl App {
         };
         if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
             self.modal = Some(modal);
+            self.modal_anim = ui::HoverState::new();
             return;
         }
         let mut changed = true;
@@ -413,6 +489,12 @@ impl App {
                     self.music.stop();
                 }
             }
+            SetupHit::Volume => {
+                self.settings.cycle_volume();
+                self.apply_volume();
+                self.save_settings();
+                self.sound("menuclick.mp3");
+            }
             SetupHit::Stereo => {
                 self.settings.stereo_swap = !self.settings.stereo_swap;
                 self.sound("menuclick.mp3");
@@ -454,7 +536,13 @@ impl App {
         }
 
         self.game.update(dt, &self.snap);
+        if self.game.phase == Phase::RoundOver {
+            self.round_over_time += dt;
+        }
         if self.game.phase != self.last_phase {
+            if self.game.phase == Phase::RoundOver {
+                self.round_over_time = 0.0;
+            }
             match self.game.phase {
                 Phase::RoundOver => self.play_music("antipa38.mod", false),
                 Phase::MatchOver => {
@@ -471,25 +559,73 @@ impl App {
             self.sound(sound);
         }
 
-        for i in 0..12 {
+        for i in 0..MAX_PLAYERS {
             if self.game.ready[i] && !self.last_ready[i] {
                 self.sound("key.mp3");
             }
             self.last_ready[i] = self.game.ready[i];
         }
 
-        // Round-over screens are clickable.
-        if matches!(self.game.phase, Phase::RoundOver | Phase::MatchOver) && self.clicked {
-            if hit_rect(350.0, 350.0, 97.0, 15.0, self.mouse_x, self.mouse_y)
-                || hit_rect(380.0, 370.0, 97.0, 15.0, self.mouse_x, self.mouse_y)
-            {
+        // Round-over screens are clickable. Use a separate hit layout per
+        // phase: the old OR of both layouts made the RoundOver “Exit program”
+        // label overlap the MatchOver “Main menu” rectangle.
+        let (menu_rect, exit_rect) = match self.game.phase {
+            // The original hit box is the `menu_items.dat` size times the
+            // item's base scale (1.1): 97x15 -> 106.7x16.5 and 118x18 ->
+            // 129.8x19.8.
+            Phase::RoundOver => (
+                (350.0, 350.0, 97.0 * 1.1, 15.0 * 1.1),
+                (350.0, 370.0, 118.0 * 1.1, 18.0 * 1.1),
+            ),
+            Phase::MatchOver => (
+                (380.0, 370.0, 97.0 * 1.1, 15.0 * 1.1),
+                (380.0, 390.0, 118.0 * 1.1, 18.0 * 1.1),
+            ),
+            _ => ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)),
+        };
+        let result_hover = match self.game.phase {
+            Phase::RoundOver | Phase::MatchOver => {
+                if hit_rect(
+                    menu_rect.0, menu_rect.1, menu_rect.2, menu_rect.3,
+                    self.mouse_x, self.mouse_y,
+                ) {
+                    Some(ResultButton::MainMenu)
+                } else if hit_rect(
+                    exit_rect.0, exit_rect.1, exit_rect.2, exit_rect.3,
+                    self.mouse_x, self.mouse_y,
+                ) {
+                    Some(ResultButton::ExitProgram)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        self.result_anim.update(result_hover, dt as f32);
+
+        if self.clicked {
+            if self.game.phase != Phase::RoundOver && self.game.phase != Phase::MatchOver {
+                // not a result screen
+            } else if hit_rect(
+                menu_rect.0,
+                menu_rect.1,
+                menu_rect.2,
+                menu_rect.3,
+                self.mouse_x,
+                self.mouse_y,
+            ) {
                 self.screen = Screen::MainMenu;
                 self.game.phase = Phase::MainMenu;
                 self.sound("menuclick.mp3");
                 self.play_music("dlz-i1rm.xm", true);
-            } else if hit_rect(350.0, 370.0, 118.0, 18.0, self.mouse_x, self.mouse_y)
-                || hit_rect(380.0, 390.0, 118.0, 18.0, self.mouse_x, self.mouse_y)
-            {
+            } else if hit_rect(
+                exit_rect.0,
+                exit_rect.1,
+                exit_rect.2,
+                exit_rect.3,
+                self.mouse_x,
+                self.mouse_y,
+            ) {
                 self.quit = true;
             }
         }
@@ -517,7 +653,14 @@ impl App {
                     |vk| keymap::key_name(vk, &self.data.keys),
                 );
                 if let Some(modal) = &self.modal {
-                    ui::draw_modal(modal, &self.font, &self.sizes, &self.settings);
+                    ui::draw_modal(
+                        modal,
+                        &self.font,
+                        &self.sizes,
+                        &self.settings,
+                        (self.mouse_x, self.mouse_y),
+                        &self.modal_anim,
+                    );
                 }
                 if let Some((i, slot)) = self.rebind {
                     let text = match slot {
@@ -543,41 +686,65 @@ impl App {
                 self.draw_entities();
                 self.draw_bonuses();
                 self.draw_hud();
+                self.draw_abort_confirm();
             }
         }
     }
 
     fn draw_mana_bars(&self) {
-        // Original layout: one 7x83 outer bar per player, first six on the
-        // left edge (x=4), last six on the right edge (x=628), stacked every
-        // 90 px, fill length proportional to mana/81.
-        let mut left_slot = 0;
-        let mut right_slot = 0;
-        for worm in &self.game.worms {
+        // `008b240c:379-456` and the repeated blocks: twelve bars, four on
+        // each side and four below the playfield. Anchor constants come from
+        // `0x8b4190` (64/154/244/334 vertical, 144/234/324/414 horizontal).
+        // Each bar is a 1-px white outline plus a 3-px bright and 2-px dark
+        // fill; the fill length is `min(mana, 81)` pixels, not a fraction.
+        //
+        // Port extension: with 13/14 players the bottom row uses six bars
+        // evenly across the playfield width (16 + 105*k, width 83), which ends
+        // exactly at x=624.
+        let six_bottom = self.game.settings.active_count() > 12;
+        let mana_len = |mana: f64| mana.clamp(0.0, 81.0) as f32;
+        for i in 0..MAX_PLAYERS {
+            let worm = &self.game.worms[i];
             if !worm.active || !worm.alive {
                 continue;
             }
-            let (x, slot) = if worm.index < 6 {
-                let slot = left_slot;
-                left_slot += 1;
-                (4.0, slot)
-            } else {
-                let slot = right_slot;
-                right_slot += 1;
-                (628.0, slot)
-            };
-            let y = 64.0 + 90.0 * slot as f32;
-            draw_rectangle(x, y, 7.0, 83.0, BLACK);
-            draw_rectangle_lines(x, y, 7.0, 83.0, 1.0, WHITE);
-            let frac = (worm.mana / 81.0).clamp(0.0, 1.0) as f32;
-            let fill_h = 81.0 * frac;
-            let color = Color::new(
+            let bright = Color::new(
                 worm.color[0] as f32 / 255.0,
                 worm.color[1] as f32 / 255.0,
                 worm.color[2] as f32 / 255.0,
                 1.0,
             );
-            draw_rectangle(x + 2.0, y + 1.0, 4.0, fill_h, color);
+            let dark = Color::new(
+                (worm.color[0] / 2) as f32 / 255.0,
+                (worm.color[1] / 2) as f32 / 255.0,
+                (worm.color[2] / 2) as f32 / 255.0,
+                1.0,
+            );
+            let len = mana_len(worm.mana);
+            match i {
+                0..=3 => {
+                    let y = 64.0 + 90.0 * i as f32;
+                    draw_rectangle_lines(5.0, y, 7.0, 82.0, 1.0, WHITE);
+                    draw_rectangle(6.0, y, 3.0, len, bright);
+                    draw_rectangle(9.0, y, 2.0, len, dark);
+                }
+                4..=7 => {
+                    let y = 64.0 + 90.0 * (i - 4) as f32;
+                    draw_rectangle_lines(629.0, y, 7.0, 82.0, 1.0, WHITE);
+                    draw_rectangle(630.0, y, 3.0, len, bright);
+                    draw_rectangle(633.0, y, 2.0, len, dark);
+                }
+                _ => {
+                    let x = if six_bottom {
+                        16.0 + 105.0 * (i - 8) as f32
+                    } else {
+                        144.0 + 90.0 * (i - 8) as f32
+                    };
+                    draw_rectangle_lines(x, 469.0, 83.0, 6.0, 1.0, WHITE);
+                    draw_rectangle(x + 1.0, 469.0, len, 3.0, bright);
+                    draw_rectangle(x + 1.0, 472.0, len, 2.0, dark);
+                }
+            }
         }
     }
 
@@ -613,48 +780,68 @@ impl App {
             }
         };
 
-        // Killer fireball / bonus fireball: 16 px originals.
+        // Killer fireball: the original grows 16 -> 18 -> 20 px.
         for f in &self.game.entities.killer_fireballs {
-            draw(f.material(), f.x, f.y, 16.0, 16.0, 0.0);
+            let size = f.size() as f32;
+            draw(f.material(), f.x, f.y, size, size, 0.0);
         }
+        // Bonus fireball: fixed 16x16 sprite.
         for f in &self.game.entities.fireballs {
-            draw(f.material(), f.x, f.y, 16.0, 16.0, 0.0);
+            let size = f.size() as f32;
+            draw(f.material(), f.x, f.y, size, size, 0.0);
         }
-        // Shooter shots were made smaller in the original history.
+        // Shooter shots: 10x10 in the original reset (`0089e368`).
         for b in &self.game.entities.bullets {
-            draw(b.material(), b.x, b.y, 8.0, 8.0, b.angle.to_radians() as f32);
+            draw(b.material(), b.x, b.y, 10.0, 10.0, b.angle.to_radians() as f32);
         }
+        // Lasers: `laserh` is already horizontal and `laserv` already vertical,
+        // so no rotation is applied. The original keeps the beam 12 px long and
+        // grows only its thickness (12/14/16 px) with the animation frame.
         for laser in &self.game.entities.lasers {
+            let thickness = laser.thickness() as f32;
             for (i, beam) in laser.beams.iter().enumerate() {
-                let rot = if i < 2 { 0.0 } else { std::f32::consts::FRAC_PI_2 };
+                let (w, h) = if i < 2 {
+                    (12.0, thickness)
+                } else {
+                    (thickness, 12.0)
+                };
                 draw(
                     crate::sim::entities::Laser::material(i),
                     beam.x,
                     beam.y,
-                    16.0,
-                    16.0,
-                    rot,
+                    w,
+                    h,
+                    0.0,
                 );
             }
         }
-        // Rocket flight art is the 16x16 rocket1..3; rotate along its heading.
-        // Explosion frames are 3-digit textures and are drawn at 24x24.
+        // Rocket: 24x24 while flying (reset in `0089e368`), 32x32 explosion
+        // (`008b42cc`). The flight sprite rotates along its heading.
         for r in &self.game.entities.rockets {
             let mat = r.material();
             if r.exploding {
-                draw(&mat, r.x, r.y, 24.0, 24.0, 0.0);
+                draw(&mat, r.x, r.y, 32.0, 32.0, 0.0);
             } else {
                 let rot = (r.aim_y - r.y).atan2(r.aim_x - r.x) as f32;
-                draw(&mat, r.x, r.y, 16.0, 16.0, rot);
+                draw(&mat, r.x, r.y, 24.0, 24.0, rot);
             }
         }
+        // Atomic bomb: 48x48 target and 128x192 cloud (`008b42cc`).
         for a in &self.game.entities.atomics {
             if a.detonated() {
-                native(&a.material(), a.x, a.y + a.sprite_dy, 0.0);
+                draw(
+                    &a.material(),
+                    a.x,
+                    a.y + a.sprite_dy,
+                    a.sprite_width() as f32,
+                    a.sprite_height() as f32,
+                    0.0,
+                );
             } else if ((a.timer * 10.0) as i32) % 2 == 0 {
                 draw("target", a.x, a.y, 48.0, 48.0, 0.0);
             }
         }
+        // Bomb fuse/blast sprites are natively 48x48.
         for b in &self.game.entities.bombs {
             let mat = b.material();
             if mat.starts_with("x_bomb") || mat.starts_with("s_bomb") {
@@ -663,20 +850,53 @@ impl App {
                 draw(mat, b.x, b.y, 16.0, 16.0, 0.0);
             }
         }
+        // Digger spawn sets 30x30 (`0089f610` case 7).
         for d in &self.game.entities.diggers {
-            native(d.material(), d.x, d.y, 0.0);
+            draw(d.material(), d.x, d.y, 30.0, 30.0, 0.0);
         }
-        for x in &self.game.entities.xonixes {
-            native(x.material(), x.x, x.y, 0.0);
-        }
+        // Xonix has no sprite in the original: `FUN_0089f610` spawns a
+        // 16x16 object but hides it, and `FUN_008be250` only writes map value
+        // 12 (rendered white). Drawing `b_xonix_1` here was the "broken
+        // square" seen in the port.
+        // Virus sprites are 12x12 after the per-round reset.
         for v in &self.game.entities.viruses {
-            native(&v.material(), v.x, v.y, 0.0);
+            draw(&v.material(), v.x, v.y, 12.0, 12.0, 0.0);
         }
+        // Death sprite starts at 16x16 and shrinks over its one-second life.
         for r in &self.game.entities.rips {
             if r.visible {
-                native(r.material(), r.x, r.y, 0.0);
+                draw(
+                    r.material(),
+                    r.x,
+                    r.y,
+                    r.width as f32,
+                    r.height as f32,
+                    0.0,
+                );
             }
         }
+        // Infernal (job 17): the original attaches two GLScene fire/glow
+        // effects to the head. They orbit back and forth on the sides at
+        // `INFERNAL_FLAME_OFFSET` (10 px); the two angles are stored in
+        // `anchor_angle` and `job_cooldown` by `sim::jobs::apply_infernal`.
+        let now = macroquad::prelude::get_time();
+        for worm in &self.game.worms {
+            if !worm.active || !worm.alive || !worm.infernal_active {
+                continue;
+            }
+            for (index, angle) in [(0usize, worm.anchor_angle), (1, worm.job_cooldown)] {
+                let rad = angle.to_radians();
+                let fx = worm.x + 10.0 * rad.cos();
+                let fy = worm.y + 10.0 * rad.sin();
+                draw_flame_texture(
+                    &self.flame_texture,
+                    config::screen_x(fx),
+                    config::screen_y(fy),
+                    now as f32 * 8.0 + index as f32 * 3.0 + worm.index as f32,
+                );
+            }
+        }
+
         for (x, y, age) in &self.game.teleport_fx {
             let t = (*age / 0.5).clamp(0.0, 1.0) as f32;
             let alpha = 1.0 - t;
@@ -699,27 +919,24 @@ impl App {
             let y = config::screen_y(slot.y as f64);
             if matches!(slot.phase, BonusPhase::Beam | BonusPhase::BeamWithIcon) {
                 if let Some(sprite) = self.gfx(&slot.beam_asset()) {
+                    // Original: 96x192 beam centred at sprite (x+15, y+57),
+                    // i.e. entity (slot.x - 1, slot.y + 1), with the 16x16
+                    // icon centred on the same point.
                     draw_texture_ex(
                         &sprite.texture,
-                        x - 24.0,
-                        y - 96.0,
+                        config::screen_x(slot.x as f64 - 1.0) - 48.0,
+                        config::screen_y(slot.y as f64 + 1.0) - 96.0,
                         WHITE,
                         macroquad::prelude::DrawTextureParams {
-                            dest_size: Some(Vec2::new(48.0, 96.0)),
+                            dest_size: Some(Vec2::new(96.0, 192.0)),
                             ..Default::default()
                         },
                     );
                 }
             }
-            let icon_visible = matches!(
-                slot.phase,
-                BonusPhase::BeamWithIcon
-                    | BonusPhase::Visible
-                    | BonusPhase::Blinking0
-                    | BonusPhase::Blinking2
-                    | BonusPhase::Blinking4
-                    | BonusPhase::Final
-            );
+            // Visibility follows `BonusPhase::icon_visible`: states 5, 7 and 9
+            // are the hidden blink phases, not the visible ones.
+            let icon_visible = slot.phase.icon_visible();
             if icon_visible {
                 if let Some(sprite) = self.gfx(slot.icon_material()) {
                     draw_texture_ex(
@@ -742,6 +959,38 @@ impl App {
         self.assets.get(entry)
     }
 
+    fn draw_abort_confirm(&self) {
+        if !self.abort_confirm {
+            return;
+        }
+        let frame = Rect::new(
+            0.0,
+            0.0,
+            config::FRAME_WIDTH as f32,
+            config::FRAME_HEIGHT as f32,
+        );
+        draw_rectangle(frame.x, frame.y, frame.w, frame.h, Color::new(0.0, 0.0, 0.0, 0.65));
+        let line1 = "PRESS ESC AGAIN TO ABORT THE MATCH";
+        let line2 = "ANY OTHER KEY OR CLICK CONTINUES";
+        let scale = 0.75;
+        let w1 = self.font.measure_text(line1, scale);
+        let w2 = self.font.measure_text(line2, scale);
+        self.font.draw_text(
+            line1,
+            (frame.w - w1) * 0.5,
+            208.0,
+            scale,
+            ui::YELLOW,
+        );
+        self.font.draw_text(
+            line2,
+            (frame.w - w2) * 0.5,
+            232.0,
+            scale,
+            WHITE,
+        );
+    }
+
     fn draw_hud(&self) {
         let font = &self.font;
         let sizes = &self.sizes;
@@ -752,8 +1001,8 @@ impl App {
         if let Some(sprite) = self.gfx("wurmiemania") {
             draw_texture_ex(
                 &sprite.texture,
-                0.0,
-                -10.0,
+                -8.0,
+                -8.0,
                 WHITE,
                 macroquad::prelude::DrawTextureParams {
                     dest_size: Some(Vec2::new(128.0, 128.0)),
@@ -764,25 +1013,42 @@ impl App {
 
         if game.settings.show_game_number {
             ui::label(font, sizes, "game_number", 128.0, 4.0, s, WHITE);
-            draw_number(font, sizes, game.remaining_games as i64, 260.0, 4.0, 12.0);
+            let digits = game.remaining_games.to_string().len() as f32;
+            draw_number(
+                font,
+                sizes,
+                game.remaining_games as i64,
+                244.0 + 12.0 * (digits - 1.0),
+                4.0,
+                12.0,
+            );
         }
         if game.settings.show_game_time {
             ui::label(font, sizes, "game_time", 340.0, 4.0, s, WHITE);
-            draw_number(font, sizes, game.game_time as i64, 450.0, 4.0, 12.0);
+            let seconds = game.game_time as i64;
+            let digits = seconds.to_string().len() as f32;
+            draw_number(
+                font,
+                sizes,
+                seconds,
+                434.0 + 12.0 * (digits - 1.0),
+                4.0,
+                12.0,
+            );
         }
         if game.settings.show_real_time {
             ui::label(font, sizes, "real_time", 496.0, 4.0, s, WHITE);
             let (hh, mm) = time_of_day();
             let digits = [
-                (590.0, (hh / 10) % 10),
-                (602.0, hh % 10),
-                (620.0, (mm / 10) % 10),
-                (630.0, mm % 10),
+                (580.0, (hh / 10) % 10),
+                (592.0, hh % 10),
+                (611.0, (mm / 10) % 10),
+                (623.0, mm % 10),
             ];
             for (x, digit) in digits {
                 ui::label(font, sizes, &digit.to_string(), x, 4.0, 0.8, WHITE);
             }
-            ui::label(font, sizes, "dvojbodka", 612.0, 4.0, 0.8, WHITE);
+            ui::label(font, sizes, "dvojbodka", 603.0, 4.0, 0.8, WHITE);
         }
         if game.settings.show_score {
             ui::label(font, sizes, "score", 128.0, 22.0, s, WHITE);
@@ -791,22 +1057,46 @@ impl App {
 
         // Countdown / round messages.
         match game.phase {
+            Phase::GetReady => {
+                // State 2: `get_ready` at (215,235), scale 2.5.
+                ui::label(font, sizes, "get_ready", 215.0, 235.0, 2.5, WHITE);
+            }
             Phase::Countdown { index } => {
                 let (name, x) = match index {
                     0 => ("3", 287.0),
                     1 => ("2", 287.0),
                     2 => ("1", 287.0),
-                    _ => ("go", 247.0),
+                    _ => ("go", 287.0),
                 };
-                ui::label(font, sizes, name, x, 223.0, 2.0, WHITE);
+                // `008a60e0` lines 3405/3446/3488/3530: each digit is added at
+                // (287, 223) with scale 5.0 (`0x40140000…`).
+                ui::label(font, sizes, name, x, 223.0, 5.0, WHITE);
             }
             Phase::RoundOver => {
                 self.draw_round_over();
             }
             Phase::MatchOver => {
                 ui::label(font, sizes, "congratulations", 230.0, 100.0, 1.3, WHITE);
-                ui::label(font, sizes, "main_menu", 380.0, 370.0, 1.1, WHITE);
-                ui::label(font, sizes, "exit_program", 380.0, 390.0, 1.1, WHITE);
+                ui::label_scaled_from_centre(
+                    font,
+                    sizes,
+                    "main_menu",
+                    380.0,
+                    370.0,
+                    1.1,
+                    1.1 * self.result_anim.get(ResultButton::MainMenu),
+                    WHITE,
+                );
+                ui::label_scaled_from_centre(
+                    font,
+                    sizes,
+                    "exit_program",
+                    380.0,
+                    390.0,
+                    1.1,
+                    1.1 * self.result_anim.get(ResultButton::ExitProgram),
+                    WHITE,
+                );
             }
             _ => {}
         }
@@ -817,26 +1107,29 @@ impl App {
         if game.mode == MatchMode::Deathmatch {
             let mut order: Vec<usize> = game.active_indices();
             order.sort_by_key(|&i| std::cmp::Reverse(game.scores[i]));
+            // 14 swatches at the original 37-px pitch would run off the frame;
+            // compress the pitch only when the extension is in use.
+            let pitch = if order.len() > 12 { 30.0 } else { 37.0 };
             for (rank, &player) in order.iter().enumerate() {
-                let x = 190.0 + 37.0 * rank as f32;
+                let x = 184.0 + pitch * rank as f32;
                 let color = Color::new(
                     game.worms[player].color[0] as f32 / 255.0,
                     game.worms[player].color[1] as f32 / 255.0,
                     game.worms[player].color[2] as f32 / 255.0,
                     1.0,
                 );
-                draw_rectangle(x, 26.0, 12.0, 12.0, color);
-                draw_rectangle_lines(x, 26.0, 12.0, 12.0, 1.0, WHITE);
+                draw_rectangle(x, 22.0, 12.0, 12.0, color);
+                draw_rectangle_lines(x, 22.0, 12.0, 12.0, 1.0, WHITE);
                 let text = game.scores[player].to_string();
-                let right = x + 5.0 + 8.0 * (text.len() as f32 - 1.0);
+                let left = x - 1.0 + 8.0 * (text.len() as f32 - 1.0);
                 draw_number_scaled(
                     &self.font,
                     &self.sizes,
                     game.scores[player] as i64,
-                    right,
-                    40.0,
-                    10.0,
-                    1.0,
+                    left + 12.0 * (text.len() as f32 - 1.0),
+                    36.0,
+                    12.0,
+                    0.8,
                 );
             }
         } else {
@@ -845,25 +1138,35 @@ impl App {
                     continue;
                 }
                 let idx = (team - 1) as usize;
-                let x = 210.0 + 87.0 * idx as f32;
-                ui::label(&self.font, &self.sizes, "team", x, 35.0, 1.0, WHITE);
+                // `008bbfe8:498-663` team layout. The `team` sprite is
+                // 51.2x25.6 (height/width were swapped in an earlier note),
+                // centred at (210+87t,35); its ink lands at x≈186, y≈24.
+                // The team number uses the plain digit texture in a 32x32
+                // sprite centred at (246+87t,38), and the score digits sit at
+                // y=48 with their ink at y≈37.
+                let base = 87.0 * idx as f32;
+                self.font
+                    .draw_label_sized("team", 184.4 + base, 22.2, 51.2, 25.6, WHITE);
                 ui::label(
                     &self.font,
                     &self.sizes,
-                    &format!("{}c", team),
-                    x + 36.0,
-                    38.0,
+                    &team.to_string(),
+                    230.0 + base,
+                    22.0,
                     1.0,
                     WHITE,
                 );
+                let text = game.team_scores[idx].to_string();
+                let step = 8.0;
+                let right_x = 186.0 + base + step * (text.len() as f32 - 1.0);
                 draw_number_scaled(
                     &self.font,
                     &self.sizes,
                     game.team_scores[idx] as i64,
-                    x + 32.0,
-                    48.0,
-                    8.0,
-                    1.5,
+                    right_x,
+                    36.0,
+                    step,
+                    0.8,
                 );
             }
         }
@@ -886,7 +1189,7 @@ impl App {
                     ),
                     225.0,
                     117.0,
-                    1.0,
+                    1.4,
                     WHITE,
                 );
                 ui::label(
@@ -899,49 +1202,90 @@ impl App {
                     WHITE,
                 );
             } else if let Some(team) = result.winner_team {
+                ui::label(&self.font, &self.sizes, "team", 196.0, 120.0, 1.2, WHITE);
                 ui::label(
                     &self.font,
                     &self.sizes,
                     &format!("{}c", team),
-                    250.0,
-                    117.0,
-                    1.0,
+                    266.0,
+                    124.0,
+                    1.2,
                     WHITE,
                 );
                 ui::label(
                     &self.font,
                     &self.sizes,
                     "won_this_round",
-                    290.0,
-                    120.0,
+                    291.0,
+                    121.0,
                     1.2,
                     WHITE,
                 );
             }
         }
-        ui::label(&self.font, &self.sizes, "main_menu", 350.0, 350.0, 1.1, WHITE);
-        ui::label(&self.font, &self.sizes, "exit_program", 350.0, 370.0, 1.1, WHITE);
-        let pulse = 1.42 + 0.08 * (macroquad::prelude::get_time() * 6.0).sin().abs() as f32;
-        ui::label(
+        let base = 1.1;
+        ui::label_scaled_from_centre(
+            &self.font,
+            &self.sizes,
+            "main_menu",
+            350.0,
+            350.0,
+            base,
+            base * self.result_anim.get(ResultButton::MainMenu),
+            WHITE,
+        );
+        ui::label_scaled_from_centre(
+            &self.font,
+            &self.sizes,
+            "exit_program",
+            350.0,
+            370.0,
+            base,
+            base * self.result_anim.get(ResultButton::ExitProgram),
+            WHITE,
+        );
+        // `008a60e0` state 8: every frame calls
+        // `FUN_00894c2c(list, 0x4e2a, ..., 0.03*sin(elapsed*4.0) + 1.0)`.
+        // The created base scale is 1.5, so the visible scale is
+        // `1.5 * (1 + 0.03*sin(4t))`. It is not a hover item and not static.
+        let pulse = 1.0 + 0.03 * (4.0 * self.round_over_time).sin() as f32;
+        ui::label_scaled_from_centre(
             &self.font,
             &self.sizes,
             "hit_the_fire_button",
             205.0,
-            193.0,
-            pulse,
+            200.0,
+            1.5,
+            1.5 * pulse,
             WHITE,
         );
 
+        let six_bottom = game.settings.active_count() > 12;
         for (i, player) in game.settings.players.iter().enumerate() {
             if !player.kind.is_active() {
                 continue;
             }
+            let is_ready = player.kind != PlayerKind::Human || game.ready[i];
             let (x, y) = match i {
                 0..=3 => (30.0, 95.0 + 90.0 * i as f32),
-                4..=7 => (539.0, 95.0 + 90.0 * (i - 4) as f32),
-                _ => (148.0 + 90.0 * (i - 8) as f32, 440.0),
+                // `008a60e0`: the right column shifts from 539 to 553 when
+                // the label changes from waiting to ready.
+                4..=7 => (
+                    if is_ready { 553.0 } else { 539.0 },
+                    95.0 + 90.0 * (i - 4) as f32,
+                ),
+                _ => {
+                    let bar_x = if six_bottom {
+                        16.0 + 105.0 * (i - 8) as f32
+                    } else {
+                        144.0 + 90.0 * (i - 8) as f32
+                    };
+                    // Centre the visible label over the 83-px mana bar.
+                    let name = if is_ready { "ready" } else { "waiting" };
+                    let label_w = self.sizes.get(name).map(|(w, _)| w).unwrap_or(48.0);
+                    (bar_x + (83.0 - label_w) * 0.5, 440.0)
+                }
             };
-            let is_ready = player.kind != PlayerKind::Human || game.ready[i];
             ui::label(
                 &self.font,
                 &self.sizes,
@@ -1051,6 +1395,64 @@ fn draw_number_scaled(
     for ch in text.chars() {
         ui::label(font, sizes, &ch.to_string(), x, y, scale, WHITE);
         x += step;
+    }
+}
+
+/// Stylised GLScene-style flame used by the infernal job. The original builds
+/// a particle fire effect at runtime; this keeps the same two moving flames
+/// without borrowing the bonus-fire icon art.
+/// Build a small teardrop flame texture once. The original infernal effect is
+/// a GLScene particle fire; this is a cheap stand-in with a yellow/white core
+/// fading to orange/red at the edges.
+fn make_flame_texture() -> Texture2D {
+    const W: usize = 32;
+    const H: usize = 64;
+    let mut bytes = vec![0u8; W * H * 4];
+    for y in 0..H {
+        let ny = y as f32 / (H - 1) as f32; // 0 top, 1 base
+        let t = 1.0 - ny;
+        // Wide rounded base, pointed top.
+        let half = (t.powf(0.65) * 0.82 + 0.06) * (W as f32 * 0.5);
+        let vertical = 0.55 + 0.45 * ny;
+        for x in 0..W {
+            let dx = (x as f32 - W as f32 * 0.5) / half.max(0.001);
+            if dx.abs() >= 1.0 {
+                continue;
+            }
+            let edge = (1.0 - dx * dx).max(0.0);
+            let core = edge.powf(3.0);
+            let idx = (y * W + x) * 4;
+            bytes[idx] = 255;
+            bytes[idx + 1] = (95.0 + 160.0 * core * vertical) as u8;
+            bytes[idx + 2] = (12.0 + 150.0 * core * core * vertical) as u8;
+            bytes[idx + 3] = (edge.powf(1.1) * 255.0) as u8;
+        }
+    }
+    let image = macroquad::texture::Image {
+        bytes,
+        width: W as u16,
+        height: H as u16,
+    };
+    let texture = Texture2D::from_image(&image);
+    texture.set_filter(macroquad::prelude::FilterMode::Linear);
+    texture
+}
+
+/// The original infernal effect is a small GLScene particle fire
+/// (`TGLFireFXManager`) at the flame point, not a textured cone. Draw a compact
+/// cluster of rising particles so the two side flames stay distinct and
+/// rotate with their stored angles. The exact particle parameters are a
+/// GLScene runtime property block; this is the documented visual stand-in.
+fn draw_flame_texture(_texture: &Texture2D, cx: f32, cy: f32, phase: f32) {
+    macroquad::prelude::draw_circle(cx, cy, 7.0, Color::new(1.0, 0.35, 0.0, 0.10));
+    for i in 0..7 {
+        let t = phase * 0.55 + i as f32 * 1.73;
+        let ox = (t * 2.7).sin() * 5.0;
+        let oy = 2.0 - (t * 4.1).sin().abs() * 9.0;
+        let r = 1.4 + (t * 6.3).sin().abs() * 2.2;
+        let heat = i as f32 / 6.0;
+        let color = Color::new(1.0, 0.85 - 0.55 * heat, 0.15 * (1.0 - heat), 0.8);
+        macroquad::prelude::draw_circle(cx + ox, cy + oy, r, color);
     }
 }
 

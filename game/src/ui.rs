@@ -14,19 +14,24 @@ use macroquad::prelude::{
 use crate::assets::Assets;
 use crate::dat::DatBundle;
 use crate::font::Font;
-use crate::sim::settings::{Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
+use crate::sim::settings::{
+    Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, SPEED_OPTIONS,
+};
 
 pub const MENU_COLOR: Color = Color::new(0.95, 0.95, 0.95, 1.0);
 pub const CYAN: Color = Color::new(0.0, 0.95, 1.0, 1.0);
+/// Tint that turns the cyan job labels green. The original job popup draws
+/// only the `Random` row green (`/tmp/wm/orig_job_modal2.png`).
+pub const RANDOM_GREEN: Color = Color::new(1.0, 1.0, 0.0, 1.0);
 pub const YELLOW: Color = Color::new(1.0, 0.85, 0.1, 1.0);
 pub const RED: Color = Color::new(1.0, 0.2, 0.2, 1.0);
 
-pub const PLAYER_SWATCHES: [&str; 12] = [
+pub const PLAYER_SWATCHES: [&str; MAX_PLAYERS] = [
     "c00ff00", "cff0000", "c0000ff", "c00ffff", "cffff00", "cff00ff", "c00ff80", "c0080ff",
-    "c808080", "cff8000", "cff0080", "c8000ff",
+    "c808080", "cff8000", "cff0080", "c8000ff", "cffffff", "cc0c0c0",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuAction {
     Deathmatch,
     TeamDeathmatch,
@@ -35,7 +40,7 @@ pub enum MenuAction {
     Quit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetupHit {
     Back,
     AllActive,
@@ -59,6 +64,7 @@ pub enum SetupHit {
     Sounds,
     Speech,
     Music,
+    Volume,
     Stereo,
     ConstantSpeed,
     FromSpeed,
@@ -88,6 +94,11 @@ impl LabelSizes {
 /// because their `menu_items.dat` boxes use the tight glyph size while the
 /// 32-pixel source canvas includes padding.
 const GLYPH_LABEL_SCALE: f32 = 0.85;
+
+/// Horizontal scale for composed fallback labels. The tight, connected look
+/// comes from `COMPOSED_TRACKING` in `font.rs`; keep the glyphs at natural
+/// width so digits do not become narrower than the pre-rendered labels.
+const COMPOSED_X_SCALE: f32 = 1.0;
 
 /// Parse a player-colour texture name (`cRRGGBB`) into a drawable colour.
 fn swatch_color(name: &str) -> Option<Color> {
@@ -131,22 +142,48 @@ pub fn label(
         }
     }
 
+    if let Some(sprite) = font.label_sprite(name) {
+        // Draw pre-rendered labels at a **uniform** natural-pixel scale. The
+        // `menu_items.dat` box is only a layout/hit box; squashing the 32-px
+        // canvas (or the 18-px ink) into its 16-px height thickened horizontal
+        // strokes and made long labels such as `Atomic Bomber` look bold.
+        // Template matching the original modal against the BMPs puts the ink
+        // at `layout + (1,1)` with its natural width/height. Keeping the ink
+        // offset also preserves that exact placement.
+        let (ink_x, ink_y, ink_w, ink_h) = sprite.ink;
+        draw_texture_ex(
+            &sprite.texture,
+            x + ink_x as f32 * scale,
+            y + ink_y as f32 * scale,
+            color,
+            DrawTextureParams {
+                dest_size: Some(Vec2::new(
+                    ink_w as f32 * scale,
+                    ink_h as f32 * scale,
+                )),
+                source: Some(Rect::new(
+                    ink_x as f32,
+                    ink_y as f32,
+                    ink_w as f32,
+                    ink_h as f32,
+                )),
+                ..Default::default()
+            },
+        );
+        return true;
+    }
+
     if let Some((w, h)) = sizes.get(name) {
         if let Some(texture) = font.label(name) {
-            // The original `*_sa` BMPs are a 32-pixel-high canvas; the visible
-            // ink is only the top `menu_items.dat` height. Crop the source
-            // region instead of scaling the whole padded canvas, which used to
-            // squash setup text to roughly half height.
-            let src_w = w.min(texture.width() as f32);
-            let src_h = h.min(texture.height() as f32);
+            // Non-text labels that were not loaded into the font: scale the
+            // source into the menu box as before.
             draw_texture_ex(
                 texture,
                 x,
                 y,
                 color,
                 DrawTextureParams {
-                    dest_size: Some(Vec2::new(src_w * scale, src_h * scale)),
-                    source: Some(Rect::new(0.0, 0.0, src_w, src_h)),
+                    dest_size: Some(Vec2::new(w * scale, h * scale)),
                     ..Default::default()
                 },
             );
@@ -166,8 +203,12 @@ pub fn label(
         return font.draw_label(name, x, y, scale, color);
     }
     // Key names and a few legacy strings have no _sa texture; compose them
-    // from the single-character glyphs as a fallback.
-    font.draw_text(name, x, y, scale * 0.7, color);
+    // from the single-character glyphs as a fallback. Use the same scale as
+    // pre-rendered labels, horizontally condensed to the pre-rendered font:
+    // the old `scale * 0.7` made numbers without a prepared label (`13`, `14`,
+    // volume `20`..`100`) visibly smaller, while raw advances made their gaps
+    // wider than `1`..`12` / pre-rendered `50`.
+    font.draw_text_condensed(name, x, y, scale, COMPOSED_X_SCALE, color);
     true
 }
 
@@ -207,6 +248,101 @@ pub fn item_rect(
     (x, y, w * scale, h * scale)
 }
 
+/// Hover growth rate per second, read from `0x89f3cc` (x87 extended `0.3`).
+///
+/// Original (`FUN_0089f130`): every frame multiplies the sprite's **current**
+/// width/height by `1 + 0.3*dt` while hovered and by `1 - 0.3*dt` otherwise,
+/// then clamps a hovered sprite to `1.05` (`0x89f3dc`) times its natural size.
+/// There is no sine wave.
+pub const HOVER_RATE: f32 = 0.3;
+/// Hover scale cap, read from `0x89f3dc` (x87 extended `1.05`).
+pub const HOVER_MAX: f32 = 1.05;
+
+/// Per-item hover scale state, reproducing the original's per-frame
+/// multiplicative grow/shrink. Items keep their own scale across frames; a
+/// sprite does not jump back to 1.0 when the mouse leaves.
+pub struct HoverState<K: Eq + std::hash::Hash + Copy> {
+    scales: HashMap<K, f32>,
+}
+
+impl<K: Eq + std::hash::Hash + Copy> Default for HoverState<K> {
+    fn default() -> Self {
+        Self {
+            scales: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash + Copy> HoverState<K> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Advance every tracked item by one frame. Call once per frame, even when
+    /// nothing is hovered, so items shrink smoothly after the mouse leaves.
+    pub fn update(&mut self, hovered: Option<K>, dt: f32) {
+        let dt = dt.clamp(0.0, 0.1);
+        for (key, scale) in self.scales.iter_mut() {
+            if Some(*key) == hovered {
+                *scale = (*scale * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX);
+            } else {
+                *scale = (*scale * (1.0 - HOVER_RATE * dt)).max(1.0);
+            }
+        }
+        if let Some(key) = hovered {
+            if !self.scales.contains_key(&key) {
+                self.scales
+                    .insert(key, (1.0 * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX));
+            }
+        }
+        // Drop fully shrunk non-hovered entries; keep the current one.
+        self.scales
+            .retain(|key, scale| Some(*key) == hovered || *scale > 1.000_1);
+    }
+
+    pub fn get(&self, key: K) -> f32 {
+        self.scales.get(&key).copied().unwrap_or(1.0)
+    }
+}
+
+/// Draw a label that is scaled around its **centre**, not its top-left corner.
+///
+/// `x`/`y` are the unscaled layout position and `base_scale` is the scale the
+/// layout was authored for. When `scale` differs (hover pulse), the visible
+/// rectangle stays centred on the same point instead of growing right/down.
+#[allow(clippy::too_many_arguments)]
+pub fn label_scaled_from_centre(
+    font: &Font,
+    sizes: &LabelSizes,
+    name: &str,
+    x: f32,
+    y: f32,
+    base_scale: f32,
+    scale: f32,
+    color: Color,
+) -> bool {
+    let (w, h) = sizes.get(name).unwrap_or_else(|| {
+        // Key names and a few composed strings have no `menu_items.dat`
+        // entry; measure the condensed bitmap font so the centre is correct.
+        (
+            font.measure_text_condensed(name, 1.0, COMPOSED_X_SCALE)
+                .max(8.0),
+            16.0,
+        )
+    });
+    let cx = x + w * base_scale * 0.5;
+    let cy = y + h * base_scale * 0.5;
+    label(
+        font,
+        sizes,
+        name,
+        cx - w * scale * 0.5,
+        cy - h * scale * 0.5,
+        scale,
+        color,
+    )
+}
+
 fn hit(rect: (f32, f32, f32, f32), mx: f32, my: f32) -> bool {
     let (x, y, w, h) = rect;
     mx > x && mx < x + w && my > y && my < y + h
@@ -214,11 +350,15 @@ fn hit(rect: (f32, f32, f32, f32), mx: f32, my: f32) -> bool {
 
 pub struct MainMenu {
     pub hovered: Option<MenuAction>,
+    anim: HoverState<MenuAction>,
 }
 
 impl MainMenu {
     pub fn new() -> Self {
-        Self { hovered: None }
+        Self {
+            hovered: None,
+            anim: HoverState::new(),
+        }
     }
 
     pub fn hover(&mut self, mx: f32, my: f32) {
@@ -249,6 +389,8 @@ impl MainMenu {
             .iter()
             .find(|(_, _, x, y, w, h, s)| hit((*x, *y, *w * *s, *h * *s), mx, my))
             .map(|(action, ..)| *action);
+        self.anim
+            .update(self.hovered, macroquad::prelude::get_frame_time());
     }
 
     pub fn click(&self) -> Option<MenuAction> {
@@ -281,7 +423,6 @@ impl MainMenu {
             }
         }
 
-        let pulse = 1.0 + 0.18 * ((time * 7.5).sin().abs() as f32);
         let items = [
             (MenuAction::Deathmatch, "deathmatch", 270.0, 160.0, 1.2),
             (
@@ -296,12 +437,17 @@ impl MainMenu {
             (MenuAction::Quit, "quit", 270.0, 340.0, 1.2),
         ];
         for (action, name, x, y, base) in items {
-            let scale = if self.hovered == Some(action) {
-                base * pulse
-            } else {
-                base
-            };
-            label(font, sizes, name, x, y, scale, MENU_COLOR);
+            let scale = base * self.anim.get(action);
+            label_scaled_from_centre(
+                font,
+                sizes,
+                name,
+                x,
+                y,
+                base,
+                scale,
+                MENU_COLOR,
+            );
         }
 
         // Credit labels.
@@ -327,15 +473,21 @@ impl MainMenu {
 
 pub struct SetupScreen {
     pub hovered: Option<SetupHit>,
+    anim: HoverState<SetupHit>,
 }
 
 impl SetupScreen {
     pub fn new() -> Self {
-        Self { hovered: None }
+        Self {
+            hovered: None,
+            anim: HoverState::new(),
+        }
     }
 
     pub fn hover(&mut self, mx: f32, my: f32) {
         self.hovered = self.hit_test(mx, my);
+        self.anim
+            .update(self.hovered, macroquad::prelude::get_frame_time());
     }
 
     pub fn click(&self) -> Option<SetupHit> {
@@ -355,24 +507,25 @@ impl SetupScreen {
         if hit((574.0, 454.0, 48.0 * 1.1, 15.0 * 1.1), mx, my) {
             return Some(SetupHit::Back);
         }
-        for i in 0..12 {
-            let y = 98.0 + 16.0 * i as f32;
-            if hit((84.0, y, 52.0 * 1.1, 16.0 * 1.1), mx, my) {
+        for i in 0..MAX_PLAYERS {
+            // 14 rows must end above the bottom section at y=302.
+            let y = 98.0 + 14.0 * i as f32;
+            if hit((84.0, y, 52.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::Team(i));
             }
-            if hit((158.0, y, 61.0 * 1.1, 16.0 * 1.1), mx, my) {
+            if hit((158.0, y, 61.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::Active(i));
             }
-            if hit((256.0, y, 40.0 * 1.1, 16.0 * 1.1), mx, my) {
+            if hit((256.0, y, 40.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::LeftKey(i));
             }
-            if hit((329.0, y, 54.0 * 1.1, 19.0 * 1.1), mx, my) {
+            if hit((329.0, y, 54.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::RightKey(i));
             }
-            if hit((402.0, y, 40.0 * 1.1, 16.0 * 1.1), mx, my) {
+            if hit((402.0, y, 40.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::FireKey(i));
             }
-            if hit((476.0, y, 120.0 * 1.1, 16.0 * 1.1), mx, my) {
+            if hit((476.0, y, 120.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::Job(i));
             }
         }
@@ -390,9 +543,15 @@ impl SetupScreen {
             (SetupHit::ScoreFlag, 200.0, 407.0, 54.0, 16.0),
             (SetupHit::PositionsFlag, 520.0, 407.0, 92.0, 16.0),
             (SetupHit::Background, 230.0, 431.0, 40.0, 16.0),
-            (SetupHit::Sounds, 114.0, 455.0, 40.0, 16.0),
-            (SetupHit::Speech, 256.0, 455.0, 40.0, 16.0),
-            (SetupHit::Music, 387.0, 455.0, 40.0, 16.0),
+            // Cover both the word and its ON/OFF value so clicking either
+            // toggles the setting. These x ranges match the draw layout below.
+            (SetupHit::Sounds, 26.0, 455.0, 130.0, 16.0),
+            (SetupHit::Speech, 170.0, 455.0, 130.0, 16.0),
+            (SetupHit::Music, 314.0, 455.0, 140.0, 16.0),
+            // Master volume: right of `Background Effect`, above `Music`, and
+            // left of the original `LEFT RIGHT` stereo glyphs. 18 px covers
+            // the 17-px rendered label ink.
+            (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
             (SetupHit::Stereo, 450.0, 439.0, 56.0, 32.0),
         ];
         for (id, x, y, w, h) in bottom {
@@ -427,55 +586,130 @@ impl SetupScreen {
             }
         }
 
-        let s = |name: &str, x: f32, y: f32| {
-            label(font, sizes, name, x, y, 1.1, MENU_COLOR);
+        let anim = &self.anim;
+        let item_scale = |id: Option<SetupHit>| match id {
+            Some(id) => 1.1 * anim.get(id),
+            _ => 1.1,
+        };
+        let s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
+            label_scaled_from_centre(
+                font,
+                sizes,
+                name,
+                x,
+                y,
+                1.1,
+                item_scale(id),
+                MENU_COLOR,
+            );
+        };
+        // Fourteen player rows must fit above the bottom section at y=302.
+        // Use a slightly smaller base scale than the headers.
+        let row_item_scale = |id: Option<SetupHit>| match id {
+            Some(id) => 0.9 * anim.get(id),
+            _ => 0.9,
+        };
+        let row_s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
+            label_scaled_from_centre(
+                font,
+                sizes,
+                name,
+                x,
+                y,
+                0.9,
+                row_item_scale(id),
+                MENU_COLOR,
+            );
         };
 
         // Header.
-        for (name, x) in [
-            ("player", 7.0),
-            ("team", 84.0),
-            ("active", 158.0),
-            ("left", 256.0),
-            ("right", 329.0),
-            ("fire", 402.0),
-            ("job", 476.0),
+        for (name, x, id) in [
+            ("player", 7.0, None),
+            ("team", 84.0, None),
+            ("active", 158.0, Some(SetupHit::AllActive)),
+            ("left", 256.0, None),
+            ("right", 329.0, None),
+            ("fire", 402.0, None),
+            ("job", 476.0, Some(SetupHit::AllJobs)),
         ] {
-            s(name, x, 78.0);
+            s(name, x, 78.0, id);
         }
-        s("back", 574.0, 454.0);
+        s("back", 574.0, 454.0, Some(SetupHit::Back));
 
-        for i in 0..12 {
-            let y = 98.0 + 16.0 * i as f32;
+        for i in 0..MAX_PLAYERS {
+            let y = 98.0 + 14.0 * i as f32;
             let p = settings.players[i];
-            // Player number.
-            s(&(i + 1).to_string(), 26.0, y + 3.0);
-            // Colour swatch.
-            label(font, sizes, PLAYER_SWATCHES[i], 7.0, y + 2.0, 0.9, WHITE);
+            // Player number. 1..12 have pre-rendered labels. 13/14 are
+            // composed; normalize their tallest digit to the 15-px height of
+            // the pre-rendered two-digit labels so they do not look larger.
+            let number = (i + 1).to_string();
+            if font.label_sprite(&number).is_some() {
+                row_s(&number, 26.0, y + 2.0, None);
+            } else {
+                let max_h = number
+                    .chars()
+                    .filter_map(|ch| font.glyph_ink_height(ch))
+                    .max()
+                    .unwrap_or(15);
+                let v_scale = 15.0 / max_h as f32;
+                label_scaled_from_centre(
+                    font,
+                    sizes,
+                    &number,
+                    26.0,
+                    y + 2.0,
+                    0.9,
+                    v_scale,
+                    MENU_COLOR,
+                );
+            }
+            // Colour swatch (not clickable itself).
+            label(font, sizes, PLAYER_SWATCHES[i], 7.0, y + 2.0, 0.75, WHITE);
             // Team digit + c.
-            label(
+            label_scaled_from_centre(
                 font,
                 sizes,
                 &format!("{}c", p.team.clamp(1, 4)),
                 84.0,
                 y,
-                1.1,
+                0.9,
+                row_item_scale(Some(SetupHit::Team(i))),
                 CYAN,
             );
             // Active type.
-            s(p.kind.label(), 158.0, y);
+            row_s(p.kind.label(), 158.0, y, Some(SetupHit::Active(i)));
             // Keys.
-            s(&key_name(p.key_left), 256.0, y);
-            s(&key_name(p.key_right), 329.0, y);
-            s(&key_name(p.key_fire), 402.0, y);
+            row_s(
+                &key_name(p.key_left),
+                256.0,
+                y,
+                Some(SetupHit::LeftKey(i)),
+            );
+            row_s(
+                &key_name(p.key_right),
+                329.0,
+                y,
+                Some(SetupHit::RightKey(i)),
+            );
+            row_s(
+                &key_name(p.key_fire),
+                402.0,
+                y,
+                Some(SetupHit::FireKey(i)),
+            );
             // Job.
-            s(p.job().label(), 476.0, y);
+            row_s(p.job().label(), 476.0, y, Some(SetupHit::Job(i)));
         }
 
         // Bottom section.
-        s("bonus", 26.0, 302.0);
-        s(if settings.bonuses { "on" } else { "off" }, 100.0, 302.0);
-        s("speed", 26.0, 326.0);
+        s("bonus", 26.0, 302.0, None);
+        s(
+            if settings.bonuses { "on" } else { "off" },
+            100.0,
+            302.0,
+            Some(SetupHit::Bonus),
+        );
+        s("speed", 26.0, 326.0, None);
         s(
             if settings.constant_speed {
                 "constant"
@@ -484,40 +718,44 @@ impl SetupScreen {
             },
             100.0,
             327.0,
+            Some(SetupHit::SpeedMode),
         );
         if !settings.constant_speed {
-            s("from", 240.0, 327.0);
-            label(
+            s("from", 240.0, 327.0, None);
+            label_scaled_from_centre(
                 font,
                 sizes,
                 &format!("{}b", settings.from_speed()),
                 320.0,
                 329.0,
                 1.1,
+                item_scale(Some(SetupHit::FromSpeed)),
                 MENU_COLOR,
             );
-            s("to", 400.0, 327.0);
-            label(
+            s("to", 400.0, 327.0, None);
+            label_scaled_from_centre(
                 font,
                 sizes,
                 &format!("{}b", settings.to_speed()),
                 448.0,
                 329.0,
                 1.1,
+                item_scale(Some(SetupHit::ToSpeed)),
                 MENU_COLOR,
             );
         } else {
-            label(
+            label_scaled_from_centre(
                 font,
                 sizes,
                 &format!("{}b", settings.constant_speed()),
                 222.0,
                 329.0,
                 1.1,
+                item_scale(Some(SetupHit::ConstantSpeed)),
                 MENU_COLOR,
             );
         }
-        s("starting_position", 26.0, 350.0);
+        s("starting_position", 26.0, 350.0, None);
         let pos_name = [
             "into_the_middle",
             "away_from_the_middle",
@@ -526,19 +764,20 @@ impl SetupScreen {
             "random",
             "race",
         ][settings.start_position.min(5) as usize];
-        s(pos_name, 222.0, 351.0);
+        s(pos_name, 222.0, 351.0, Some(SetupHit::StartPosition));
 
-        s("score_limit", 26.0, 374.0);
-        label(
+        s("score_limit", 26.0, 374.0, None);
+        label_scaled_from_centre(
             font,
             sizes,
             &format!("{}b", settings.game_count()),
             200.0,
             377.0,
             1.1,
+            item_scale(Some(SetupHit::Games)),
             MENU_COLOR,
         );
-        s("game_number", 340.0, 374.0);
+        s("game_number", 340.0, 374.0, None);
         s(
             if settings.show_game_number {
                 "show"
@@ -547,8 +786,9 @@ impl SetupScreen {
             },
             520.0,
             375.0,
+            Some(SetupHit::GameNumberFlag),
         );
-        s("game_time", 26.0, 390.0);
+        s("game_time", 26.0, 390.0, None);
         s(
             if settings.show_game_time {
                 "show"
@@ -557,8 +797,9 @@ impl SetupScreen {
             },
             200.0,
             391.0,
+            Some(SetupHit::GameTimeFlag),
         );
-        s("real_time", 340.0, 390.0);
+        s("real_time", 340.0, 390.0, None);
         s(
             if settings.show_real_time {
                 "show"
@@ -567,14 +808,16 @@ impl SetupScreen {
             },
             520.0,
             391.0,
+            Some(SetupHit::RealTimeFlag),
         );
-        s("score", 26.0, 406.0);
+        s("score", 26.0, 406.0, None);
         s(
             if settings.show_score { "show" } else { "hide" },
             200.0,
             407.0,
+            Some(SetupHit::ScoreFlag),
         );
-        s("positions", 340.0, 406.0);
+        s("positions", 340.0, 406.0, None);
         s(
             if settings.show_positions {
                 "show"
@@ -583,8 +826,9 @@ impl SetupScreen {
             },
             520.0,
             407.0,
+            Some(SetupHit::PositionsFlag),
         );
-        s("background_effect", 26.0, 430.0);
+        s("background_effect", 26.0, 430.0, None);
         s(
             if settings.background_effect {
                 "on"
@@ -593,13 +837,57 @@ impl SetupScreen {
             },
             230.0,
             431.0,
+            Some(SetupHit::Background),
         );
-        s("sounds", 26.0, 454.0);
-        s(if settings.sounds { "on" } else { "off" }, 114.0, 455.0);
-        s("speech", 170.0, 454.0);
-        s(if settings.speech { "on" } else { "off" }, 256.0, 455.0);
-        s("music", 314.0, 454.0);
-        s(if settings.music { "on" } else { "off" }, 387.0, 455.0);
+        s("sounds", 26.0, 454.0, None);
+        s(
+            if settings.sounds { "on" } else { "off" },
+            114.0,
+            455.0,
+            Some(SetupHit::Sounds),
+        );
+        s("speech", 170.0, 454.0, None);
+        s(
+            if settings.speech { "on" } else { "off" },
+            256.0,
+            455.0,
+            Some(SetupHit::Speech),
+        );
+        s("music", 314.0, 454.0, None);
+        s(
+            if settings.music { "on" } else { "off" },
+            387.0,
+            455.0,
+            Some(SetupHit::Music),
+        );
+        // Port-only title-case label (`Volume:`) with a rendered serif style,
+        // then the value in the same cyan used by the other setting rows.
+        // Every value uses the same fallback path, so `off`, `10` and
+        // `20..100` stay visually consistent.
+        label(
+            font,
+            sizes,
+            "volume",
+            VOLUME_LABEL_X,
+            VOLUME_Y,
+            1.0,
+            MENU_COLOR,
+        );
+        let volume_text = if settings.volume == 0 {
+            "off".to_string()
+        } else {
+            settings.volume.to_string()
+        };
+        label_scaled_from_centre(
+            font,
+            sizes,
+            &volume_text,
+            VOLUME_VALUE_X,
+            VOLUME_Y,
+            1.0,
+            item_scale(Some(SetupHit::Volume)),
+            CYAN,
+        );
         s(
             if settings.stereo_swap {
                 "rightleft"
@@ -608,6 +896,7 @@ impl SetupScreen {
             },
             450.0,
             439.0,
+            Some(SetupHit::Stereo),
         );
     }
 }
@@ -618,7 +907,7 @@ impl SetupScreen {
 
 /// Which player record a modal writes to. The original uses id 99/199 to apply
 /// a choice to all twelve rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModalTarget {
     Player(usize),
     All,
@@ -629,21 +918,21 @@ impl ModalTarget {
     /// click on the header row (`-1` in the original arithmetic).
     pub fn anchor_row(self) -> f32 {
         match self {
-            Self::Player(index) => index.min(11) as f32,
+            Self::Player(index) => index.min(MAX_PLAYERS - 1) as f32,
             Self::All => -1.0,
         }
     }
 
     pub fn index(self) -> Option<usize> {
         match self {
-            Self::Player(index) => Some(index.min(11)),
+            Self::Player(index) => Some(index.min(MAX_PLAYERS - 1)),
             Self::All => None,
         }
     }
 }
 
 /// Which speed value a speed picker edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpeedTarget {
     Constant,
     From,
@@ -671,7 +960,7 @@ impl SpeedTarget {
 
 /// Rebinding slot. Kept separate from `app::KeySlot` so the UI module has no
 /// dependency on the application shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeySlot {
     Left,
     Right,
@@ -721,7 +1010,7 @@ pub enum Modal {
 
 /// Result of clicking inside an active modal. `Cancel` is returned for clicks
 /// that miss every choice, matching the original “id 0 = back” behaviour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModalChoice {
     PlayerKind(ModalTarget, PlayerKind),
     Job(ModalTarget, Job),
@@ -752,7 +1041,7 @@ impl ModalChoice {
                         }
                     }
                     ModalTarget::Player(index) => {
-                        settings.players[index.min(11)].kind = kind;
+                        settings.players[index.min(MAX_PLAYERS - 1)].kind = kind;
                     }
                 }
                 true
@@ -766,7 +1055,7 @@ impl ModalChoice {
                         }
                     }
                     ModalTarget::Player(index) => {
-                        settings.players[index.min(11)].job = code;
+                        settings.players[index.min(MAX_PLAYERS - 1)].job = code;
                     }
                 }
                 true
@@ -788,7 +1077,7 @@ impl ModalChoice {
                 true
             }
             Self::Team(player, team) if (1..=4).contains(&team) => {
-                settings.players[player.min(11)].team = team;
+                settings.players[player.min(MAX_PLAYERS - 1)].team = team;
                 true
             }
             _ => false,
@@ -798,19 +1087,23 @@ impl ModalChoice {
 
 // Panel/choice geometry. All coordinates are 640x480, Y down.
 const PLAYER_TYPE_PANEL_X: f32 = 132.0;
-const PLAYER_TYPE_PANEL_W: f32 = 94.0;
-const PLAYER_TYPE_PANEL_H: f32 = 80.0;
+// `008a60e0:2221,2248-2249`: height 0x5e = 94, width 0x7a = 122. The panel is
+// wide enough for the 90-px `cpuiq10` label at x=148 plus the original margin.
+const PLAYER_TYPE_PANEL_W: f32 = 122.0;
+const PLAYER_TYPE_PANEL_H: f32 = 94.0;
 const PLAYER_TYPE_CHOICE_X: f32 = 148.0;
-const PLAYER_TYPE_CHOICE_Y: f32 = 3.0;
+/// First row is 16 px below the panel top (`008a60e0:2248-2334`).
+const PLAYER_TYPE_CHOICE_Y: f32 = 16.0;
 const PLAYER_TYPE_ROW: f32 = 16.0;
 const PLAYER_TYPE_ROW_W: f32 = 90.0;
 
 const JOB_PANEL_X: f32 = 440.0;
 const JOB_PANEL_W: f32 = 188.0;
-const JOB_PANEL_H: f32 = 462.0;
-const JOB_CHOICE_X: f32 = 448.0;
-const JOB_CHOICE_TOP: f32 = 4.0;
-const JOB_ROW: f32 = 17.0;
+const JOB_PANEL_H: f32 = 368.0;
+const JOB_CHOICE_X: f32 = 456.0;
+/// First row is 16 px below the panel top (`008a4a04:180-249`).
+const JOB_CHOICE_TOP: f32 = 16.0;
+const JOB_ROW: f32 = 16.0;
 const JOB_ROW_W: f32 = 172.0;
 
 const REBIND_PANEL_W: f32 = 138.0;
@@ -838,20 +1131,35 @@ const SPEED_PANEL_H: f32 = 188.0;
 const TEAM_PANEL_W: f32 = 48.0;
 const TEAM_PANEL_H: f32 = 92.0;
 
-/// Popup panels start 14 px below their top edge, one 16-px row per choice
-/// (except the job list, whose first row is 16 px below the panel top).
+// Port-only master-volume row. It sits immediately right of
+// `Background Effect` on the same row and above `Music`. The original
+// `LEFT RIGHT` stereo glyphs start at x=450, so the row ends before them.
+const VOLUME_LABEL_X: f32 = 295.0;
+const VOLUME_VALUE_X: f32 = 390.0;
+const VOLUME_Y: f32 = 430.0;
+const VOLUME_ROW_W: f32 = 125.0;
+
+/// Score-limit and speed popups start 14 px below their top edge, one 16-px
+/// row per choice (`008a57a4`, `008a5a78`).
 const PICKER_ROW_TOP: f32 = 14.0;
 const PICKER_ROW: f32 = 16.0;
 const PICKER_CHOICE_DX: f32 = 16.0;
+/// The team popup's first row is 38 px below its panel top
+/// (`008a5ed4:75-119`); it is not the shared 14-px value.
+const TEAM_ROW_TOP: f32 = 38.0;
 
 const MODAL_BG: Color = Color::new(0.0, 0.0, 0.0, 1.0);
-const MODAL_BORDER: Color = Color::new(0.4, 0.4, 0.4, 1.0);
+/// Original modal frames are cyan (`0x00FFFF`), verified in the live game.
+const MODAL_BORDER: Color = CYAN;
 
-fn clamp_panel(x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
-    (
-        x.clamp(0.0, (640.0 - w).max(0.0)),
-        y.clamp(0.0, (480.0 - h).max(0.0)),
-    )
+/// The original `"empty"` panel material draws its 1-px cyan frame inset from
+/// the quad passed to `FUN_00894a58`. Live captures pin the visible rect to
+/// `(x+3, y+4, w-7, h-7)`:
+/// * player-kind quad `(132,58,122,94)` → visible `(135,62,115,87)`;
+/// * job quad `(440,6,188,368)` → visible `(443,10,181,361)`.
+fn modal_frame_rect(panel: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = panel;
+    (x + 3.0, y + 4.0, w - 7.0, h - 7.0)
 }
 
 impl Modal {
@@ -863,16 +1171,19 @@ impl Modal {
     /// that row. Use [`Modal::job_at`] to reproduce the original mouse-relative
     /// placement.
     pub fn job(target: ModalTarget) -> Self {
-        let (ax, ay) = clamp_panel(JOB_PANEL_X, 16.0, JOB_PANEL_W, JOB_PANEL_H);
-        Self::Job {
-            target,
-            anchor: (ax, ay),
-        }
+        let row_y = 98.0 + 14.0 * target.anchor_row() as f32;
+        Self::job_at(target, 476.0, row_y)
     }
 
-    pub fn job_at(target: ModalTarget, _mouse_x: f32, _mouse_y: f32) -> Self {
-        // The original job list is a fixed top-right panel, not mouse-relative.
-        Self::job(target)
+    /// `008a4a04:154-211`: panel x is fixed at 440, but y is
+    /// `-(mouseY/2) + 58 + 16p`. The original divides the integer mouse Y with
+    /// a signed shift, so truncate to whole pixels before halving.
+    pub fn job_at(target: ModalTarget, _mouse_x: f32, mouse_y: f32) -> Self {
+        let y = -((mouse_y as i32) >> 1) as f32 + 58.0 + PLAYER_TYPE_ROW * target.anchor_row();
+        Self::Job {
+            target,
+            anchor: (JOB_PANEL_X, y),
+        }
     }
 
     pub fn rebind(player: usize, slot: KeySlot) -> Self {
@@ -880,16 +1191,11 @@ impl Modal {
     }
 
     pub fn rebind_at(player: usize, slot: KeySlot, mouse_x: f32, mouse_y: f32) -> Self {
-        let (ax, ay) = clamp_panel(
-            mouse_x + REBIND_MOUSE_DX,
-            mouse_y + REBIND_MOUSE_DY,
-            REBIND_PANEL_W,
-            REBIND_PANEL_H,
-        );
+        // `008a4914:35-98`: cursor-relative, with no screen clamping.
         Self::Rebind {
-            player: player.min(11),
+            player: player.min(MAX_PLAYERS - 1),
             slot,
-            anchor: (ax, ay),
+            anchor: (mouse_x + REBIND_MOUSE_DX, mouse_y + REBIND_MOUSE_DY),
         }
     }
 
@@ -898,26 +1204,23 @@ impl Modal {
     }
 
     pub fn games() -> Self {
-        let (ax, ay) = clamp_panel(162.0, 331.0, GAMES_PANEL_W, GAMES_PANEL_H);
-        Self::Games { anchor: (ax, ay) }
+        Self::games_at(200.0, 377.0)
     }
 
     pub fn games_at(mouse_x: f32, mouse_y: f32) -> Self {
-        let (ax, ay) = clamp_panel(mouse_x - 38.0, mouse_y - 46.0, GAMES_PANEL_W, GAMES_PANEL_H);
-        Self::Games { anchor: (ax, ay) }
+        // `008a57a4:65-281`: cursor-relative, with no screen clamping.
+        Self::Games {
+            anchor: (mouse_x - 38.0, mouse_y - 46.0),
+        }
     }
 
     pub fn speed(target: SpeedTarget) -> Self {
-        let (x, y) = match target {
-            SpeedTarget::Constant => (188.0, 267.0),
-            SpeedTarget::From => (286.0, 267.0),
-            SpeedTarget::To => (414.0, 267.0),
+        let mouse_x = match target {
+            SpeedTarget::Constant => 222.0,
+            SpeedTarget::From => 320.0,
+            SpeedTarget::To => 448.0,
         };
-        let (ax, ay) = clamp_panel(x, y, SPEED_PANEL_W, SPEED_PANEL_H);
-        Self::Speed {
-            target,
-            anchor: (ax, ay),
-        }
+        Self::speed_at(target, mouse_x, 329.0)
     }
 
     pub fn constant_speed() -> Self {
@@ -933,32 +1236,23 @@ impl Modal {
     }
 
     pub fn speed_at(target: SpeedTarget, mouse_x: f32, mouse_y: f32) -> Self {
-        let (ax, ay) = clamp_panel(mouse_x - 34.0, mouse_y - 62.0, SPEED_PANEL_W, SPEED_PANEL_H);
+        // `008a5a78:89-425`: cursor-relative, with no screen clamping.
         Self::Speed {
             target,
-            anchor: (ax, ay),
+            anchor: (mouse_x - 34.0, mouse_y - 62.0),
         }
     }
 
     pub fn team(player: usize) -> Self {
-        let player = player.min(11);
-        let (ax, ay) = clamp_panel(
-            60.0,
-            52.0 + PLAYER_TYPE_ROW * player as f32,
-            TEAM_PANEL_W,
-            TEAM_PANEL_H,
-        );
-        Self::Team {
-            player,
-            anchor: (ax, ay),
-        }
+        let player = player.min(MAX_PLAYERS - 1);
+        Self::team_at(player, 84.0, 105.0 + 14.0 * player as f32)
     }
 
     pub fn team_at(player: usize, mouse_x: f32, mouse_y: f32) -> Self {
-        let (ax, ay) = clamp_panel(mouse_x - 24.0, mouse_y - 46.0, TEAM_PANEL_W, TEAM_PANEL_H);
+        // `008a5ed4:75-87`: panel at `(mouseX-24, mouseY-62)`, not `mouseY-46`.
         Self::Team {
-            player: player.min(11),
-            anchor: (ax, ay),
+            player: player.min(MAX_PLAYERS - 1),
+            anchor: (mouse_x - 24.0, mouse_y - 62.0),
         }
     }
 
@@ -969,7 +1263,7 @@ impl Modal {
         Some(match hit {
             SetupHit::AllActive => Self::player_type(ModalTarget::All),
             SetupHit::Active(index) => Self::player_type(ModalTarget::Player(index)),
-            SetupHit::AllJobs => Self::job(ModalTarget::All),
+            SetupHit::AllJobs => Self::job_at(ModalTarget::All, mouse_x, mouse_y),
             SetupHit::Job(index) => Self::job_at(ModalTarget::Player(index), mouse_x, mouse_y),
             SetupHit::LeftKey(index) => Self::rebind_at(index, KeySlot::Left, mouse_x, mouse_y),
             SetupHit::RightKey(index) => Self::rebind_at(index, KeySlot::Right, mouse_x, mouse_y),
@@ -1077,8 +1371,10 @@ impl Modal {
 
     fn team_choice_rect(anchor: (f32, f32), index: usize) -> (f32, f32, f32, f32) {
         (
-            anchor.0 + 8.0,
-            anchor.1 + PICKER_ROW_TOP + PICKER_ROW * index as f32,
+            // `008a5ed4:107-119`: rows are `mouseX-8`, i.e. 16 px inside the
+            // panel, and start 38 px below its top.
+            anchor.0 + PICKER_CHOICE_DX,
+            anchor.1 + TEAM_ROW_TOP + PICKER_ROW * index as f32,
             TEAM_PANEL_W - 16.0,
             PICKER_ROW,
         )
@@ -1089,9 +1385,11 @@ impl Modal {
     pub fn modal_hit(&self, mx: f32, my: f32) -> Option<ModalChoice> {
         match *self {
             Self::PlayerType { target } => {
+                // `008a60e0:2266-2334`: the visible row order is human, off,
+                // cpuiq0, cpuiq10. This is intentionally not the value order.
                 const KINDS: [PlayerKind; 4] = [
-                    PlayerKind::Off,
                     PlayerKind::Human,
+                    PlayerKind::Off,
                     PlayerKind::CpuIq0,
                     PlayerKind::CpuIq10,
                 ];
@@ -1158,41 +1456,84 @@ impl Modal {
     }
 
     /// Draw the modal background and its options. The current value(s) are
-    /// highlighted in yellow.
-    pub fn draw_modal(&self, font: &Font, sizes: &LabelSizes, settings: &Settings) {
+    /// highlighted in yellow; the choice under the mouse grows with the same
+    /// per-frame hover scale as the menu/setup items.
+    pub fn draw_modal(
+        &self,
+        font: &Font,
+        sizes: &LabelSizes,
+        _settings: &Settings,
+        mouse: (f32, f32),
+        hover: &HoverState<ModalChoice>,
+    ) {
         let (px, py, pw, ph) = self.panel_rect();
         draw_rectangle(px, py, pw, ph, MODAL_BG);
-        draw_rectangle_lines(px, py, pw, ph, 1.0, MODAL_BORDER);
+        // Explicit 1-px edges. `draw_rectangle_lines` was leaving the left
+        // edge invisible in this render path; the original frame is a full
+        // cyan rectangle, inset from the panel quad by the `empty` material's
+        // margin (see `modal_frame_rect`).
+        let (fx, fy, fw, fh) = modal_frame_rect((px, py, pw, ph));
+        draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
+        draw_rectangle(fx, fy + fh - 1.0, fw, 1.0, MODAL_BORDER);
+        draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
+        draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
+
+        let hovered_choice = self.modal_hit(mouse.0, mouse.1);
+        let choice_scale = |choice: ModalChoice| {
+            if hovered_choice == Some(choice) {
+                hover.get(choice)
+            } else {
+                1.0
+            }
+        };
 
         match *self {
             Self::PlayerType { target } => {
+                // `008a60e0:2266-2334`: the visible row order is human, off,
+                // cpuiq0, cpuiq10. This is intentionally not the value order.
                 const KINDS: [PlayerKind; 4] = [
-                    PlayerKind::Off,
                     PlayerKind::Human,
+                    PlayerKind::Off,
                     PlayerKind::CpuIq0,
                     PlayerKind::CpuIq10,
                 ];
-                let current = target.index().map(|i| settings.players[i].kind);
                 for (index, kind) in KINDS.iter().enumerate() {
                     let (x, y, _, _) = self.player_type_choice_rect(index);
-                    let color = if current == Some(*kind) {
-                        YELLOW
-                    } else {
-                        MENU_COLOR
-                    };
-                    label(font, sizes, kind.label(), x, y, 1.0, color);
+                    // The original does not recolour the current value.
+                    let color = MENU_COLOR;
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        kind.label(),
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::PlayerKind(target, *kind)),
+                        color,
+                    );
                 }
             }
             Self::Job { target, .. } => {
-                let current = target.index().map(|i| settings.players[i].job);
                 for (index, job) in Job::MENU_ORDER.iter().enumerate() {
                     let (x, y, _, _) = self.job_choice_rect(index);
-                    let color = if current == Some(job.code()) {
-                        YELLOW
+                    // The original draws the `Random` row green and every
+                    // other job cyan; this is a special option, not the
+                    // current-value highlight.
+                    let color = if *job == Job::Random {
+                        RANDOM_GREEN
                     } else {
                         MENU_COLOR
                     };
-                    label(font, sizes, job.label(), x, y, 1.0, color);
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        job.label(),
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::Job(target, *job)),
+                        color,
+                    );
                 }
             }
             Self::Rebind { .. } => {
@@ -1209,41 +1550,78 @@ impl Modal {
             Self::StartPosition => {
                 for (index, name) in START_NAMES.iter().enumerate() {
                     let (x, y, _, _) = Self::start_choice_rect(index);
-                    let color = if settings.start_position as usize == index {
-                        YELLOW
-                    } else {
-                        MENU_COLOR
-                    };
-                    label(font, sizes, name, x, y, 1.0, color);
+                    let color = MENU_COLOR;
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        name,
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::StartPosition(index as u8)),
+                        color,
+                    );
+                }
+                // `008a60e0:2916-2950`: draw a 64x64 diagram with centre
+                // (496,330), top-left (464,298), only while the mouse is over
+                // one of the six rows. It never falls back to the stored value.
+                if let Some(ModalChoice::StartPosition(index)) = hovered_choice {
+                    if let Some(current) = START_NAMES.get(index as usize).copied() {
+                        let preview = format!("{current}_pic");
+                        if !font.draw_label_sized(&preview, 464.0, 298.0, 64.0, 64.0, WHITE) {
+                            draw_rectangle_lines(464.0, 298.0, 64.0, 64.0, 1.0, MODAL_BORDER);
+                        }
+                    }
                 }
             }
             Self::Games { anchor } => {
                 for (index, games) in GAME_COUNT_OPTIONS.iter().enumerate() {
                     let (x, y, _, _) =
                         Self::picker_choice_rect(anchor, index, GAMES_PANEL_W - 24.0);
-                    let color = if settings.game_count_index as usize == index {
-                        YELLOW
-                    } else {
-                        MENU_COLOR
-                    };
-                    label(font, sizes, &format!("{games}b"), x, y, 1.0, color);
+                    let color = MENU_COLOR;
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &format!("{games}b"),
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::Games(index as u8)),
+                        color,
+                    );
                 }
             }
             Self::Speed { target, anchor } => {
-                let current = target.index(settings) as usize;
                 for (index, speed) in SPEED_OPTIONS.iter().enumerate() {
                     let (x, y, _, _) =
                         Self::picker_choice_rect(anchor, index, SPEED_PANEL_W - 24.0);
-                    let color = if current == index { YELLOW } else { MENU_COLOR };
-                    label(font, sizes, &format!("{speed}b"), x, y, 1.0, color);
+                    let color = MENU_COLOR;
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &format!("{speed}b"),
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::Speed(target, index as u8)),
+                        color,
+                    );
                 }
             }
             Self::Team { player, anchor } => {
-                let current = settings.players[player.min(11)].team;
                 for team in 1..=4u8 {
                     let (x, y, _, _) = Self::team_choice_rect(anchor, team as usize - 1);
-                    let color = if current == team { YELLOW } else { MENU_COLOR };
-                    label(font, sizes, &format!("{team}c"), x, y, 1.0, color);
+                    let color = MENU_COLOR;
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &format!("{team}c"),
+                        x,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::Team(player, team)),
+                        color,
+                    );
                 }
             }
         }
@@ -1251,8 +1629,15 @@ impl Modal {
 }
 
 /// Free-function forms of the modal API, mirroring the spec wording.
-pub fn draw_modal(modal: &Modal, font: &Font, sizes: &LabelSizes, settings: &Settings) {
-    modal.draw_modal(font, sizes, settings);
+pub fn draw_modal(
+    modal: &Modal,
+    font: &Font,
+    sizes: &LabelSizes,
+    settings: &Settings,
+    mouse: (f32, f32),
+    hover: &HoverState<ModalChoice>,
+) {
+    modal.draw_modal(font, sizes, settings, mouse, hover);
 }
 
 pub fn modal_hit(modal: &Modal, mx: f32, my: f32) -> Option<ModalChoice> {
@@ -1302,83 +1687,164 @@ mod tests {
     use super::*;
 
     #[test]
-    fn player_type_modal_maps_all_four_rows() {
-        let modal = Modal::player_type(ModalTarget::Player(0));
-        assert_eq!(modal.panel_rect(), (132.0, 58.0, 94.0, 80.0));
+    fn hover_grows_multiplicatively_to_the_official_cap() {
+        let mut hover = HoverState::<u8>::new();
+        hover.update(Some(1), 0.1);
+        assert!((hover.get(1) - 1.03).abs() < 1e-6);
+        for _ in 0..100 {
+            hover.update(Some(1), 0.1);
+        }
+        assert!((hover.get(1) - HOVER_MAX).abs() < 1e-6);
+    }
 
+    #[test]
+    fn hover_shrinks_back_to_natural_size_from_its_current_scale() {
+        let mut hover = HoverState::<u8>::new();
+        for _ in 0..100 {
+            hover.update(Some(1), 0.1);
+        }
+        assert!((hover.get(1) - HOVER_MAX).abs() < 1e-6);
+        hover.update(None, 0.1);
+        assert!((hover.get(1) - 1.05 * 0.97).abs() < 1e-5);
+        for _ in 0..200 {
+            hover.update(None, 0.1);
+        }
+        assert!((hover.get(1) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn switching_hover_starts_the_new_item_at_natural_size() {
+        let mut hover = HoverState::<u8>::new();
+        hover.update(Some(1), 0.1);
+        hover.update(Some(2), 0.1);
+        assert!((hover.get(1) - 1.0).abs() < 1e-6);
+        assert!((hover.get(2) - 1.03).abs() < 1e-6);
+    }
+
+    #[test]
+    fn modal_frame_is_inset_like_the_original_empty_material() {
+        // Measured from original captures: player-kind modal at p=0 and the
+        // job modal opened at quad y=6.
         assert_eq!(
-            modal.modal_hit(150.0, 68.0),
-            Some(ModalChoice::PlayerKind(
-                ModalTarget::Player(0),
-                PlayerKind::Off
-            ))
+            modal_frame_rect((132.0, 58.0, 122.0, 94.0)),
+            (135.0, 62.0, 115.0, 87.0)
         );
         assert_eq!(
-            modal.modal_hit(150.0, 84.0),
-            Some(ModalChoice::PlayerKind(
-                ModalTarget::Player(0),
-                PlayerKind::Human
-            ))
+            modal_frame_rect((440.0, 6.0, 188.0, 368.0)),
+            (443.0, 10.0, 181.0, 361.0)
         );
-        assert_eq!(
-            modal.modal_hit(150.0, 100.0),
-            Some(ModalChoice::PlayerKind(
-                ModalTarget::Player(0),
-                PlayerKind::CpuIq0
-            ))
-        );
-        assert_eq!(
-            modal.modal_hit(150.0, 116.0),
-            Some(ModalChoice::PlayerKind(
-                ModalTarget::Player(0),
-                PlayerKind::CpuIq10
-            ))
-        );
+    }
+
+    #[test]
+    fn player_type_modal_matches_original_geometry_and_row_order() {
+        let modal = Modal::player_type(ModalTarget::Player(0));
+        assert_eq!(modal.panel_rect(), (132.0, 58.0, 122.0, 94.0));
+
+        // Rows start 16 px below the panel and are ordered human, off,
+        // cpuiq0, cpuiq10 (`008a60e0:2266-2334`).
+        for (row, kind) in [
+            PlayerKind::Human,
+            PlayerKind::Off,
+            PlayerKind::CpuIq0,
+            PlayerKind::CpuIq10,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 58.0 + 16.0 + 16.0 * row as f32 + 8.0;
+            assert_eq!(
+                modal.modal_hit(150.0, y),
+                Some(ModalChoice::PlayerKind(ModalTarget::Player(0), kind))
+            );
+        }
         assert_eq!(modal.modal_hit(10.0, 10.0), Some(ModalChoice::Cancel));
     }
 
     #[test]
     fn player_type_modal_for_all_uses_header_anchor() {
         let modal = Modal::player_type(ModalTarget::All);
-        assert_eq!(modal.panel_rect(), (132.0, 42.0, 94.0, 80.0));
-        assert_eq!(
-            modal.modal_hit(150.0, 50.0),
-            Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Off))
-        );
+        assert_eq!(modal.panel_rect(), (132.0, 42.0, 122.0, 94.0));
         assert_eq!(
             modal.modal_hit(150.0, 66.0),
             Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Human))
+        );
+        assert_eq!(
+            modal.modal_hit(150.0, 82.0),
+            Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Off))
+        );
+    }
+
+    #[test]
+    fn job_menu_order_matches_the_requested_ability_order() {
+        assert_eq!(
+            Job::MENU_ORDER,
+            [
+                Job::Killer,
+                Job::Shooter,
+                Job::LaserShooter,
+                Job::Infernal,
+                Job::RocketLauncher,
+                Job::AtomicBomber,
+                Job::Repeller,
+                Job::Reverser,
+                Job::Warper,
+                Job::Traveller,
+                Job::Teleporter,
+                Job::Speeder,
+                Job::Stopper,
+                Job::Pauser,
+                Job::VirusInfester,
+                Job::VirusController,
+                Job::Multiplier,
+                Job::Reproducer,
+                Job::Thicker,
+                Job::Erector,
+                Job::Random,
+            ]
         );
     }
 
     #[test]
     fn job_modal_maps_first_and_last_jobs_and_random() {
-        let modal = Modal::job(ModalTarget::Player(0));
-        assert_eq!(modal.panel_rect(), (440.0, 16.0, 188.0, 462.0));
+        // `008a4a04:154-211`: y = -(mouseY/2) + 58 + 16p.
+        let modal = Modal::job_at(ModalTarget::Player(0), 476.0, 98.0);
+        assert_eq!(modal.panel_rect(), (440.0, 9.0, 188.0, 368.0));
 
+        // First row is 16 px below the panel top. The user-requested order
+        // starts with Killer and ends with Random.
         assert_eq!(
-            modal.modal_hit(460.0, 26.0),
+            modal.modal_hit(460.0, 9.0 + 16.0 + 8.0),
+            Some(ModalChoice::Job(ModalTarget::Player(0), Job::Killer))
+        );
+        let traveller_row = Job::MENU_ORDER
+            .iter()
+            .position(|job| *job == Job::Traveller)
+            .unwrap() as f32;
+        assert_eq!(
+            modal.modal_hit(460.0, 9.0 + 16.0 + 16.0 * traveller_row + 8.0),
             Some(ModalChoice::Job(ModalTarget::Player(0), Job::Traveller))
         );
         assert_eq!(
-            modal.modal_hit(460.0, 110.0),
-            Some(ModalChoice::Job(ModalTarget::Player(0), Job::Killer))
-        );
-        assert_eq!(
-            modal.modal_hit(460.0, 366.0),
+            modal.modal_hit(460.0, 9.0 + 16.0 + 320.0 + 8.0),
             Some(ModalChoice::Job(ModalTarget::Player(0), Job::Random))
         );
         assert_eq!(modal.modal_hit(430.0, 76.0), Some(ModalChoice::Cancel));
     }
 
     #[test]
-    fn job_modal_clamps_panel_and_still_hits_last_row() {
-        let modal = Modal::job(ModalTarget::Player(11));
-        assert_eq!(modal.panel_rect(), (440.0, 16.0, 188.0, 462.0));
+    fn job_modal_follows_mouse_y_without_clamping() {
+        let modal = Modal::job_at(ModalTarget::Player(11), 476.0, 280.0);
+        // -(280/2) + 58 + 16*11 = 94.
+        assert_eq!(modal.panel_rect(), (440.0, 94.0, 188.0, 368.0));
         assert_eq!(
-            modal.modal_hit(460.0, 366.0),
+            modal.modal_hit(460.0, 94.0 + 16.0 + 320.0 + 8.0),
             Some(ModalChoice::Job(ModalTarget::Player(11), Job::Random))
         );
+
+        // The original never clamps popups; a click near the bottom of the
+        // screen puts the player-0 panel above the frame.
+        let high = Modal::job_at(ModalTarget::Player(0), 476.0, 460.0);
+        assert_eq!(high.panel_rect().1, -172.0);
     }
 
     #[test]
@@ -1406,30 +1872,35 @@ mod tests {
     #[test]
     fn games_and_speed_pickers_map_indices() {
         let games = Modal::games();
-        assert_eq!(games.modal_hit(180.0, 347.0), Some(ModalChoice::Games(0)));
-        assert_eq!(games.modal_hit(180.0, 427.0), Some(ModalChoice::Games(5)));
+        assert_eq!(games.panel_rect(), (162.0, 331.0, 76.0, 124.0));
+        assert_eq!(games.modal_hit(180.0, 353.0), Some(ModalChoice::Games(0)));
+        assert_eq!(games.modal_hit(180.0, 433.0), Some(ModalChoice::Games(5)));
         assert_eq!(games.modal_hit(10.0, 10.0), Some(ModalChoice::Cancel));
 
         let speed = Modal::from_speed();
+        assert_eq!(speed.panel_rect(), (286.0, 267.0, 68.0, 188.0));
         assert_eq!(speed.speed_target(), Some(SpeedTarget::From));
         assert_eq!(
-            speed.modal_hit(304.0, 283.0),
+            speed.modal_hit(304.0, 289.0),
             Some(ModalChoice::Speed(SpeedTarget::From, 0))
         );
         assert_eq!(
-            speed.modal_hit(304.0, 430.0),
+            speed.modal_hit(304.0, 433.0),
             Some(ModalChoice::Speed(SpeedTarget::From, 9))
         );
     }
 
     #[test]
-    fn team_picker_maps_rows_to_team_numbers() {
-        let modal = Modal::team(2);
+    fn team_picker_uses_mouse_relative_original_geometry() {
+        // `008a5ed4:75-119`: panel `(mouseX-24, mouseY-62)`, rows
+        // `(mouseX-8, mouseY-24+16k)`, i.e. +38 from the panel top.
+        let modal = Modal::team_at(2, 100.0, 200.0);
         assert_eq!(modal.player(), Some(2));
+        assert_eq!(modal.panel_rect(), (76.0, 138.0, 48.0, 92.0));
         for (index, team) in (1u8..=4).enumerate() {
-            let y = 98.0 + 16.0 * index as f32;
+            let y = 138.0 + 38.0 + 16.0 * index as f32 + 8.0;
             assert_eq!(
-                modal.modal_hit(70.0, y + 2.0),
+                modal.modal_hit(76.0 + 16.0 + 8.0, y),
                 Some(ModalChoice::Team(2, team))
             );
         }
@@ -1457,14 +1928,32 @@ mod tests {
     }
 
     #[test]
+    fn setup_audio_hitboxes_match_the_drawn_labels_and_values() {
+        let setup = SetupScreen::new();
+        assert_eq!(setup.hit_test(30.0, 460.0), Some(SetupHit::Sounds));
+        assert_eq!(setup.hit_test(180.0, 460.0), Some(SetupHit::Speech));
+        assert_eq!(setup.hit_test(260.0, 460.0), Some(SetupHit::Speech));
+        assert_eq!(setup.hit_test(320.0, 460.0), Some(SetupHit::Music));
+        assert_eq!(setup.hit_test(400.0, 460.0), Some(SetupHit::Music));
+        // Volume moved right of `Background Effect`, above `Music`, and left
+        // of the stereo glyphs.
+        assert_eq!(setup.hit_test(310.0, 438.0), Some(SetupHit::Volume));
+        assert_eq!(setup.hit_test(430.0, 438.0), Some(SetupHit::Volume));
+        // The background-effect and volume hit boxes do not overlap.
+        assert_eq!(setup.hit_test(250.0, 438.0), Some(SetupHit::Background));
+        assert_eq!(setup.hit_test(500.0, 445.0), Some(SetupHit::Stereo));
+        assert_eq!(setup.hit_test(600.0, 460.0), Some(SetupHit::Back));
+    }
+
+    #[test]
     fn setup_hits_open_the_expected_modal() {
         assert_eq!(
             Modal::from_setup_hit(SetupHit::Active(4), 0.0, 0.0),
             Some(Modal::player_type(ModalTarget::Player(4)))
         );
         assert_eq!(
-            Modal::from_setup_hit(SetupHit::AllJobs, 0.0, 0.0),
-            Some(Modal::job(ModalTarget::All))
+            Modal::from_setup_hit(SetupHit::AllJobs, 476.0, 78.0),
+            Some(Modal::job_at(ModalTarget::All, 476.0, 78.0))
         );
         assert!(matches!(
             Modal::from_setup_hit(SetupHit::LeftKey(2), 100.0, 100.0),

@@ -32,14 +32,18 @@ mod backend {
             })
         }
 
-        pub fn play_file(&self, path: &Path) -> Result<()> {
+        pub fn play_file(&self, path: &Path, volume: f32) -> Result<()> {
             let file =
                 File::open(path).with_context(|| format!("opening sound {}", path.display()))?;
             let reader = BufReader::new(file);
             let decoder = Decoder::new(reader)
                 .with_context(|| format!("decoding sound {}", path.display()))?;
             self.handle
-                .play_raw(decoder.convert_samples::<f32>())
+                .play_raw(
+                    decoder
+                        .convert_samples::<f32>()
+                        .amplify(volume.clamp(0.0, 1.0)),
+                )
                 .with_context(|| format!("queueing sound {}", path.display()))?;
             Ok(())
         }
@@ -48,6 +52,8 @@ mod backend {
 
 pub struct AudioEngine {
     status: String,
+    /// Linear output gain applied to every queued MP3 effect.
+    volume: f32,
     #[cfg(feature = "audio")]
     backend: Option<backend::Backend>,
 }
@@ -58,6 +64,7 @@ impl AudioEngine {
         if !requested {
             return Self {
                 status: "disabled by configuration".to_string(),
+                volume: 1.0,
                 #[cfg(feature = "audio")]
                 backend: None,
             };
@@ -68,10 +75,12 @@ impl AudioEngine {
             match backend::Backend::try_new() {
                 Ok(backend) => Self {
                     status: "ready (MP3 sound effects; tracker music unsupported)".to_string(),
+                    volume: 1.0,
                     backend: Some(backend),
                 },
                 Err(err) => Self {
                     status: format!("unavailable: {err:#}"),
+                    volume: 1.0,
                     backend: None,
                 },
             }
@@ -82,6 +91,7 @@ impl AudioEngine {
             let _ = requested;
             Self {
                 status: "compiled without the `audio` feature".to_string(),
+                volume: 1.0,
             }
         }
     }
@@ -101,6 +111,11 @@ impl AudioEngine {
         }
     }
 
+    /// Set the linear output gain for sound effects (`0.0..=1.0`).
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+    }
+
     /// Play an MP3 by path. Returns false and keeps running on any failure.
     pub fn play_file(&mut self, path: &Path) -> bool {
         #[cfg(feature = "audio")]
@@ -108,7 +123,7 @@ impl AudioEngine {
             let Some(backend) = &self.backend else {
                 return false;
             };
-            match backend.play_file(path) {
+            match backend.play_file(path, self.volume) {
                 Ok(()) => true,
                 Err(err) => {
                     eprintln!("audio: {err:#}");

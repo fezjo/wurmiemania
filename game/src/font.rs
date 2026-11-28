@@ -20,20 +20,28 @@
 
 use std::collections::HashMap;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use macroquad::prelude::Color;
 use macroquad::prelude::{
     draw_text_ex, measure_text, DrawTextureParams, FilterMode, Rect, TextParams, Texture2D, Vec2,
 };
 
-use crate::assets::{texture_from_entry, AssetManifest, Sprite};
+use crate::assets::{
+    texture_from_entry, texture_from_png_bytes, white_texture_from_entry, AssetManifest, Sprite,
+};
 use crate::config;
 
 const SPACE_ADVANCE: f32 = 9.0;
 const LINE_HEIGHT: f32 = 32.0;
+/// Extra negative tracking for composed fallback labels. The glyph advances
+/// include side bearings that the pre-rendered `*_sa` words do not; at 1.0
+/// scale a `-4` px pull per pair matches their tight, connected look.
+const COMPOSED_TRACKING: f32 = -4.0;
 
 struct Glyph {
     sprite: Sprite,
+    /// Same alpha mask with all visible pixels forced to white.
+    white: Texture2D,
     meta: crate::assets::GlyphMeta,
 }
 
@@ -60,6 +68,8 @@ impl Font {
             if let Some(meta) = &entry.glyph {
                 let sprite = texture_from_entry(&root, entry)?;
                 sprite.set_filter(FilterMode::Linear);
+                let white = white_texture_from_entry(&root, entry)?;
+                white.set_filter(FilterMode::Linear);
                 // Also expose single-character glyphs as labels, so UI code
                 // can address them by stem (`1`, `a`, ...) just like the
                 // original `menu_items.dat` does.
@@ -73,6 +83,7 @@ impl Font {
                     meta.ch,
                     Glyph {
                         sprite,
+                        white,
                         meta: meta.clone(),
                     },
                 );
@@ -89,6 +100,14 @@ impl Font {
                 labels.insert(label_name, sprite);
             }
         }
+
+        // Port-only title-case label, embedded so it survives asset
+        // regeneration. `VOLUME` had no original texture; the rendered PNG
+        // matches the pre-rendered serif labels better than composed capitals.
+        let volume = texture_from_png_bytes(include_bytes!("../assets/custom/volume_sa.png"))
+            .context("loading embedded volume label")?;
+        volume.set_filter(FilterMode::Linear);
+        labels.insert("volume".to_string(), volume);
 
         if glyphs.is_empty() {
             bail!("no glyph textures found in the asset manifest");
@@ -109,9 +128,94 @@ impl Font {
         self.glyphs.contains_key(&ch.to_ascii_uppercase())
     }
 
+    /// Tight ink height of a single glyph, in source pixels. Used to make
+    /// composed fallback numbers (13, 14) match the 15-px pre-rendered
+    /// two-digit labels instead of inheriting each digit's natural height.
+    pub fn glyph_ink_height(&self, ch: char) -> Option<u32> {
+        self.glyphs
+            .get(&ch.to_ascii_uppercase())
+            .map(|glyph| glyph.meta.h)
+    }
+
     /// Draw uppercase-composed text. `y` is the top of the 32-pixel line box.
     /// Returns the advance width in logical pixels.
     pub fn draw_text(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) -> f32 {
+        self.draw_text_impl(text, x, y, scale, 1.0, 0.0, false, color)
+    }
+
+    /// Same as [`Font::draw_text`], but uses the white glyph masks. The
+    /// original `items/*_sa` letter glyphs are cyan, so this is required when
+    /// a composed label must match the white pre-rendered setup labels.
+    pub fn draw_text_white(&self, text: &str, x: f32, y: f32, scale: f32) -> f32 {
+        self.draw_text_impl(
+            text,
+            x,
+            y,
+            scale,
+            1.0,
+            0.0,
+            true,
+            Color::new(1.0, 1.0, 1.0, 1.0),
+        )
+    }
+
+    /// Draw composed text with a horizontal condense factor. The pre-rendered
+    /// `*_sa` words are narrower than the raw glyph advances; using this for
+    /// fallback labels removes the wide inter-letter gaps that made `MINUS`
+    /// overflow its column and `13`/`14` look detached.
+    pub fn draw_text_condensed(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        x_scale: f32,
+        color: Color,
+    ) -> f32 {
+        self.draw_text_impl(
+            text,
+            x,
+            y,
+            scale,
+            x_scale,
+            COMPOSED_TRACKING,
+            false,
+            color,
+        )
+    }
+
+    /// White-mask version of [`Font::draw_text_condensed`].
+    pub fn draw_text_white_condensed(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        x_scale: f32,
+    ) -> f32 {
+        self.draw_text_impl(
+            text,
+            x,
+            y,
+            scale,
+            x_scale,
+            COMPOSED_TRACKING,
+            true,
+            Color::new(1.0, 1.0, 1.0, 1.0),
+        )
+    }
+
+    fn draw_text_impl(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        x_scale: f32,
+        tracking: f32,
+        white: bool,
+        color: Color,
+    ) -> f32 {
         let start_x = x;
         let mut pen = x;
         let mut line_y = y;
@@ -123,7 +227,7 @@ impl Font {
                 continue;
             }
             if raw == ' ' {
-                pen += SPACE_ADVANCE * scale;
+                pen += SPACE_ADVANCE * scale * x_scale + tracking * scale;
                 continue;
             }
 
@@ -135,9 +239,17 @@ impl Font {
                 // 16-high punctuation lines up with the letters.
                 let y_offset = meta.y as f32;
                 let dest = Vec2::new(pen, line_y + y_offset * scale);
-                let dest_size = Vec2::new(meta.w as f32 * scale, meta.h as f32 * scale);
+                let dest_size = Vec2::new(
+                    meta.w as f32 * scale * x_scale,
+                    meta.h as f32 * scale,
+                );
+                let texture = if white {
+                    &glyph.white
+                } else {
+                    &glyph.sprite.texture
+                };
                 macroquad::prelude::draw_texture_ex(
-                    &glyph.sprite.texture,
+                    texture,
                     dest.x,
                     dest.y,
                     color,
@@ -152,11 +264,11 @@ impl Font {
                         ..Default::default()
                     },
                 );
-                pen += meta.advance * scale;
+                pen += meta.advance * scale * x_scale + tracking * scale;
             } else {
-                // Missing glyphs (lowercase-only punctuation, accented
-                // characters, ...) fall back to macroquad's default font.
-                let size = 18.0 * scale;
+                // Missing glyphs (punctuation outside the bitmap set, ...)
+                // fall back to macroquad's default font.
+                let size = 18.0 * scale * x_scale;
                 let dims = draw_text_ex(
                     raw.to_string(),
                     pen,
@@ -167,11 +279,27 @@ impl Font {
                         ..Default::default()
                     },
                 );
-                pen += dims.width;
+                pen += dims.width + tracking * scale;
             }
         }
 
         pen - x
+    }
+
+    /// Advance width of composed text with the same horizontal condense.
+    pub fn measure_text_condensed(&self, text: &str, scale: f32, x_scale: f32) -> f32 {
+        let mut width = 0.0_f32;
+        for raw in text.chars() {
+            if raw == ' ' {
+                width += SPACE_ADVANCE * scale * x_scale + COMPOSED_TRACKING * scale;
+            } else if let Some(glyph) = self.glyphs.get(&raw.to_ascii_uppercase()) {
+                width += glyph.meta.advance * scale * x_scale + COMPOSED_TRACKING * scale;
+            } else {
+                let dims = measure_text(&raw.to_string(), None, 18, 1.0);
+                width += dims.width * scale * x_scale + COMPOSED_TRACKING * scale;
+            }
+        }
+        width
     }
 
     pub fn measure_text(&self, text: &str, scale: f32) -> f32 {
@@ -191,6 +319,11 @@ impl Font {
 
     pub fn label(&self, name: &str) -> Option<&Texture2D> {
         self.labels.get(name).map(|sprite| &sprite.texture)
+    }
+
+    /// Full sprite for a pre-rendered label, including its tight ink bounds.
+    pub fn label_sprite(&self, name: &str) -> Option<&Sprite> {
+        self.labels.get(name)
     }
 
     /// Draw a pre-rendered label by its stem without `_sa`, for example

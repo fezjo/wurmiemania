@@ -236,7 +236,11 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
         worm.paused_by = None;
         worm.speed_multiplier = 1.0;
         worm.thick_active = false;
-        worm.infernal_active = false;
+        // Infernal is latched from the press edge (`008af568:377-391`); a
+        // mana refill while fire stays held must not re-show the flames.
+        if !worm.fire {
+            worm.infernal_active = false;
+        }
         worm.pauser_active = false;
     }
 
@@ -253,7 +257,10 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
     let mut stoppers: Vec<usize> = Vec::new();
     for i in 0..game.worms.len() {
         let w = &game.worms[i];
-        if w.active && w.alive && w.fire && w.job == Job::Stopper {
+        // `008af568:260-318,479-535`: both the press-edge and held-frame
+        // stopper blocks are behind `mana > 1.0`. A stopper at the floor must
+        // not keep the other worms frozen.
+        if w.active && w.alive && w.fire && w.job == Job::Stopper && w.mana > MANA_FLOOR {
             stoppers.push(i);
         }
     }
@@ -262,6 +269,10 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
             let w = &game.worms[stopper];
             (w.team, w.fire_edge)
         };
+        if edge {
+            // One sound per press, regardless of how many targets are hit.
+            game.pending_sounds.push("pause.mp3");
+        }
         for target in 0..game.worms.len() {
             if target == stopper {
                 continue;
@@ -302,7 +313,21 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
         if !active {
             continue;
         }
-        match game.worms[i].job {
+        let (job, pressed) = {
+            let w = &game.worms[i];
+            (w.job, w.fire_edge && w.mana > MANA_FLOOR)
+        };
+        if pressed {
+            // Input-stage activation sounds (`008af568:226-247,377-419,479-535`).
+            match job {
+                Job::Traveller => game.pending_sounds.push("traveller.mp3"),
+                Job::Speeder => game.pending_sounds.push("speeder.mp3"),
+                Job::Repeller => game.pending_sounds.push("repeller.mp3"),
+                Job::Infernal => play_debounced(game, 1, "infernal.mp3"),
+                _ => {}
+            }
+        }
+        match job {
             Job::Traveller => {
                 // Pass-through is consumed by `Worm::has_traveller_ghost`.
                 drain(&mut game.worms[i], TRAVELLER_MANA_PER_S, dt);
@@ -414,6 +439,18 @@ fn wrap360(angle: f64) -> f64 {
     angle.rem_euclid(360.0)
 }
 
+/// Global 0.3 s debounce used by the erektor/infernal/thick press sounds
+/// (`008af568:396-409,432-450`, `0x8b0054`). Slots are `[erektor, infernal,
+/// thick]`.
+const JOB_SOUND_DEBOUNCE: f64 = 0.3;
+
+fn play_debounced(game: &mut Game, slot: usize, name: &'static str) {
+    if game.game_time - game.job_sound_debounce[slot] >= JOB_SOUND_DEBOUNCE {
+        game.job_sound_debounce[slot] = game.game_time;
+        game.pending_sounds.push(name);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Continuous jobs with side effects
 // ---------------------------------------------------------------------------
@@ -428,16 +465,19 @@ fn apply_repeller(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
         if target == worm_index {
             continue;
         }
-        let (active, paused, px, py) = {
+        let (active, stopped, px, py) = {
             let t = &game.worms[target];
             (
                 t.active && t.alive,
-                t.paused_by.is_some(),
+                // `00897ea8:888-906` skips only the stopper flag `+0x72`.
+                // A pauser's self-freeze (`+paused_by == target`) is not that
+                // flag, so a pauser is still pushed like any other worm.
+                matches!(t.paused_by, Some(by) if by != target),
                 t.prev_x,
                 t.prev_y,
             )
         };
-        if !active || paused {
+        if !active || stopped {
             continue;
         }
 
@@ -451,8 +491,33 @@ fn apply_repeller(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
         let push_y = dy * scale;
 
         let t = &mut game.worms[target];
+        // The original shoves `+0x20/+0x28` (the movement base). In this
+        // port `worm.update` overwrites `prev_*` from the current position at
+        // the start of the next frame, so the current position is what must
+        // carry the shove. Update both so a direct inspection also shows it.
+        t.x += push_x;
+        t.y += push_y;
         t.prev_x += push_x;
         t.prev_y += push_y;
+        // The same shove is applied to every active multiplier/reproducer
+        // branch, using the branch's own position.
+        for i in 0..crate::sim::worm::BRANCH_COUNT {
+            if !t.branch_active[i] {
+                continue;
+            }
+            let bdx = t.branch_x[i] - hx;
+            let bdy = t.branch_y[i] - hy;
+            let bdist = bdx * bdx + bdy * bdy;
+            let bscale = 1000.0 * dt / bdist;
+            // `00897ea8:925-1030` pushes the branch current position
+            // (`+0x208/+0x230`), not its previous paint position.
+            // Branch movement also starts from the stored previous point in
+            // this port, so shift both the current and previous positions.
+            t.branch_x[i] += bdx * bscale;
+            t.branch_y[i] += bdy * bscale;
+            t.branch_prev_x[i] += bdx * bscale;
+            t.branch_prev_y[i] += bdy * bscale;
+        }
 
         events.push(JobEvent::Repelled {
             worm: worm_index,
@@ -469,15 +534,23 @@ fn apply_infernal(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
         (w.fire, w.fire_edge, w.heading, w.mana)
     };
 
-    // A new press resets both flame angles to the head angle.
-    if fire_edge {
+    // A new press resets both flame angles to the head angle and shows the
+    // flames. The visibility is latched until release or mana exhaustion:
+    // `008af568:377-419`, `00897ea8:1631-1634`.
+    if fire_edge && mana > MANA_FLOOR {
         let w = &mut game.worms[worm_index];
         w.anchor_angle = wrap360(heading);
         w.job_cooldown = w.anchor_angle;
+        w.infernal_active = true;
     }
 
     if !fire || mana <= MANA_FLOOR {
         game.worms[worm_index].infernal_active = false;
+        return;
+    }
+    // A refill while fire stays held does not re-show the flames; the player
+    // must release and press again.
+    if !game.worms[worm_index].infernal_active {
         return;
     }
 
@@ -503,31 +576,34 @@ fn apply_infernal(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
     let bx = hx + INFERNAL_FLAME_OFFSET * b.to_radians().cos();
     let by = hy + INFERNAL_FLAME_OFFSET * b.to_radians().sin();
 
-    // The flames erase a 9x9 map square around each position.
-    clear_square(&mut game.grid, ax, ay, INFERNAL_CLEAR_RADIUS);
-    clear_square(&mut game.grid, bx, by, INFERNAL_CLEAR_RADIUS);
-
-    // Damage every other worm whose previous head lies within 6 px of a flame.
-    for victim in 0..game.worms.len() {
-        if victim == worm_index {
-            continue;
-        }
-        let (active, px, py) = {
-            let t = &game.worms[victim];
-            (t.active && t.alive, t.prev_x, t.prev_y)
-        };
-        if !active {
-            continue;
-        }
-        let hit_a = (px - ax).powi(2) + (py - ay).powi(2) < INFERNAL_FLAME_DAMAGE.powi(2);
-        let hit_b = (px - bx).powi(2) + (py - by).powi(2) < INFERNAL_FLAME_DAMAGE.powi(2);
-        if hit_a || hit_b {
-            game.worms[victim].die();
-            events.push(JobEvent::WormKilled {
-                worm: worm_index,
-                victim,
-                cause: Job::Infernal,
-            });
+    // `00897ea8:1951-2228`: flame A clear -> flame A kills -> flame B clear
+    // -> flame B kills. Each flame erases a 9x9 square and kills other worms
+    // (head or branch) within 6 px. Team is not checked; the owner is excluded
+    // from the kill but its own trail is still erased.
+    for (fx, fy) in [(ax, ay), (bx, by)] {
+        clear_square(&mut game.grid, fx, fy, INFERNAL_CLEAR_RADIUS);
+        for victim in 0..game.worms.len() {
+            if victim == worm_index {
+                continue;
+            }
+            let (active, px, py) = {
+                let t = &game.worms[victim];
+                (t.active && t.alive, t.prev_x, t.prev_y)
+            };
+            if !active {
+                continue;
+            }
+            if (px - fx).powi(2) + (py - fy).powi(2) < INFERNAL_FLAME_DAMAGE.powi(2) {
+                if game.worms[victim].kill_or_promote() {
+                    events.push(JobEvent::WormKilled {
+                        worm: worm_index,
+                        victim,
+                        cause: Job::Infernal,
+                    });
+                }
+            }
+            // Branch points are tested even when the head was just killed.
+            game.worms[victim].cut_branch_near(fx, fy, INFERNAL_FLAME_DAMAGE);
         }
     }
 
@@ -543,9 +619,27 @@ fn apply_infernal(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
 }
 
 fn apply_thicker(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<JobEvent>) {
+    let pressed = {
+        let w = &game.worms[worm_index];
+        w.fire_edge && w.mana > MANA_FLOOR
+    };
+    if pressed {
+        // `008af568:432-450`, global 0.3 s debounce.
+        play_debounced(game, 2, "thick.mp3");
+    }
     let (cx, cy, radius, value, active, growing) = {
         let w = &mut game.worms[worm_index];
-        let growing = w.fire && w.mana > MANA_FLOOR;
+        // `+0x1240` is latched by the input stage: set only on a press edge
+        // with mana > 1, cleared on release or when mana hits the floor
+        // (`008af568:432-450,556-561`, `00897ea8:1644-1645`). A mana refill
+        // while fire stays held must not resume growth.
+        if w.fire_edge && w.mana > MANA_FLOOR {
+            w.thick = true;
+        }
+        if !w.fire || w.mana <= MANA_FLOOR {
+            w.thick = false;
+        }
+        let growing = w.thick;
 
         // `job_cooldown` is job-local scratch for the thick radius.
         let mut radius = if w.job_cooldown.is_finite() {
@@ -577,8 +671,9 @@ fn apply_thicker(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<J
     // Filled disc centred `radius` px behind the head.
     let x0 = (cx - radius + 1.0).round_ties_even() as i32;
     let x1 = (cx + radius - 1.0).round_ties_even() as i32;
+    // Original asymmetry: y upper bound is `cy + R + 1`.
     let y0 = (cy - radius + 1.0).round_ties_even() as i32;
-    let y1 = (cy + radius - 1.0).round_ties_even() as i32;
+    let y1 = (cy + radius + 1.0).round_ties_even() as i32;
     for y in y0..=y1 {
         for x in x0..=x1 {
             let dx = x as f64 - cx;
@@ -612,10 +707,12 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
             if w.try_spend(REVERSER_COST) {
                 let from = (w.x, w.y);
                 w.apply_reverser();
+                let to = (w.x, w.y);
+                game.pending_sounds.push("reverser.mp3");
                 events.push(JobEvent::Reversed {
                     worm: worm_index,
                     from,
-                    to: (w.x, w.y),
+                    to,
                 });
             } else {
                 events.push(JobEvent::Denied {
@@ -690,10 +787,16 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
 
         Job::Multiplier => {
             let w = &mut game.worms[worm_index];
-            // TODO(branches): the original charges nothing while a branch set
-            // is active. Worm-level branch agents are not implemented yet.
-            if w.try_spend(MULTIPLIER_COST) {
+            if w.any_branch_active() {
+                // No cost while a branch set is alive.
+                events.push(JobEvent::Blocked {
+                    worm: worm_index,
+                    job,
+                });
+            } else if w.try_spend(MULTIPLIER_COST) {
                 let branches = multiplier_branches(w);
+                w.spawn_branches(branch_seeds(&branches));
+                game.pending_sounds.push("multiplier.mp3");
                 events.push(JobEvent::Branches {
                     worm: worm_index,
                     job,
@@ -718,6 +821,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 if paid {
                     game.entities
                         .spawn_viruses(worm_index, x, y, false, &mut game.rng);
+                    game.pending_sounds.push("viruses.mp3");
                     events.push(JobEvent::Viruses {
                         worm: worm_index,
                         count: 16,
@@ -820,9 +924,15 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
 
         Job::Reproducer => {
             let w = &mut game.worms[worm_index];
-            // TODO(branches): no branch-active gate yet.
-            if w.try_spend(REPRODUCER_COST) {
+            if w.any_branch_active() {
+                events.push(JobEvent::Blocked {
+                    worm: worm_index,
+                    job,
+                });
+            } else if w.try_spend(REPRODUCER_COST) {
                 let branches = reproducer_branches(w);
+                w.spawn_branches(branch_seeds(&branches));
+                game.pending_sounds.push("multiplier.mp3");
                 events.push(JobEvent::Branches {
                     worm: worm_index,
                     job,
@@ -837,6 +947,11 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
         }
 
         Job::Erector => {
+            // Press-edge sound with the global 0.3 s debounce (`008af568`
+            // `erekcia.mp3`).
+            if game.worms[worm_index].mana > MANA_FLOOR {
+                play_debounced(game, 0, "erekcia.mp3");
+            }
             let (ax, ay, hx, hy, value, paid) = {
                 let w = &mut game.worms[worm_index];
                 let paid = w.try_spend(ERECTOR_COST);
@@ -941,6 +1056,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 if paid {
                     game.entities
                         .spawn_viruses(worm_index, x, y, true, &mut game.rng);
+                    game.pending_sounds.push("viruses.mp3");
                     events.push(JobEvent::Viruses {
                         worm: worm_index,
                         count: 24,
@@ -977,6 +1093,10 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
     }
 }
 
+fn branch_seeds(branches: &[Branch; 5]) -> [(f64, f64, f64); 5] {
+    std::array::from_fn(|i| (branches[i].x, branches[i].y, branches[i].angle))
+}
+
 fn multiplier_branches(w: &Worm) -> [Branch; 5] {
     let a = w.heading.to_radians();
     // All four front branches start 5 px behind the head.
@@ -986,7 +1106,7 @@ fn multiplier_branches(w: &Worm) -> [Branch; 5] {
         Branch {
             x: bx,
             y: by,
-            angle: wrap360(w.heading),
+            angle: wrap360(w.heading + 60.0),
         },
         Branch {
             x: bx,
@@ -1095,7 +1215,7 @@ fn draw_wall(grid: &mut Grid, x0: f64, y0: f64, x1: f64, y1: f64, value: u8) {
     let dx = ix1 - ix0;
     let dy = iy1 - iy0;
 
-    if dx.abs() >= dy.abs() {
+    if dx.abs() > dy.abs() {
         let step = if dx >= 0 { 1 } else { -1 };
         let mut x = ix0;
         loop {
@@ -1123,8 +1243,12 @@ fn draw_wall(grid: &mut Grid, x0: f64, y0: f64, x1: f64, y1: f64, value: u8) {
                 (y - iy0) as f64 / dy as f64
             };
             let x = (x0 + t * (x1 - x0)).round_ties_even() as i32;
+            // The original writes the same fixed 3-cell brush in both
+            // rasteriser branches: `(x,y)`, `(x-1,y)`, `(x-1,y-1)`
+            // (`00897528`, offsets 0, -1, -0x261). It also chooses the
+            // y-major branch on a tie (`|dx| <= |dy|`).
             grid.set(x, y, value);
-            grid.set(x, y - 1, value);
+            grid.set(x - 1, y, value);
             grid.set(x - 1, y - 1, value);
             if y == iy1 {
                 break;
@@ -1206,6 +1330,24 @@ mod tests {
     }
 
     #[test]
+    fn every_job_can_be_activated_without_panicking() {
+        for job in 1..=20u8 {
+            let (mut game, i) = one_worm(job, 300.0, 200.0, 0.0);
+            game.worms[i].mana = MAX_MANA;
+            hold_fire(&mut game, i);
+            update(&mut game, 0.05);
+            assert!(
+                game.worms[i].mana >= MANA_FLOOR,
+                "job {job} dropped below the mana floor"
+            );
+            assert!(
+                game.worms[i].mana <= MAX_MANA,
+                "job {job} gained mana unexpectedly"
+            );
+        }
+    }
+
+    #[test]
     fn continuous_jobs_use_exact_rates_and_floor() {
         // (job, expected mana after 0.1 s from 81)
         let cases = [
@@ -1277,7 +1419,8 @@ mod tests {
         hold_fire(&mut game, i);
         // Movement happens before jobs::update in the real frame loop.
         game.worms[i].update(&mut game.grid, 0.1);
-        assert!(game.worms[i].x == 2.0 || game.worms[i].x == 612.0);
+        assert_eq!(game.worms[i].x, 2.0);
+        assert!(game.worms[i].alive);
         update(&mut game, 0.1);
         assert!((game.worms[i].mana - (MAX_MANA - 5.0)).abs() < 1e-9);
     }
@@ -1310,14 +1453,20 @@ mod tests {
     }
 
     #[test]
-    fn stopper_keeps_pausing_even_at_mana_floor() {
-        // The original applies the stop flags in the input function before the
-        // mana-gated job switch.
-        let (mut game, stopper, target) = two_worms(3, 6, 1, 1);
+    fn stopper_stops_pausing_at_mana_floor() {
+        // `008af568:260-318,479-535`: the input stage only writes the stop
+        // flags while the stopper's own mana is above 1.0.
+        let (mut game, stopper, target) = two_worms(3, 6, 1, 2);
         game.worms[stopper].mana = MANA_FLOOR;
         hold_fire(&mut game, stopper);
         update(&mut game, 0.1);
         assert_eq!(game.worms[stopper].mana, MANA_FLOOR);
+        assert_eq!(game.worms[target].paused_by, None);
+
+        let (mut game, stopper, target) = two_worms(3, 6, 1, 2);
+        game.worms[stopper].mana = MAX_MANA;
+        hold_fire(&mut game, stopper);
+        update(&mut game, 0.1);
         assert_eq!(game.worms[target].paused_by, Some(stopper));
     }
 
@@ -1340,18 +1489,28 @@ mod tests {
     }
 
     #[test]
-    fn repeller_pushes_other_previous_positions() {
+    fn repeller_pushes_the_target_head_and_branches() {
         let (mut game, i, target) = two_worms(10, 6, 1, 1);
         game.worms[i].x = 300.0;
         game.worms[i].y = 200.0;
         game.worms[target].prev_x = 400.0;
         game.worms[target].prev_y = 200.0;
+        game.worms[target].branch_active[0] = true;
+        game.worms[target].branch_x[0] = 500.0;
+        game.worms[target].branch_y[0] = 200.0;
+        game.worms[target].branch_prev_x[0] = 500.0;
+        game.worms[target].branch_prev_y[0] = 200.0;
         game.worms[i].mana = MAX_MANA;
         hold_fire(&mut game, i);
         update(&mut game, 0.1);
-        // 100 px apart: push = 100 * 1000 * 0.1 / 100^2 = 1 px.
+        // 100 px apart: push = 100 * 1000 * 0.1 / 100^2 = 1 px. The port moves
+        // from the current head, so both x and prev must carry the shove.
+        assert!((game.worms[target].x - 401.0).abs() < 1e-9);
         assert!((game.worms[target].prev_x - 401.0).abs() < 1e-9);
         assert!((game.worms[target].prev_y - 200.0).abs() < 1e-9);
+        // Branch at 200 px: push = 200 * 1000 * 0.1 / 200^2 = 0.5 px.
+        assert!((game.worms[target].branch_x[0] - 500.5).abs() < 1e-9);
+        assert!((game.worms[target].branch_prev_x[0] - 500.5).abs() < 1e-9);
         assert!((game.worms[i].mana - (MAX_MANA - 2.0)).abs() < 1e-9);
     }
 
@@ -1658,6 +1817,11 @@ mod tests {
     #[test]
     fn multiplier_and_reproducer_emit_five_branch_agents() {
         let (mut game, i) = one_worm(8, 300.0, 200.0, 0.0);
+        // Move the anchor behind the head so the anchor branch's backward
+        // look-ahead does not run into the four head branches' first paint.
+        game.worms[i].anchor_x = 250.0;
+        game.worms[i].anchor_y = 200.0;
+        game.worms[i].anchor_angle = 180.0;
         game.worms[i].mana = MAX_MANA;
         hold_fire(&mut game, i);
         let events = update(&mut game, 0.1);
@@ -1671,10 +1835,35 @@ mod tests {
             .expect("multiplier branch event");
         assert!((branches[0].x - 295.0).abs() < 1e-9);
         assert!((branches[0].y - 200.0).abs() < 1e-9);
-        assert_eq!(branches[0].angle, 0.0);
+        // b0 is H+60, b1 H-60, b2 H+120, b3 H-120.
+        assert_eq!(branches[0].angle, 60.0);
         assert_eq!(branches[1].angle, 300.0);
         assert_eq!(branches[2].angle, 120.0);
         assert_eq!(branches[3].angle, 240.0);
+        assert!(game.worms[i].any_branch_active());
+
+        // Regression: the old port gave b0 the parent heading, so it ran down
+        // its own freshly painted trail and died on the +3 px look-ahead. The
+        // original uses H+60; all five branches must survive normal flight.
+        for _ in 0..20 {
+            game.worms[i].fire = false;
+            game.worms[i].update(&mut game.grid, 0.016);
+        }
+        assert_eq!(
+            game.worms[i].branch_active.iter().filter(|&&a| a).count(),
+            5,
+            "multiplier branches died on their own trail"
+        );
+
+        // While the branch set is alive the original charges nothing and
+        // refuses to create another set.
+        let mana = game.worms[i].mana;
+        hold_fire(&mut game, i);
+        let events = update(&mut game, 0.1);
+        assert_eq!(game.worms[i].mana, mana);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, JobEvent::Blocked { job: Job::Multiplier, .. })));
 
         let (mut game, i) = one_worm(13, 300.0, 200.0, 0.0);
         game.worms[i].mana = MAX_MANA;
@@ -1803,6 +1992,155 @@ mod tests {
             update(&mut game, 0.1);
         }
         assert_eq!(batches, 4);
-        assert_eq!(game.entities.free_virus_slots(i), 0);
+        // 65 slots; four 16-virus batches leave one free slot, below the
+        // `free > 15` gate for a fifth batch.
+        assert_eq!(game.entities.free_virus_slots(i), 1);
     }
+
+    #[test]
+    fn job_activation_sounds_are_queued_on_the_press_edge() {
+        let cases: [(u8, &str); 11] = [
+            (1, "traveller.mp3"),
+            (2, "speeder.mp3"),
+            (3, "pause.mp3"),
+            (5, "reverser.mp3"),
+            (8, "multiplier.mp3"),
+            (9, "viruses.mp3"),
+            (10, "repeller.mp3"),
+            (13, "multiplier.mp3"),
+            (14, "erekcia.mp3"),
+            (17, "infernal.mp3"),
+            (18, "thick.mp3"),
+        ];
+        for (job, sound) in cases {
+            let (mut game, i) = one_worm(job, 300.0, 200.0, 0.0);
+            game.worms[i].mana = MAX_MANA;
+            hold_fire(&mut game, i);
+            update(&mut game, 0.1);
+            assert!(
+                game.pending_sounds.contains(&sound),
+                "job {job} did not queue {sound}: {:?}",
+                game.pending_sounds
+            );
+            // Held fire must not repeat a press-edge sound.
+            let before = game.pending_sounds.iter().filter(|s| **s == sound).count();
+            update(&mut game, 0.1);
+            let after = game.pending_sounds.iter().filter(|s| **s == sound).count();
+            assert_eq!(after, before, "job {job} repeated {sound} while held");
+        }
+    }
+
+    #[test]
+    fn erektor_sound_uses_the_shared_zero_point_three_second_debounce() {
+        let (mut game, i) = one_worm(14, 300.0, 200.0, 0.0);
+        game.worms[i].mana = MAX_MANA;
+        game.game_time = 0.0;
+        hold_fire(&mut game, i);
+        update(&mut game, 0.1);
+        assert_eq!(
+            game.pending_sounds.iter().filter(|s| **s == "erekcia.mp3").count(),
+            1
+        );
+
+        // Release and press again 0.1 s later: still inside the 0.3 s window.
+        game.worms[i].fire = false;
+        update(&mut game, 0.1);
+        game.game_time = 0.1;
+        game.worms[i].fire = true;
+        update(&mut game, 0.1);
+        assert_eq!(
+            game.pending_sounds.iter().filter(|s| **s == "erekcia.mp3").count(),
+            1,
+            "debounce did not suppress the second press"
+        );
+
+        // A press after the window is audible again.
+        game.worms[i].fire = false;
+        update(&mut game, 0.1);
+        game.game_time = 1.0;
+        game.worms[i].fire = true;
+        update(&mut game, 0.1);
+        assert_eq!(
+            game.pending_sounds.iter().filter(|s| **s == "erekcia.mp3").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn erector_vertical_brush_uses_the_original_three_cells() {
+        // `00897528`: both rasteriser branches write `(x,y)`, `(x-1,y)`,
+        // `(x-1,y-1)`. The old y-major branch wrote `(x,y-1)` instead, which
+        // moves the lower-left cell one row up on a steep wall.
+        let mut grid = crate::sim::grid::Grid::new();
+        draw_wall(&mut grid, 10.0, 0.0, 11.0, 7.0, 0);
+        // Sample at row 3: x is 10, so the correct brush writes (9,3).
+        assert_eq!(grid.get(9, 3), 0);
+        // The old brush wrote (11,3) instead.
+        assert_eq!(grid.get(11, 3), EMPTY);
+    }
+
+    #[test]
+    fn repeller_still_pushes_a_self_paused_worm() {
+        // Job 19's self-freeze is not the stopper flag `+0x72`.
+        let (mut game, i, target) = two_worms(10, 19, 1, 2);
+        game.worms[i].x = 300.0;
+        game.worms[i].y = 200.0;
+        game.worms[target].x = 400.0;
+        game.worms[target].prev_x = 400.0;
+        game.worms[target].prev_y = 200.0;
+        game.worms[target].paused_by = Some(target);
+        let mut events = Vec::new();
+        apply_repeller(&mut game, i, 0.1, &mut events);
+        assert!((game.worms[target].prev_x - 401.0).abs() < 1e-9);
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn infernal_stays_hidden_after_a_refill_until_fire_is_pressed_again() {
+        let (mut game, i) = one_worm(17, 300.0, 200.0, 0.0);
+        game.worms[i].mana = MAX_MANA;
+        hold_fire(&mut game, i);
+        update(&mut game, 0.1);
+        assert!(game.worms[i].infernal_active);
+
+        // Mana floor hides the flames while fire stays held.
+        game.worms[i].mana = MANA_FLOOR;
+        update(&mut game, 0.1);
+        assert!(!game.worms[i].infernal_active);
+
+        // A refill does not re-show them; only a new press does.
+        game.worms[i].mana = 50.0;
+        update(&mut game, 0.1);
+        assert!(!game.worms[i].infernal_active);
+
+        game.worms[i].fire = false;
+        update(&mut game, 0.1);
+        game.worms[i].fire = true;
+        update(&mut game, 0.1);
+        assert!(game.worms[i].infernal_active);
+    }
+
+    #[test]
+    fn thicker_growth_is_latched_until_fire_is_pressed_again() {
+        let (mut game, i) = one_worm(18, 300.0, 200.0, 0.0);
+        game.worms[i].mana = MAX_MANA;
+        hold_fire(&mut game, i);
+        update(&mut game, 0.1);
+        assert!(game.worms[i].thick);
+
+        game.worms[i].mana = MANA_FLOOR;
+        update(&mut game, 0.1);
+        assert!(!game.worms[i].thick);
+
+        game.worms[i].mana = 50.0;
+        update(&mut game, 0.1);
+        assert!(!game.worms[i].thick, "refill resumed growth while held");
+
+        game.worms[i].fire = false;
+        update(&mut game, 0.1);
+        game.worms[i].fire = true;
+        update(&mut game, 0.1);
+        assert!(game.worms[i].thick, "new press must restart growth");
+    }
+
 }

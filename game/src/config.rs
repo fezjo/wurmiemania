@@ -13,19 +13,18 @@ pub const FRAME_HEIGHT: u32 = 480;
 
 /// Playfield left edge inside the 640x480 frame.
 pub const PLAYFIELD_X: f32 = 16.0;
-/// Playfield top edge inside the 640x480 frame. The original draws the map
-/// slightly compressed vertically through its GLScene camera: the visible
-/// border is at y=56, with the interior starting at y=57.
-pub const PLAYFIELD_Y: f32 = 57.0;
+/// Playfield top edge inside the 640x480 frame. `008b240c` draws map point
+/// `(x, y)` at `(x + 16, y + 56)`; the border runs from `(16,56)` to
+/// `(624,464)`, so the mapping is one screen pixel per grid cell.
+pub const PLAYFIELD_Y: f32 = 56.0;
 /// Simulation grid width in world pixels.
 pub const PLAYFIELD_WIDTH: u32 = 608;
 /// Simulation grid height in world pixels.
 pub const PLAYFIELD_HEIGHT: u32 = 408;
 /// Width of the visible map on screen (inside the white border).
-pub const PLAYFIELD_DRAW_WIDTH: f32 = 607.0;
-/// Height of the visible map on screen. The original camera projects the
-/// 408-row world onto 381 visible screen rows.
-pub const PLAYFIELD_DRAW_HEIGHT: f32 = 407.0;
+pub const PLAYFIELD_DRAW_WIDTH: f32 = 608.0;
+/// Height of the visible map on screen: one screen pixel per grid row.
+pub const PLAYFIELD_DRAW_HEIGHT: f32 = 408.0;
 
 #[inline]
 pub fn screen_x(world_x: f64) -> f32 {

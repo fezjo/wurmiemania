@@ -13,7 +13,7 @@ pub const GRID_H: usize = config::PLAYFIELD_HEIGHT as usize;
 pub const GRID_LEN: usize = GRID_W * GRID_H;
 
 /// Fixed worm colour palette, TColor (BGR) order from the original.
-pub const WORM_COLORS: [u32; 13] = [
+pub const WORM_COLORS: [u32; 15] = [
     0x00ff00, // 0 green
     0x0000ff, // 1 blue
     0xff0000, // 2 red
@@ -26,7 +26,9 @@ pub const WORM_COLORS: [u32; 13] = [
     0x0080ff, // 9 azure
     0x8000ff, // 10 violet
     0xff0080, // 11 pink
-    0xffffff, // 12 white / menu
+    0xffffff, // 12 white
+    0xc0c0c0, // 13 silver (port extension)
+    0x804000, // 14 brown (port extension)
 ];
 
 pub fn tcolor_rgb(value: u32) -> [u8; 3] {

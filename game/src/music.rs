@@ -22,6 +22,7 @@ mod backend {
         _stream: OutputStream,
         handle: OutputStreamHandle,
         sink: Option<Sink>,
+        volume: f32,
         status: String,
     }
 
@@ -33,6 +34,7 @@ mod backend {
                 _stream: stream,
                 handle,
                 sink: None,
+                volume: 0.45,
                 status: "ready (tracker music)".to_string(),
             })
         }
@@ -69,7 +71,7 @@ mod backend {
                 old.stop();
             }
             let sink = Sink::try_new(&self.handle).context("creating music sink")?;
-            sink.set_volume(0.45);
+            sink.set_volume(self.volume);
             let buffer = SamplesBuffer::new(2, RATE as u32, pcm);
             if loop_play {
                 sink.append(buffer.repeat_infinite());
@@ -79,6 +81,13 @@ mod backend {
             self.sink = Some(sink);
             self.status = format!("playing {}", path.display());
             Ok(())
+        }
+
+        pub fn set_volume(&mut self, volume: f32) {
+            self.volume = volume.clamp(0.0, 1.0);
+            if let Some(sink) = &self.sink {
+                sink.set_volume(self.volume);
+            }
         }
 
         pub fn stop(&mut self) {
@@ -96,6 +105,7 @@ mod backend {
 
 pub struct MusicEngine {
     status: String,
+    volume: f32,
     #[cfg(feature = "music")]
     backend: Option<backend::Backend>,
 }
@@ -105,6 +115,7 @@ impl MusicEngine {
         if !requested {
             return Self {
                 status: "music disabled".to_string(),
+                volume: 0.45,
                 #[cfg(feature = "music")]
                 backend: None,
             };
@@ -115,10 +126,12 @@ impl MusicEngine {
             match backend::Backend::try_new() {
                 Ok(backend) => Self {
                     status: backend.status().to_string(),
+                    volume: 0.45,
                     backend: Some(backend),
                 },
                 Err(err) => Self {
                     status: format!("unavailable: {err:#}"),
+                    volume: 0.45,
                     backend: None,
                 },
             }
@@ -128,6 +141,18 @@ impl MusicEngine {
             let _ = requested;
             Self {
                 status: "compiled without the `music` feature".to_string(),
+                volume: 0.45,
+            }
+        }
+    }
+
+    /// Set the linear music gain (`0.0..=1.0`). Applies to the current sink.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        #[cfg(feature = "music")]
+        {
+            if let Some(backend) = &mut self.backend {
+                backend.set_volume(self.volume);
             }
         }
     }

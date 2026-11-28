@@ -12,17 +12,21 @@ pub fn vk_of(key: KeyCode) -> Option<u8> {
     use KeyCode::*;
     let vk = match key {
         Space => 32,
-        Apostrophe => 39,
-        Comma => 44,
+        // OEM punctuation uses the Windows VK_OEM_* codes, not ASCII. The
+        // ASCII values collide with real keys (`46` = Delete, `96` = Numpad0,
+        // `39` = Right, `44` = PrintScreen), which made `.` display DEL and
+        // `` ` `` bind as NUM0. The cfg then stores a unique code.
+        Apostrophe => 222,
+        Comma => 188,
         Minus => 189,
-        Period => 46,
-        Slash => 47,
-        Semicolon => 59,
-        Equal => 61,
-        LeftBracket => 91,
-        Backslash => 92,
-        RightBracket => 93,
-        GraveAccent => 96,
+        Period => 190,
+        Slash => 191,
+        Semicolon => 186,
+        Equal => 187,
+        LeftBracket => 219,
+        Backslash => 220,
+        RightBracket => 221,
+        GraveAccent => 192,
         Escape => 27,
         Enter => 13,
         Tab => 9,
@@ -66,7 +70,8 @@ pub fn vk_of(key: KeyCode) -> Option<u8> {
         Kp9 => 105,
         KpDecimal => 110,
         KpDivide => 111,
-        KpMultiply => 106,
+        // `keys.dat` names the keypad `*` as 42 (`numhv`), not VK_MULTIPLY 106.
+        KpMultiply => 42,
         KpSubtract => 109,
         KpAdd => 107,
         KpEnter => 13,
@@ -247,6 +252,38 @@ pub fn key_name(vk: u8, keys: &[crate::dat::KeyBinding]) -> String {
             220 => "lomnitkoopacne".to_string(),
             222 => "apostrof".to_string(),
             189 => "minus".to_string(),
+            // The original keys.dat has no backquote entry and uses code 96
+            // for Numpad0, so use a distinct OEM code and name.
+            192 => "grave".to_string(),
             _ => format!("vk{vk}"),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oem_punctuation_has_unique_vk_codes() {
+        // User reports: backquote bound as NUM0 (96) and period displayed as
+        // DEL (46). Both were ASCII codes colliding with real VK codes.
+        assert_eq!(vk_of(KeyCode::GraveAccent), Some(192));
+        assert_eq!(vk_of(KeyCode::Period), Some(190));
+        assert_eq!(vk_of(KeyCode::Comma), Some(188));
+        assert_eq!(vk_of(KeyCode::Apostrophe), Some(222));
+        assert_ne!(vk_of(KeyCode::GraveAccent), vk_of(KeyCode::Kp0));
+        assert_ne!(vk_of(KeyCode::Period), vk_of(KeyCode::Delete));
+        assert_ne!(vk_of(KeyCode::Apostrophe), vk_of(KeyCode::Right));
+        assert_ne!(vk_of(KeyCode::Comma), vk_of(KeyCode::PrintScreen));
+        // `keys.dat` uses ASCII 42 for the keypad multiply name.
+        assert_eq!(vk_of(KeyCode::KpMultiply), Some(42));
+    }
+
+    #[test]
+    fn punctuation_names_do_not_fall_back_to_special_keys() {
+        assert_eq!(key_name(190, &[]), "bodka");
+        assert_eq!(key_name(192, &[]), "grave");
+        assert_eq!(key_name(188, &[]), "ciarka");
+        assert_eq!(key_name(186, &[]), "bodkociarka");
+    }
 }

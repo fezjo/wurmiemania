@@ -55,10 +55,12 @@ use crate::sim::worm::Worm;
 
 /// Map value written by the xonix line (`0x0C` in the original). The renderer
 /// uses worm slot 12's trail colour for this value.
-pub const XONIX_CELL: u8 = 12;
+/// Port extension: players now occupy `0..=13`, so the xonix wall moves from
+/// the original value 12 to 15. `0xFF` remains empty.
+pub const XONIX_CELL: u8 = 15;
 
 /// Number of player worms supported by the per-worm flag arrays.
-pub const MAX_ENTITY_WORMS: usize = 12;
+pub const MAX_ENTITY_WORMS: usize = crate::sim::MAX_PLAYERS;
 
 // --- sound names -----------------------------------------------------------
 
@@ -142,7 +144,7 @@ pub const BOMB_SOUND_COOLDOWN: f64 = 0.3;
 pub const RIP_LIFETIME: f64 = 1.0;
 pub const RIP_SPEED: f64 = 3.0;
 
-const VIRUS_SLOTS: usize = 64;
+const VIRUS_SLOTS: usize = 65;
 
 /// A sound request produced by a spawn or a one-shot event.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -200,7 +202,7 @@ pub struct KillerFireball {
     /// Constant flight angle in degrees.
     pub angle: f64,
     pub timer: f64,
-    /// Animation frame 0..=2.
+    /// Animation frame 0..=1 (`frame == 2` is reset to 0 in the same tick).
     pub frame: u8,
     pub finished: bool,
 }
@@ -291,7 +293,7 @@ pub struct Laser {
     pub owner: usize,
     pub beams: [LaserBeam; 4],
     pub timer: f64,
-    /// Animation frame 0..=2; thickness is `12 + 2*frame`.
+    /// Animation frame 0..=1; thickness is `12 + 2*frame` (never 16).
     pub frame: u8,
     pub finished: bool,
 }
@@ -341,12 +343,13 @@ impl Rocket {
         }
     }
 
-    /// 48x48 while flying (spawned as `"target"`), 32x32 for the explosion.
+    /// 24x24 while flying (reset in `0089e368`), 32x32 for the explosion
+    /// (`008b42cc`).
     pub fn sprite_size(&self) -> f64 {
         if self.exploding {
             32.0
         } else {
-            48.0
+            24.0
         }
     }
 }
@@ -413,8 +416,12 @@ pub struct Bomb {
     pub x: f64,
     pub y: f64,
     pub state: BombState,
-    /// Random 0..=3, re-rolled every frame.
+    /// `round((now - start_time) * rate) mod 4`; rate is 8 Hz during the fuse
+    /// and 7 Hz during the blast (`008be488` disassembly `0x8be5b4`,
+    /// `0x8be834`). It is deterministic, not random.
     pub frame: u8,
+    /// `+0x58`: creation time; reset to `now` when the blast starts.
+    pub start_time: f64,
     pub timer: f64,
     /// The original compares absolute `now - start_time`; the spawn frame
     /// therefore contributes zero fuse time. The first update only marks the
@@ -447,7 +454,10 @@ pub struct Digger {
     pub owner: usize,
     pub x: f64,
     pub y: f64,
-    /// Random 0..=3 every frame (material `digger1..3`, 2 repeats).
+    /// `+0x58` creation time: set on the first update (same frame as spawn).
+    pub start_time: Option<f64>,
+    /// `round((now - start_time) * 8) mod 4`
+    /// (material `digger1..3`, 2 repeats).
     pub frame: u8,
     pub finished: bool,
 }
@@ -476,7 +486,8 @@ pub struct Xonix {
 
 impl Xonix {
     pub fn material(&self) -> &'static str {
-        "xonix"
+        // `FUN_0089f610` case 8 reuses the first bonus icon frame.
+        "b_xonix_1"
     }
 
     pub fn sprite_size(&self) -> f64 {
@@ -874,6 +885,7 @@ impl Entities {
             y,
             state: BombState::Fuse,
             frame: 0,
+            start_time: 0.0,
             timer: 0.0,
             started: false,
             finished: false,
@@ -895,6 +907,7 @@ impl Entities {
             owner,
             x: DIGGER_SPAWN_X,
             y,
+            start_time: None,
             frame: 0,
             finished: false,
         });
@@ -908,6 +921,7 @@ impl Entities {
             owner,
             x,
             y,
+            start_time: None,
             frame: 0,
             finished: false,
         });
@@ -933,7 +947,7 @@ impl Entities {
         });
     }
 
-    /// Number of free virus slots (of 64) for `owner`.
+    /// Number of free virus slots (of 65) for `owner`.
     pub fn free_virus_slots(&self, owner: usize) -> usize {
         VIRUS_SLOTS
             - self
@@ -992,8 +1006,6 @@ impl Entities {
         }
 
         let radius = if controller { 32.0 } else { 24.0 };
-        let base_vx = rng.range(200) as i32 + (304.0 - x).round_ties_even() as i32 - 100;
-        let base_vy = rng.range(200) as i32 + (204.0 - y).round_ties_even() as i32 - 100;
 
         let mut used = [false; VIRUS_SLOTS];
         for v in &self.viruses {
@@ -1008,6 +1020,12 @@ impl Entities {
             let vy = y + radius * angle.sin();
             let slot = used.iter().position(|&u| !u).expect("virus slot checked") as u8;
             used[slot as usize] = true;
+            // `00897ea8:718-763` (job 9) and `:1067-1071` (job 20) call
+            // `Random(200)` twice **inside** the per-virus loop, so every
+            // virus gets its own drift bias. Drawing it once per batch made
+            // the whole swarm move as a rigid group.
+            let base_vx = rng.range(200) as i32 + (304.0 - x).round_ties_even() as i32 - 100;
+            let base_vy = rng.range(200) as i32 + (204.0 - y).round_ties_even() as i32 - 100;
             let interval = 0.02 + rng.range(5) as f64 / 100.0;
             self.viruses.push(Virus {
                 owner,
@@ -1100,7 +1118,8 @@ impl Entities {
             carve_square(grid, bullet.x, bullet.y, ENTITY_CARVE_HALF);
             hit_worms(
                 worms,
-                Some(bullet.owner),
+                // No owner exclusion in the original shot update.
+                None,
                 false,
                 bullet.x,
                 bullet.y,
@@ -1170,8 +1189,19 @@ impl Entities {
         for digger in &mut self.diggers {
             let step = DIGGER_PX_PER_S_AT_50 * dt * speed / 50.0;
             digger.x += step;
-            digger.frame = (rng.range(5) % 4) as u8;
-            carve_square(grid, digger.x, digger.y, ENTITY_CARVE_HALF);
+            // `008bdd54` disassembly `0x8be104-0x8be11a`: deterministic
+            // `round((now - +0x58) * 8) mod 4`, not `Random(4)`.
+            let start = *digger.start_time.get_or_insert(now);
+            digger.frame = animation_frame(now, start, 8.0);
+            // `FUN_008bdd54`: sprite-space hole [x-26,x-11] x [y-67,y-50]
+            // = entity-space [x-10,x+5] x [y-11,y+6].
+            carve_box(
+                grid,
+                digger.x - 10.0,
+                digger.y - 11.0,
+                digger.x + 5.0,
+                digger.y + 6.0,
+            );
             hit_worms(
                 worms,
                 Some(digger.owner),
@@ -1194,17 +1224,11 @@ impl Entities {
             xonix.x += XONIX_PX_PER_S_AT_50 * dt * speed / 50.0;
             let new_x = xonix.x.round_ties_even() as i32;
             let y = xonix.y.round_ties_even() as i32;
-            if (0..GRID_H as i32).contains(&y) {
-                let (from, to) = if old_x <= new_x {
-                    (old_x, new_x)
-                } else {
-                    (new_x, old_x)
-                };
-                for x in from..=to {
-                    if (0..GRID_W as i32).contains(&x) {
-                        grid.set(x, y, XONIX_CELL);
-                    }
-                }
+            // `FUN_008be250` writes exactly one map byte per frame at
+            // round(sprite.y)*608 + round(sprite.x), not the whole interval.
+            let _ = old_x;
+            if (0..GRID_H as i32).contains(&y) && (0..GRID_W as i32).contains(&new_x) {
+                grid.set(new_x, y, XONIX_CELL);
             }
             if xonix.x > XONIX_DELETE_X {
                 xonix.finished = true;
@@ -1220,7 +1244,6 @@ impl Entities {
                 bomb,
                 grid,
                 worms,
-                rng,
                 now,
                 speed,
                 dt,
@@ -1292,7 +1315,7 @@ fn update_killer_fireball(
     let frame_time = KILLER_FIREBALL_FRAME_BASE / speed;
     while fireball.timer > frame_time {
         fireball.timer -= frame_time;
-        fireball.frame = (fireball.frame + 1) % 3;
+        fireball.frame = (fireball.frame + 1) & 1;
     }
 
     let a = fireball.angle.to_radians();
@@ -1303,7 +1326,8 @@ fn update_killer_fireball(
     carve_square(grid, fireball.x, fireball.y, ENTITY_CARVE_HALF);
     hit_worms(
         worms,
-        Some(fireball.owner),
+        // `FUN_008b42cc` has no owner exclusion for the job-6 fireball.
+        None,
         false,
         fireball.x,
         fireball.y,
@@ -1377,12 +1401,19 @@ fn update_rocket(
 
     let r2 = ROCKET_KILL_RADIUS * ROCKET_KILL_RADIUS;
     for worm in worms.iter_mut() {
+        // `008b42cc:2130-2205`: the impact loop starts with
+        // `if (victim != rocket_owner)`, so a rocket that curves back cannot
+        // kill the worm that fired it.
         if !worm.alive || worm.index == rocket.owner {
             continue;
         }
-        if dist2(worm.x, worm.y, rocket.x, rocket.y) < r2 {
-            kill_worm(worm, rips, sounds);
-            explode = true;
+        let points = worm_points(worm);
+        for (index, (px, py)) in points.iter().enumerate() {
+            if dist2(*px, *py, rocket.x, rocket.y) < r2 {
+                hit_worm_point(worm, index, rocket.x, rocket.y, ROCKET_KILL_RADIUS, rips, sounds);
+                explode = true;
+                break;
+            }
         }
     }
 
@@ -1445,6 +1476,19 @@ fn update_atomic(
             atomic.timer -= frame_time;
             atomic.frame += 2;
         }
+        // `008b42cc:978-1090`: the crater and the 50 px kill test repeat on
+        // every cloud frame, not only on detonation. Owner is included.
+        carve_disc(grid, atomic.x, atomic.y, ATOMIC_RADIUS);
+        hit_worms(
+            worms,
+            None,
+            false,
+            atomic.x,
+            atomic.y,
+            ATOMIC_RADIUS,
+            rips,
+            sounds,
+        );
         if atomic.frame >= 100 {
             atomic.finished = true;
         }
@@ -1467,7 +1511,7 @@ fn update_laser(
     let frame_time = LASER_FRAME_BASE / speed;
     while laser.timer > frame_time {
         laser.timer -= frame_time;
-        laser.frame = (laser.frame + 1) % 3;
+        laser.frame = (laser.frame + 1) & 1;
     }
 
     let step = LASER_PX_PER_S_AT_50 * speed * dt / 50.0;
@@ -1499,10 +1543,11 @@ fn update_laser(
         if !worm.alive || worm.index == laser.owner {
             continue;
         }
-        'points: for (px, py) in worm_points(worm) {
+        let points = worm_points(worm);
+        'points: for (index, (px, py)) in points.iter().enumerate() {
             for beam in &laser.beams {
                 if (px - beam.x).abs() < LASER_KILL_HALF && (py - beam.y).abs() < LASER_KILL_HALF {
-                    kill_worm(worm, rips, sounds);
+                    hit_worm_point(worm, index, *px, *py, LASER_KILL_HALF, rips, sounds);
                     break 'points;
                 }
             }
@@ -1617,7 +1662,6 @@ fn update_bomb(
     bomb: &mut Bomb,
     grid: &mut Grid,
     worms: &mut [Worm],
-    rng: &mut DelphiRng,
     now: f64,
     speed: f64,
     dt: f64,
@@ -1626,22 +1670,40 @@ fn update_bomb(
     rips: &mut Vec<Rip>,
     sounds: &mut Vec<SoundEvent>,
 ) {
-    if !bomb.started {
-        // Spawn frame: `now - start_time == 0` in the original.
+    let first_frame = !bomb.started;
+    if first_frame {
+        // Spawn frame: `now - start_time == 0` in the original. The bomb still
+        // runs its fuse damage on this frame; only the timer advance is zero.
         bomb.started = true;
-        bomb.frame = rng.range(4) as u8;
-        return;
+        bomb.start_time = now;
+    } else {
+        bomb.timer += dt;
     }
-    bomb.timer += dt;
 
     match bomb.state {
         BombState::Fuse => {
-            bomb.frame = rng.range(4) as u8;
+            // `008be488` disassembly `0x8be5b4`: deterministic 8 Hz.
+            bomb.frame = animation_frame(now, bomb.start_time, 8.0);
+            // `008be488:108-192`: the fuse is a lethal 7 px mine. The head and
+            // every branch point are tested **every frame**, and the owner is
+            // not excluded. The fuse does not carve the map
+            // (all `DAT_008c8a54` writes are in the phase-1 block).
+            bomb_hit_worms(
+                worms,
+                bomb.x,
+                bomb.y,
+                &[(0.0, 0.0)],
+                BOMB_KILL_RADIUS,
+                rips,
+                sounds,
+            );
             if bomb.timer <= BOMB_FUSE_BASE / speed {
                 return;
             }
             bomb.state = BombState::Blast;
             bomb.timer = 0.0;
+            // `008be488` writes `+0x58 = now` on the phase change.
+            bomb.start_time = now;
             // Global 0.3 s bomb sound cooldown (`DAT_0092d144/_148`).
             if !*sound_armed && *sound_end < now {
                 *sound_armed = true;
@@ -1653,23 +1715,15 @@ fn update_bomb(
             }
         }
         BombState::Blast => {
-            bomb.frame = rng.range(4) as u8;
+            // `008be488` disassembly `0x8be834`: deterministic 7 Hz. The timer
+            // starts at the phase change above.
+            bomb.frame = animation_frame(now, bomb.start_time, 7.0);
             if bomb.timer > BOMB_EXPLOSION_TIME {
                 bomb.finished = true;
                 return;
             }
-            hit_worms(
-                worms,
-                None,
-                false,
-                bomb.x,
-                bomb.y,
-                BOMB_KILL_RADIUS,
-                rips,
-                sounds,
-            );
-
-            // Plus-shaped blast: five 17x17 squares.
+            // `008be488:246-494`: five sample points (centre and ±16 px on
+            // each axis), radius 7, head and every branch point.
             let centres = [
                 (0, 0),
                 (-BOMB_BLAST_OFFSET, 0),
@@ -1677,6 +1731,19 @@ fn update_bomb(
                 (0, -BOMB_BLAST_OFFSET),
                 (0, BOMB_BLAST_OFFSET),
             ];
+            let samples: Vec<(f64, f64)> =
+                centres.iter().map(|(x, y)| (*x as f64, *y as f64)).collect();
+            bomb_hit_worms(
+                worms,
+                bomb.x,
+                bomb.y,
+                &samples,
+                BOMB_KILL_RADIUS,
+                rips,
+                sounds,
+            );
+
+            // Plus-shaped blast: five 17x17 squares.
             for (ox, oy) in centres {
                 carve_rect(
                     grid,
@@ -1708,11 +1775,38 @@ fn update_rip(rip: &mut Rip, _grid: &mut Grid, dt: f64) {
 // Shared helpers
 // ===========================================================================
 
-/// The five movable body segments are not modelled by [`Worm`]. Returning just
-/// the head here is the single place to extend once segment support lands.
-#[inline]
-fn worm_points(worm: &Worm) -> [(f64, f64); 1] {
-    [(worm.x, worm.y)]
+/// Head followed by every active multiplier/reproducer branch.
+fn worm_points(worm: &Worm) -> Vec<(f64, f64)> {
+    let mut points = Vec::with_capacity(1 + crate::sim::worm::BRANCH_COUNT);
+    // Effect collision uses the previous head (`+0x20/+0x28`), one frame
+    // behind movement (`008b42cc` throughout).
+    points.push((worm.prev_x, worm.prev_y));
+    for i in 0..crate::sim::worm::BRANCH_COUNT {
+        if worm.branch_active[i] {
+            points.push((worm.branch_x[i], worm.branch_y[i]));
+        }
+    }
+    points
+}
+
+/// Kill on a head hit, otherwise cut the branch nearest the effect.
+fn hit_worm_point(
+    worm: &mut Worm,
+    point_index: usize,
+    x: f64,
+    y: f64,
+    radius: f64,
+    rips: &mut Vec<Rip>,
+    sounds: &mut Vec<SoundEvent>,
+) {
+    if point_index == 0 {
+        kill_worm(worm, rips, sounds);
+    } else {
+        // The point ordered after the head corresponds to the nth active
+        // branch; `cut_branch_near` uses the effect position and is enough to
+        // remove that branch without tracking the exact index.
+        worm.cut_branch_near(x, y, radius);
+    }
 }
 
 fn nearest_rocket_target(worms: &[Worm], owner: usize, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -1729,6 +1823,13 @@ fn nearest_rocket_target(worms: &[Worm], owner: usize, x: f64, y: f64) -> Option
         }
     }
     best.map(|(px, py, _)| (px, py))
+}
+
+/// Deterministic sprite frame used by the digger and bomb animations:
+/// `round((now - start) * rate) mod 4` with x87 round-to-nearest-even.
+#[inline]
+fn animation_frame(now: f64, start: f64, rate: f64) -> u8 {
+    (((now - start) * rate).round_ties_even() as i64).rem_euclid(4) as u8
 }
 
 #[inline]
@@ -1773,8 +1874,12 @@ fn kill_worm(worm: &mut Worm, rips: &mut Vec<Rip>, sounds: &mut Vec<SoundEvent>)
     if !worm.alive {
         return;
     }
-    let (x, y, heading) = (worm.x, worm.y, worm.heading);
-    worm.die();
+    let (x, y, heading) = (worm.prev_x, worm.prev_y, worm.heading);
+    // Multiplier/reproducer heads are replaced by their first active branch
+    // (`FUN_0089e114`); only a real death produces a rip and sound.
+    if !worm.kill_or_promote() {
+        return;
+    }
     if !rips.iter().any(|r| r.owner == worm.index && r.visible) {
         rips.push(Rip::new(worm.index, x, y, heading));
     }
@@ -1805,11 +1910,50 @@ fn hit_worms(
         if respect_anti_virus && worm.anti_virus {
             continue;
         }
-        if worm_points(worm)
-            .iter()
-            .any(|&(px, py)| dist2(px, py, x, y) < r2)
-        {
+        let points = worm_points(worm);
+        for (index, (px, py)) in points.iter().enumerate() {
+            if dist2(*px, *py, x, y) < r2 {
+                hit_worm_point(worm, index, x, y, radius, rips, sounds);
+                break;
+            }
+        }
+    }
+}
+
+/// Bomb damage: test the bomb's sample points against every worm head and
+/// branch. `008be488` does not exclude the owner. A head hit kills/promotes;
+/// each branch whose point is inside the radius is deactivated.
+fn bomb_hit_worms(
+    worms: &mut [Worm],
+    x: f64,
+    y: f64,
+    offsets: &[(f64, f64)],
+    radius: f64,
+    rips: &mut Vec<Rip>,
+    sounds: &mut Vec<SoundEvent>,
+) {
+    let r2 = radius * radius;
+    for worm in worms.iter_mut() {
+        if !worm.alive {
+            continue;
+        }
+        let head_hit = offsets.iter().any(|(ox, oy)| {
+            dist2(worm.prev_x, worm.prev_y, x + ox, y + oy) < r2
+        });
+        if head_hit {
             kill_worm(worm, rips, sounds);
+        }
+        // The branch loop still runs after a head hit in the original.
+        for i in 0..crate::sim::worm::BRANCH_COUNT {
+            if !worm.branch_active[i] {
+                continue;
+            }
+            let hit = offsets.iter().any(|(ox, oy)| {
+                dist2(worm.branch_x[i], worm.branch_y[i], x + ox, y + oy) < r2
+            });
+            if hit {
+                worm.branch_active[i] = false;
+            }
         }
     }
 }
@@ -1823,6 +1967,14 @@ fn carve_rect(grid: &mut Grid, cx: f64, cy: f64, half_x: i32, half_y: i32) {
     let x = cx.round_ties_even() as i32;
     let y = cy.round_ties_even() as i32;
     grid.rect(x - half_x, y - half_y, x + half_x, y + half_y, EMPTY);
+}
+
+fn carve_box(grid: &mut Grid, x1: f64, y1: f64, x2: f64, y2: f64) {
+    let x1 = x1.round_ties_even() as i32;
+    let y1 = y1.round_ties_even() as i32;
+    let x2 = x2.round_ties_even() as i32;
+    let y2 = y2.round_ties_even() as i32;
+    grid.rect(x1, y1, x2, y2, EMPTY);
 }
 
 /// Atomic blast: every cell whose centre is strictly closer than `radius`.
@@ -1855,7 +2007,11 @@ mod tests {
 
     fn make_worm(index: usize, x: f64, y: f64, heading: f64, grid: &mut Grid) -> Worm {
         let setup = PlayerSetup::new(PlayerKind::Human, 6, 0, 0, 0, 1);
-        let mut worm = Worm::from_setup(index, &setup, WORM_COLORS[index.min(12)]);
+        let mut worm = Worm::from_setup(
+            index,
+            &setup,
+            WORM_COLORS[index.min(crate::sim::MAX_PLAYERS - 1)],
+        );
         worm.spawn(grid, x, y, heading);
         worm
     }
@@ -1936,6 +2092,47 @@ mod tests {
     }
 
     #[test]
+    fn rocket_impact_never_kills_its_owner() {
+        // `008b42cc:2130-2205`: `if (victim != rocket_owner)`.
+        let mut grid = Grid::new();
+        let mut worms = vec![
+            make_worm(0, 100.0, 100.0, 0.0, &mut grid),
+            make_worm(1, 100.0, 100.0, 0.0, &mut grid),
+        ];
+        let mut rng = DelphiRng::new(5);
+        let mut entities = Entities::new();
+        assert!(entities.spawn_rocket(0, 100.0, 100.0, 0.0));
+
+        {
+            let mut c = ctx(&mut grid, &mut worms, &mut rng, 0.0);
+            entities.update(&mut c, 0.01);
+        }
+
+        assert!(worms[0].alive, "rocket killed its owner");
+        assert!(!worms[1].alive, "rocket skipped the enemy at the impact");
+    }
+
+    #[test]
+    fn every_virus_in_a_burst_gets_its_own_drift_bias() {
+        // `Random(200)` is drawn twice per virus inside the spawn loop.
+        let mut rng = DelphiRng::new(7);
+        let mut entities = Entities::new();
+        assert!(entities.spawn_viruses(0, 300.0, 200.0, false, &mut rng));
+        assert_eq!(entities.viruses.len(), 16);
+        let mut pairs: Vec<(i32, i32)> = entities
+            .viruses
+            .iter()
+            .map(|v| (v.base_vx, v.base_vy))
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        assert!(
+            pairs.len() > 1,
+            "the whole batch shared one random drift velocity"
+        );
+    }
+
+    #[test]
     fn atomic_bomb_detonates_after_target_phase_and_clears_radius() {
         let mut grid = Grid::new();
         let mut worms = vec![
@@ -1996,7 +2193,9 @@ mod tests {
             let mut c = ctx(&mut grid, &mut worms, &mut rng, now);
             entities.update(&mut c, 1.99);
         }
-        assert_eq!(grid.get(100, 100), 5, "fuse has not burned through");
+        assert_eq!(grid.get(100, 100), 5, "fuse does not carve the map");
+        // The fuse itself is a lethal 7 px mine (`008be488:108-192`).
+        assert!(!worms[0].alive, "fuse did not kill the worm standing on it");
         now += 0.02;
         {
             let mut c = ctx(&mut grid, &mut worms, &mut rng, now);
@@ -2022,7 +2221,61 @@ mod tests {
     }
 
     #[test]
-    fn xonix_paints_map_value_12_and_deactivates() {
+    fn digger_and_bomb_animations_are_time_based_not_random() {
+        assert_eq!(animation_frame(10.00, 10.0, 8.0), 0);
+        assert_eq!(animation_frame(10.06, 10.0, 8.0), 0); // 0.48 -> 0
+        assert_eq!(animation_frame(10.07, 10.0, 8.0), 1); // 0.56 -> 1
+        assert_eq!(animation_frame(10.20, 10.0, 8.0), 2); // 1.60 -> 2
+        assert_eq!(animation_frame(10.32, 10.0, 8.0), 3); // 2.56 -> 3
+        assert_eq!(animation_frame(10.45, 10.0, 8.0), 0); // 3.60 -> 0
+
+        // Repeatable and independent of the RNG: the same time always gives
+        // the same frame.
+        for frame in 0..100 {
+            let t = 5.0 + frame as f64 * 0.013;
+            assert_eq!(
+                animation_frame(t, 5.0, 8.0),
+                animation_frame(t, 5.0, 8.0)
+            );
+        }
+    }
+
+    #[test]
+    fn bomb_fuse_kills_a_fast_worm_crossing_it() {
+        // A 100 px/s worm (base 50 plus the x2 speed boost) still has to pass
+        // through the fuse's 14 px diameter; the fuse test runs every frame.
+        let mut grid = Grid::new();
+        let mut worms = vec![make_worm(0, 100.0, 100.0, 0.0, &mut grid)];
+        worms[0].speed = 50.0;
+        worms[0].speed_bonus_active = true;
+        worms[0].speed_bonus_factor = 2.0;
+
+        let mut rng = DelphiRng::new(3);
+        let mut entities = Entities::new();
+        entities.spawn_bomb(150.0, 100.0);
+        let mut now = 0.0;
+
+        // Spawn frame (marks `started`), then run at 0.1 s steps.
+        for step in 0..10 {
+            if step > 0 {
+                worms[0].update(&mut grid, 0.1);
+            }
+            now += 0.1;
+            let mut c = ctx(&mut grid, &mut worms, &mut rng, now);
+            entities.update(&mut c, 0.1);
+            if !worms[0].alive {
+                break;
+            }
+        }
+
+        assert!(
+            !worms[0].alive,
+            "speed-boosted worm ran through the bomb fuse"
+        );
+    }
+
+    #[test]
+    fn xonix_paints_the_wall_cell_and_deactivates() {
         let mut grid = Grid::new();
         let mut worms = vec![make_worm(0, 50.0, 300.0, 0.0, &mut grid)];
         let mut rng = DelphiRng::new(5);
@@ -2034,9 +2287,10 @@ mod tests {
             entities.update(&mut c, 0.1); // 30 px/s * 0.1 = 3 px
         }
 
-        for x in 0..=3 {
-            assert_eq!(grid.get(x, 100), XONIX_CELL);
-        }
+        // `FUN_008be250` paints exactly one cell per frame, at round(x).
+        assert_eq!(grid.get(3, 100), XONIX_CELL);
+        assert_eq!(grid.get(0, 100), EMPTY);
+        assert_eq!(grid.get(2, 100), EMPTY);
         assert_eq!(grid.get(4, 100), EMPTY);
     }
 

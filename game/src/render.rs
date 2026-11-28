@@ -6,7 +6,8 @@
 //! required.
 
 use macroquad::prelude::{
-    draw_rectangle_lines, draw_texture_ex, DrawTextureParams, FilterMode, Texture2D, Vec2, WHITE,
+    draw_circle, draw_rectangle_lines, draw_texture_ex, Color, DrawTextureParams, FilterMode,
+    Texture2D, Vec2, WHITE,
 };
 
 use crate::config;
@@ -53,10 +54,12 @@ impl GameView {
                 if cell == EMPTY {
                     continue;
                 }
-                let color = if (cell as usize) < 12 {
+                // Player cells are 0..MAX_PLAYERS-1; the port's xonix wall
+                // cell (15) is rendered white, like the original's slot 12.
+                let color = if (cell as usize) < crate::sim::MAX_PLAYERS {
                     tcolor_rgb(game.worms[cell as usize].color_t)
                 } else {
-                    [220, 220, 220]
+                    [255, 255, 255]
                 };
                 let index = (y * GRID_W + x) * 4;
                 self.pixels[index] = color[0];
@@ -71,34 +74,37 @@ impl GameView {
     }
 
     fn draw_background(&mut self, game: &Game) {
-        // The original “Background Effect” is a slowly moving perspective
-        // grid, not a static grid: vertical lines are 83 px apart and move
-        // right at 1.1 px/s; horizontal lines are 53 px apart and move up at
-        // 2.4 px/s. The line colour is the dark olive #37381A.
-        const GRID_COLOR: [u8; 4] = [55, 56, 26, 255];
+        // `FUN_008bf610` randomises spacing, colour and speed per round;
+        // `008b240c:249-368` draws full-screen 1-px lines that scroll.
         if !game.settings.background_effect {
             return;
         }
+        let color = [game.grid_color[0], game.grid_color[1], game.grid_color[2], 255];
         let t = self.elapsed;
-        let vx = (18.4 + 1.1 * t).rem_euclid(83.0);
-        let vy = (4.4 - 2.4 * t).rem_euclid(53.0);
-        let mut x = vx;
+        let sx = game.grid_spacing_x.max(1) as f64;
+        let sy = game.grid_spacing_y.max(1) as f64;
+        let phase_x = (game.grid_dir_x * game.grid_speed_x * t).rem_euclid(sx);
+        let phase_y = (game.grid_dir_y * game.grid_speed_y * t).rem_euclid(sy);
+
+        // The port's grid buffer is the playfield texture; the original also
+        // extends the lines into the HUD strip (documented cosmetic gap).
+        let mut x = phase_x;
         while x < GRID_W as f64 {
             let xi = x as usize;
             for y in 0..GRID_H {
                 let i = (y * GRID_W + xi) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&GRID_COLOR);
+                self.pixels[i..i + 4].copy_from_slice(&color);
             }
-            x += 83.0;
+            x += sx;
         }
-        let mut y = vy;
+        let mut y = phase_y;
         while y < GRID_H as f64 {
             let yi = y as usize;
             for x in 0..GRID_W {
                 let i = (yi * GRID_W + x) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&GRID_COLOR);
+                self.pixels[i..i + 4].copy_from_slice(&color);
             }
-            y += 53.0;
+            y += sy;
         }
     }
 
@@ -117,13 +123,12 @@ impl GameView {
             },
         );
 
-        // Playfield border (original: white 1-px rectangle at x=15/623,
-        // y=56/438 in the 640x480 frame).
+        // `008b240c:369-377`: white rectangle (16,56)-(624,464).
         draw_rectangle_lines(
-            config::PLAYFIELD_X - 1.0,
-            config::PLAYFIELD_Y - 1.0,
-            config::PLAYFIELD_DRAW_WIDTH + 2.0,
-            config::PLAYFIELD_DRAW_HEIGHT + 2.0,
+            config::PLAYFIELD_X,
+            config::PLAYFIELD_Y,
+            config::PLAYFIELD_DRAW_WIDTH,
+            config::PLAYFIELD_DRAW_HEIGHT,
             1.0,
             WHITE,
         );
@@ -132,9 +137,28 @@ impl GameView {
             return;
         }
 
-        // The original worm is a raster trail; there is no separate head
-        // sprite with eyes. The 2x2 trail brush ends at the current head.
-
+        // The original worm is a raster trail plus a bright GLScene head/glow.
+        // It is not a BMP, so approximate the observed grey-white blob with
+        // concentric circles: about 26 px across at the 640x480 camera scale,
+        // with the player colour showing at the fringe.
+        let time = macroquad::prelude::get_time();
+        for worm in &game.worms {
+            if !worm.active || !worm.alive {
+                continue;
+            }
+            let cx = config::screen_x(worm.x);
+            let cy = config::screen_y(worm.y);
+            let surge = 1.0 + 0.08 * ((time * 9.0 + worm.index as f64).sin()) as f32;
+            let color = Color::new(
+                worm.color[0] as f32 / 255.0,
+                worm.color[1] as f32 / 255.0,
+                worm.color[2] as f32 / 255.0,
+                0.45,
+            );
+            draw_circle(cx, cy, 13.0 * surge, Color::new(1.0, 1.0, 1.0, 0.16));
+            draw_circle(cx, cy, 9.0 * surge, color);
+            draw_circle(cx, cy, 5.0 * surge, Color::new(1.0, 1.0, 1.0, 0.8));
+        }
     }
 }
 

@@ -9,15 +9,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-pub const MAX_PLAYERS: usize = 12;
+/// The port supports up to 14 players. The original engine has 12 worm slots
+/// plus a 13th object, so this is a deliberate extension.
+pub const MAX_PLAYERS: usize = 14;
 pub const PLAYER_RECORD_SIZE: usize = 12;
-pub const CFG_SIZE: usize = 164;
+/// Legacy 12-player `wurmiemania.cfg` length (12*12 + 20).
+pub const LEGACY_CFG_SIZE: usize = 12 * PLAYER_RECORD_SIZE + 20;
+/// Current 14-player config length (14*12 + 20).
+pub const CFG_SIZE: usize = MAX_PLAYERS * PLAYER_RECORD_SIZE + 20;
 pub const GLOBAL_OFFSET: usize = MAX_PLAYERS * PLAYER_RECORD_SIZE;
 
 pub const GAME_COUNT_OPTIONS: [u32; 6] = [3, 10, 21, 50, 100, 1000];
 pub const SPEED_OPTIONS: [u32; 10] = [30, 40, 50, 60, 70, 80, 90, 100, 120, 150];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PlayerKind {
     Empty = 0,
@@ -68,7 +73,7 @@ impl PlayerKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Job {
     None = 0,
@@ -154,28 +159,31 @@ impl Job {
         }
     }
 
-    /// Job-menu order in the original popup. `Random` is offered last.
+    /// Job-menu order. This is intentionally **not** the original order: the
+    /// user asked for offensive abilities first, then movement, then defensive
+    /// and structural abilities, with `Random` last. Job ids and cfg encoding
+    /// are unchanged; only the popup/cycle order differs.
     pub const MENU_ORDER: [Job; 21] = [
-        Job::Traveller,
-        Job::Speeder,
-        Job::Stopper,
-        Job::Warper,
-        Job::Reverser,
         Job::Killer,
+        Job::Shooter,
         Job::LaserShooter,
-        Job::Multiplier,
-        Job::VirusInfester,
-        Job::Repeller,
+        Job::Infernal,
         Job::RocketLauncher,
         Job::AtomicBomber,
-        Job::Reproducer,
-        Job::Erector,
+        Job::Repeller,
+        Job::Reverser,
+        Job::Warper,
+        Job::Traveller,
         Job::Teleporter,
-        Job::Shooter,
-        Job::Infernal,
-        Job::Thicker,
+        Job::Speeder,
+        Job::Stopper,
         Job::Pauser,
+        Job::VirusInfester,
         Job::VirusController,
+        Job::Multiplier,
+        Job::Reproducer,
+        Job::Thicker,
+        Job::Erector,
         Job::Random,
     ];
 }
@@ -253,7 +261,11 @@ pub struct Settings {
     pub speech: bool,
     pub music: bool,
     pub stereo_swap: bool,
-    pub padding: [u8; 3],
+    /// Master output level, 0..=100. This reuses the original cfg's first
+    /// padding byte (`g[17]`, shipped value `0x20` = 32%), so the 164-byte
+    /// format is unchanged. 0 means silent.
+    pub volume: u8,
+    pub padding: [u8; 2],
 }
 
 impl Default for Settings {
@@ -272,6 +284,8 @@ impl Default for Settings {
         players[9] = PlayerSetup::new(PlayerKind::Off, 6, 33, 36, 35, 2);
         players[10] = PlayerSetup::new(PlayerKind::Off, 6, 81, 90, 65, 2);
         players[11] = PlayerSetup::new(PlayerKind::Off, 6, 32, 51, 40, 2);
+        players[12] = PlayerSetup::new(PlayerKind::Off, 6, 74, 76, 75, 3);
+        players[13] = PlayerSetup::new(PlayerKind::Off, 6, 73, 79, 80, 4);
 
         Self {
             players,
@@ -292,22 +306,36 @@ impl Default for Settings {
             speech: true,
             music: true,
             stereo_swap: false,
-            padding: [0x20, 0x20, 0x20],
+            volume: 0x20,
+            padding: [0x20, 0x20],
         }
     }
 }
 
 impl Settings {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != CFG_SIZE {
-            bail!("wurmiemania.cfg must be {CFG_SIZE} bytes, got {}", bytes.len());
-        }
+        // Accept both the original 164-byte 12-player file and the port's
+        // 188-byte 14-player extension. The global block always follows the
+        // player records in the file.
+        let (player_count, global_offset) = match bytes.len() {
+            LEGACY_CFG_SIZE => (12, 12 * PLAYER_RECORD_SIZE),
+            CFG_SIZE => (MAX_PLAYERS, GLOBAL_OFFSET),
+            other => bail!(
+                "wurmiemania.cfg must be {LEGACY_CFG_SIZE} or {CFG_SIZE} bytes, got {other}"
+            ),
+        };
         let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 0, 0, 0, 1); MAX_PLAYERS];
-        for (index, player) in players.iter_mut().enumerate() {
+        for (index, player) in players.iter_mut().take(player_count).enumerate() {
             let start = index * PLAYER_RECORD_SIZE;
             *player = PlayerSetup::decode(&bytes[start..start + PLAYER_RECORD_SIZE]);
         }
-        let g = &bytes[GLOBAL_OFFSET..];
+        if player_count < MAX_PLAYERS {
+            // A legacy 12-player file has no records for slots 12/13; give
+            // them usable default keys instead of leaving VK 0.
+            let defaults = Self::default();
+            players[player_count..].copy_from_slice(&defaults.players[player_count..]);
+        }
+        let g = &bytes[global_offset..];
         Ok(Self {
             players,
             bonuses: g[0] != 0,
@@ -327,7 +355,8 @@ impl Settings {
             speech: g[14] != 0,
             music: g[15] != 0,
             stereo_swap: g[16] != 0,
-            padding: [g[17], g[18], g[19]],
+            volume: g[17].min(100),
+            padding: [g[18], g[19]],
         })
     }
 
@@ -355,7 +384,8 @@ impl Settings {
         g[14] = self.speech as u8;
         g[15] = self.music as u8;
         g[16] = self.stereo_swap as u8;
-        g[17..20].copy_from_slice(&self.padding);
+        g[17] = self.volume.min(100);
+        g[18..20].copy_from_slice(&self.padding);
         out
     }
 
@@ -403,6 +433,12 @@ impl Settings {
 
     pub fn to_speed(&self) -> u32 {
         SPEED_OPTIONS[self.to_speed_index.min(9) as usize]
+    }
+
+    /// Cycle the master volume through 0, 10, ... 100 percent.
+    pub fn cycle_volume(&mut self) {
+        let base = (self.volume / 10) * 10;
+        self.volume = if base >= 100 { 0 } else { base + 10 };
     }
 }
 
@@ -479,7 +515,10 @@ mod tests {
         assert_eq!(settings.constant_speed(), 50);
         assert_eq!(settings.from_speed(), 70);
         assert_eq!(settings.to_speed(), 50);
-        assert_eq!(settings.encode().to_vec(), std::fs::read(&path).unwrap());
+        // The shipped file is the legacy 164-byte 12-player format; loading
+        // it and re-encoding as the 14-player format must preserve every
+        // shared field.
+        assert_eq!(Settings::decode(&settings.encode()).unwrap(), settings);
     }
 
     #[test]
@@ -487,5 +526,22 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.active_count(), 2);
         assert_eq!(settings.active_team_count(), 1);
+    }
+
+    #[test]
+    fn volume_is_stored_in_the_first_padding_byte_and_cycles() {
+        let mut settings = Settings::default();
+        // The shipped cfg has 0x20 in g[17]; it decodes as 32 % without
+        // changing the 164-byte on-disk format.
+        assert_eq!(settings.volume, 0x20);
+        settings.cycle_volume();
+        assert_eq!(settings.volume, 40);
+        settings.cycle_volume();
+        assert_eq!(settings.volume, 50);
+
+        let encoded = settings.encode();
+        assert_eq!(encoded[GLOBAL_OFFSET + 17], 50);
+        let decoded = Settings::decode(&encoded).unwrap();
+        assert_eq!(decoded.volume, 50);
     }
 }

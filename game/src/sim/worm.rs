@@ -16,6 +16,8 @@ pub const MAX_MANA: f64 = 81.0;
 pub const MANA_FLOOR: f64 = 1.0;
 pub const TURN_RATE_DEG_PER_S: f64 = 400.0;
 pub const HEAD_PROBE_DISTANCE: f64 = 3.0;
+/// Five extra agents created by multiplier (8) / reproducer (13).
+pub const BRANCH_COUNT: usize = 5;
 
 /// Number of plan slots in the original `TCerv` object (`+0xfe0` / `+0x10e0`).
 pub const PLAN_MAX_ENTRIES: usize = 16;
@@ -198,6 +200,17 @@ pub struct Worm {
     /// Stopper: this worm is paused by another worm.
     pub paused_by: Option<usize>,
 
+    /// Multiplier/reproducer branch agents (`+0x200` in the original).
+    /// Each active branch is an independent trail-drawing head.
+    pub branch_active: [bool; BRANCH_COUNT],
+    pub branch_x: [f64; BRANCH_COUNT],
+    pub branch_y: [f64; BRANCH_COUNT],
+    pub branch_prev_x: [f64; BRANCH_COUNT],
+    pub branch_prev_y: [f64; BRANCH_COUNT],
+    pub branch_angle: [f64; BRANCH_COUNT],
+    /// `+0x2d0`: the fifth (anchor) branch has already been created once.
+    pub branch_used: bool,
+
     /// Last painted head cell (2x2 brush origin).
     pub cell_x: i32,
     pub cell_y: i32,
@@ -209,6 +222,10 @@ pub struct Worm {
     pub infernal_active: bool,
     pub thick_active: bool,
     pub pauser_active: bool,
+    /// Number of axes wrapped by the warper on the current frame (0..=2).
+    /// The caller plays one `teleport.mp3` per wrapped axis
+    /// (`00897ea8:2554,2566,2578,2590`).
+    pub warp_events: u8,
     pub fire_edge: bool,
     pub left_edge: bool,
     pub right_edge: bool,
@@ -259,6 +276,13 @@ impl Worm {
             anti_virus: false,
             thick: false,
             paused_by: None,
+            branch_active: [false; BRANCH_COUNT],
+            branch_x: [0.0; BRANCH_COUNT],
+            branch_y: [0.0; BRANCH_COUNT],
+            branch_prev_x: [0.0; BRANCH_COUNT],
+            branch_prev_y: [0.0; BRANCH_COUNT],
+            branch_angle: [0.0; BRANCH_COUNT],
+            branch_used: false,
             cell_x: 0,
             cell_y: 0,
             job_cooldown: 0.0,
@@ -268,6 +292,7 @@ impl Worm {
             infernal_active: false,
             thick_active: false,
             pauser_active: false,
+            warp_events: 0,
             fire_edge: false,
             left_edge: false,
             right_edge: false,
@@ -295,6 +320,9 @@ impl Worm {
         self.paused_by = None;
         self.speed_multiplier = 1.0;
         self.speed_bonus_active = false;
+        self.warp_events = 0;
+        self.branch_active = [false; BRANCH_COUNT];
+        self.branch_used = false;
         self.ai = CpuAi::default();
         self.cell_x = x.round_ties_even() as i32;
         self.cell_y = y.round_ties_even() as i32;
@@ -337,16 +365,82 @@ impl Worm {
         self.job == Job::Traveller && self.fire && self.mana > MANA_FLOOR
     }
 
+    pub fn any_branch_active(&self) -> bool {
+        self.branch_active.iter().any(|&active| active)
+    }
+
+    /// Create the multiplier/reproducer agents from `(x, y, angle)` seeds.
+    ///
+    /// The original stores the seeds verbatim: no clamping and no angle
+    /// reflection. Branch 4 (the anchor) is created only on the first
+    /// activation of the round (`+0x2d0`); later activations create four.
+    pub fn spawn_branches(&mut self, seeds: [(f64, f64, f64); BRANCH_COUNT]) {
+        let count = if self.branch_used { 4 } else { BRANCH_COUNT };
+        for (i, (x, y, angle)) in seeds.into_iter().enumerate().take(count) {
+            self.branch_active[i] = true;
+            self.branch_x[i] = x;
+            self.branch_y[i] = y;
+            self.branch_prev_x[i] = x;
+            self.branch_prev_y[i] = y;
+            self.branch_angle[i] = angle.rem_euclid(360.0);
+        }
+        self.branch_used = true;
+    }
+
+    /// Kill the worm, or promote its first active branch into the head.
+    ///
+    /// Returns `true` when the worm actually died; `false` when a branch took
+    /// over (`FUN_0089e114`).
+    pub fn kill_or_promote(&mut self) -> bool {
+        if matches!(self.job, Job::Multiplier | Job::Reproducer) {
+            if let Some(i) = self.branch_active.iter().position(|&active| active) {
+                self.x = self.branch_x[i];
+                self.y = self.branch_y[i];
+                self.prev_x = self.x;
+                self.prev_y = self.y;
+                self.heading = self.branch_angle[i];
+                self.cell_x = self.x.round_ties_even() as i32;
+                self.cell_y = self.y.round_ties_even() as i32;
+                self.branch_active[i] = false;
+                return false;
+            }
+        }
+        self.die();
+        true
+    }
+
+    /// Deactivate every branch that a projectile/effect touched. Returns
+    /// `true` when at least one branch was cut.
+    ///
+    /// The original loops all five branch entries (`00897ea8:2038-2105` for
+    /// infernal, `008b42cc:1046-1079` for rockets/atomic) and calls
+    /// `FUN_0089e340` for each one inside the radius; it does not stop after
+    /// the first hit.
+    pub fn cut_branch_near(&mut self, x: f64, y: f64, radius: f64) -> bool {
+        let r2 = radius * radius;
+        let mut cut = false;
+        for i in 0..BRANCH_COUNT {
+            if !self.branch_active[i] {
+                continue;
+            }
+            let dx = self.branch_x[i] - x;
+            let dy = self.branch_y[i] - y;
+            if dx * dx + dy * dy < r2 {
+                self.branch_active[i] = false;
+                cut = true;
+            }
+        }
+        cut
+    }
+
     /// Advance the worm by `dt_raw` seconds. Returns `true` if it died.
     pub fn update(&mut self, grid: &mut Grid, dt_raw: f64) -> bool {
         if !self.active || !self.alive {
             return false;
         }
-        if self.paused_by.is_some() {
-            return false;
-        }
 
         let dt = dt_raw.min(0.1);
+        self.warp_events = 0;
         self.prev_x = self.x;
         self.prev_y = self.y;
 
@@ -357,10 +451,22 @@ impl Worm {
         }
         speed *= self.speed_multiplier;
 
-        if self.left {
+        // Stopper/pauser: `00897ea8:2319-2332` zeroes speed and both turn
+        // flags but still runs bounds, probes and the trail paint.
+        let paused = self.paused_by.is_some();
+        let (left, right) = if paused {
+            (false, false)
+        } else {
+            (self.left, self.right)
+        };
+        if paused {
+            speed = 0.0;
+        }
+
+        if left {
             self.heading -= TURN_RATE_DEG_PER_S * dt;
         }
-        if self.right {
+        if right {
             self.heading += TURN_RATE_DEG_PER_S * dt;
         }
         if self.heading < 0.0 {
@@ -374,80 +480,200 @@ impl Worm {
         self.x = self.prev_x + dt * speed * a.cos();
         self.y = self.prev_y + dt * speed * a.sin();
 
+        // --- branch movement (`+0x208/+0x230`, §7.2) ----------------------
+        for i in 0..BRANCH_COUNT {
+            if !self.branch_active[i] {
+                continue;
+            }
+            if left {
+                self.branch_angle[i] -= TURN_RATE_DEG_PER_S * dt;
+            }
+            if right {
+                self.branch_angle[i] += TURN_RATE_DEG_PER_S * dt;
+            }
+            if self.branch_angle[i] < 0.0 {
+                self.branch_angle[i] += 360.0;
+            }
+            if self.branch_angle[i] > 360.0 {
+                self.branch_angle[i] -= 360.0;
+            }
+            let ba = self.branch_angle[i].to_radians();
+            self.branch_x[i] = self.branch_prev_x[i] + dt * speed * ba.cos();
+            self.branch_y[i] = self.branch_prev_y[i] + dt * speed * ba.sin();
+        }
+
         // --- bounds (valid cells 1..606 / 1..406) -------------------------
         let rx = self.x.round_ties_even() as i32;
         let ry = self.y.round_ties_even() as i32;
         let out = !(1..=606).contains(&rx) || !(1..=406).contains(&ry);
-        if out {
-            if self.job == Job::Warper && self.fire && self.mana > MANA_FLOOR {
-                // The original intentionally places the worm just outside the
-                // border for one frame; it must move back in while fire is held.
-                if rx < 2 {
-                    self.x = 612.0;
-                    self.prev_x = 612.0;
-                }
-                if rx >= 606 {
-                    self.x = 2.0;
-                    self.prev_x = 2.0;
-                }
-                if ry < 2 {
-                    self.y = 405.0;
-                    self.prev_y = 405.0;
-                }
-                if ry >= 406 {
-                    self.y = 2.0;
-                    self.prev_y = 2.0;
-                }
+        let warping = self.job == Job::Warper && self.fire && self.mana > MANA_FLOOR;
+        let mut skip_head = false;
+        if out && !warping {
+            // A multiplier/reproducer branch may take over the head.
+            let died = self.kill_or_promote();
+            if died {
+                self.update_branches(grid);
+                return true;
+            }
+            skip_head = true;
+        }
+
+        // `00897ea8:2549-2594`: while the warper holds fire with mana, the
+        // edge wrap checks run **every** frame, even while still in bounds.
+        // The destinations are inside the opposite edge (605/405), never
+        // outside the map: x<2 -> 605, x>=606 -> 2, y<2 -> 405, y>=406 -> 2.
+        if warping {
+            let mut wraps = 0u8;
+            if rx < 2 {
+                self.x = 605.0;
+                self.prev_x = 605.0;
+                wraps += 1;
+            } else if rx >= 606 {
+                self.x = 2.0;
+                self.prev_x = 2.0;
+                wraps += 1;
+            }
+            if ry < 2 {
+                self.y = 405.0;
+                self.prev_y = 405.0;
+                wraps += 1;
+            } else if ry >= 406 {
+                self.y = 2.0;
+                self.prev_y = 2.0;
+                wraps += 1;
+            }
+            if wraps > 0 {
+                self.warp_events = wraps;
                 self.cell_x = self.x.round_ties_even() as i32;
                 self.cell_y = self.y.round_ties_even() as i32;
-                return false;
             }
-            self.die();
-            return true;
         }
 
         // --- five head probes ---------------------------------------------
         let ghost = self.has_traveller_ghost();
-        let probes = [
-            (
-                self.x - 1.0 + HEAD_PROBE_DISTANCE * a.cos(),
-                self.y - 1.0 + HEAD_PROBE_DISTANCE * a.sin(),
-            ),
-            (self.x, self.y),
-            (self.x - 1.0, self.y),
-            (self.x, self.y - 1.0),
-            (self.x - 1.0, self.y - 1.0),
-        ];
-        for (px, py) in probes {
-            let cx = (px.round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
-            let cy = (py.round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
-            let cell = grid.get(cx, cy);
-            if cell == EMPTY {
-                continue;
+        if !skip_head {
+            let probes = [
+                (
+                    self.x - 1.0 + HEAD_PROBE_DISTANCE * a.cos(),
+                    self.y - 1.0 + HEAD_PROBE_DISTANCE * a.sin(),
+                ),
+                (self.x, self.y),
+                (self.x - 1.0, self.y),
+                (self.x, self.y - 1.0),
+                (self.x - 1.0, self.y - 1.0),
+            ];
+            for (probe_index, (px, py)) in probes.into_iter().enumerate() {
+                let cx = (px.round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
+                let cy = (py.round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
+                let cell = grid.get(cx, cy);
+                // Probe 1 is the only self-trail check. Probes 2-5 ignore the
+                // worm's own colour but die on every other occupied cell.
+                let lethal = if probe_index == 0 {
+                    cell == self.index as u8
+                } else {
+                    cell != EMPTY && cell != self.index as u8
+                };
+                if !lethal || ghost {
+                    continue;
+                }
+                let died = self.kill_or_promote();
+                if died {
+                    self.update_branches(grid);
+                    return true;
+                }
+                skip_head = true;
+                break;
             }
-            // Ignore the 2x2 brush we painted last frame; otherwise a worm
-            // standing still would kill itself. Older cells of its own trail
-            // are still lethal (turning back into yourself).
-            if cell == self.index as u8 && self.in_own_head_brush(cx, cy) {
-                continue;
-            }
-            if ghost {
-                continue;
-            }
-            self.die();
-            return true;
         }
 
         // --- sweep the 2x2 brush from prev to head -------------------------
-        self.paint_trail(grid);
-        self.prev_x = self.x;
-        self.prev_y = self.y;
+        if !skip_head {
+            self.paint_trail(grid);
+            self.prev_x = self.x;
+            self.prev_y = self.y;
+        }
+
+        self.update_branches(grid);
         false
     }
 
-    #[inline]
-    fn in_own_head_brush(&self, cx: i32, cy: i32) -> bool {
-        (cx == self.cell_x || cx == self.cell_x - 1) && (cy == self.cell_y || cy == self.cell_y - 1)
+    /// Bounds test, five collision probes and the 2x2 trail sweep for every
+    /// active branch (`+0x200`, §7.6). The trail is painted even when a probe
+    /// just deactivated the branch, exactly as the original does.
+    fn update_branches(&mut self, grid: &mut Grid) {
+        let ghost = self.has_traveller_ghost();
+        for i in 0..BRANCH_COUNT {
+            if !self.branch_active[i] {
+                continue;
+            }
+            let bx = self.branch_x[i];
+            let by = self.branch_y[i];
+            let rx = bx.round_ties_even() as i32;
+            let ry = by.round_ties_even() as i32;
+            let out = !(1..=606).contains(&rx) || !(1..=406).contains(&ry);
+            // `00897ea8:3258-3301`: an out-of-bounds branch is deactivated
+            // unless the warper is active. The warper does not wrap branches;
+            // the branch simply survives and its probe cells are clamped.
+            let warping = self.job == Job::Warper && self.fire && self.mana > MANA_FLOOR;
+            if out && !warping {
+                // Out-of-bounds branches are deactivated and skip their paint.
+                self.branch_active[i] = false;
+                continue;
+            }
+
+            if self.branch_active[i] {
+                let ba = self.branch_angle[i].to_radians();
+                let probes = [
+                    (
+                        bx - 1.0 + HEAD_PROBE_DISTANCE * ba.cos(),
+                        by - 1.0 + HEAD_PROBE_DISTANCE * ba.sin(),
+                    ),
+                    (bx, by),
+                    (bx - 1.0, by),
+                    (bx, by - 1.0),
+                    (bx - 1.0, by - 1.0),
+                ];
+                for (probe_index, (px, py)) in probes.into_iter().enumerate() {
+                    let cx = (px.round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
+                    let cy = (py.round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
+                    let cell = grid.get(cx, cy);
+                    let lethal = if probe_index == 0 {
+                        // Own trail at the +3 px look-ahead point kills.
+                        cell == self.index as u8
+                    } else {
+                        // The 2x2 cell itself ignores the parent's colour; any
+                        // other trail or xonix wall kills.
+                        cell != EMPTY && cell != self.index as u8
+                    };
+                    if lethal && !ghost {
+                        self.branch_active[i] = false;
+                        break;
+                    }
+                }
+            }
+
+            // Paint regardless of a probe deactivation (but not an
+            // out-of-bounds deactivation, which `continue`s above).
+            let dx = bx - self.branch_prev_x[i];
+            let dy = by - self.branch_prev_y[i];
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= 1.0 {
+                paint_brush_at(grid, bx, by, self.index as u8);
+            } else {
+                let n = (dist * 2.0).round_ties_even() as i32 + 1;
+                for k in 0..n {
+                    let t = k as f64 / (2.0 * dist);
+                    paint_brush_at(
+                        grid,
+                        self.branch_prev_x[i] + dx * t,
+                        self.branch_prev_y[i] + dy * t,
+                        self.index as u8,
+                    );
+                }
+            }
+            self.branch_prev_x[i] = bx;
+            self.branch_prev_y[i] = by;
+        }
     }
 
     fn paint_trail(&mut self, grid: &mut Grid) {
@@ -468,23 +694,16 @@ impl Worm {
     }
 
     fn paint_brush(&mut self, grid: &mut Grid, px: f64, py: f64) {
-        let x0 = (px.round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
-        let y0 = (py.round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
-        let x1 = ((px - 1.0).round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
-        let y1 = ((py - 1.0).round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
-        let value = self.index as u8;
-        grid.set(x0, y0, value);
-        grid.set(x0, y1, value);
-        grid.set(x1, y0, value);
-        grid.set(x1, y1, value);
-        self.cell_x = x0;
-        self.cell_y = y0;
+        let x0 = paint_brush_at(grid, px, py, self.index as u8);
+        self.cell_x = x0.0;
+        self.cell_y = x0.1;
     }
 
     pub fn die(&mut self) {
         self.active = false;
         self.alive = false;
         self.paused_by = None;
+        self.branch_active = [false; BRANCH_COUNT];
     }
 
     pub fn head_pixel(&self) -> (i32, i32) {
@@ -513,8 +732,21 @@ impl Worm {
     }
 }
 
+/// Paint the 2x2 brush at `(px, py)` for `value`; returns the primary cell.
+fn paint_brush_at(grid: &mut Grid, px: f64, py: f64, value: u8) -> (i32, i32) {
+    let x0 = (px.round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
+    let y0 = (py.round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
+    let x1 = ((px - 1.0).round_ties_even() as i32).clamp(0, GRID_W as i32 - 1);
+    let y1 = ((py - 1.0).round_ties_even() as i32).clamp(0, GRID_H as i32 - 1);
+    grid.set(x0, y0, value);
+    grid.set(x0, y1, value);
+    grid.set(x1, y0, value);
+    grid.set(x1, y1, value);
+    (x0, y0)
+}
+
 pub fn player_color(index: usize) -> u32 {
-    crate::sim::grid::WORM_COLORS[index.min(12)]
+    crate::sim::grid::WORM_COLORS[index.min(crate::sim::MAX_PLAYERS - 1)]
 }
 
 #[cfg(test)]
@@ -572,7 +804,183 @@ mod tests {
         w.spawn(&mut grid, 604.0, 100.0, 0.0);
         w.fire = true;
         w.update(&mut grid, 0.1);
-        assert!(w.x == 2.0 || w.x == 612.0);
+        // 604 + 5 = 609 -> `round(x) >= 606` -> x = 2.0.
+        assert_eq!(w.x, 2.0);
+        assert_eq!(w.prev_x, 2.0);
+        assert_eq!(w.warp_events, 1);
+        assert!(w.alive);
+    }
+
+    #[test]
+    fn warper_wraps_left_edge_into_bounds_and_keeps_moving() {
+        let mut w = worm(4);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 1.2, 100.0, 180.0);
+        w.fire = true;
+        w.update(&mut grid, 0.01);
+        // 1.2 - 0.5 = 0.7 -> `round(x) < 2` -> x = 605, still heading left.
+        assert_eq!(w.x, 605.0);
+        assert_eq!(w.prev_x, 605.0);
+        assert_eq!(w.warp_events, 1);
+        assert!(w.alive);
+
+        // The next frame must move inward from 605, not wrap again.
+        w.update(&mut grid, 0.01);
+        assert!(w.x < 605.0, "warper did not re-enter the field: {}", w.x);
+        assert_eq!(w.warp_events, 0);
+        assert!(w.alive);
+    }
+
+    #[test]
+    fn warper_wraps_both_axes_and_plays_one_event_per_axis() {
+        let mut w = worm(4);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 606.0, 406.0, 0.0);
+        w.fire = true;
+        w.update(&mut grid, 0.01);
+        assert_eq!(w.x, 2.0);
+        assert_eq!(w.y, 2.0);
+        assert_eq!(w.warp_events, 2);
+        assert!(w.alive);
+    }
+
+    #[test]
+    fn warper_without_fire_still_dies_at_the_edge() {
+        let mut w = worm(4);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 606.0, 100.0, 0.0);
+        w.fire = false;
+        w.update(&mut grid, 0.1);
+        assert!(!w.alive);
+        assert_eq!(w.warp_events, 0);
+    }
+
+    #[test]
+    fn warper_lets_out_of_bounds_branches_survive_but_does_not_wrap_them() {
+        let mut w = worm(4);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 300.0, 200.0, 0.0);
+        w.fire = true;
+        w.branch_active[0] = true;
+        w.branch_x[0] = 606.0;
+        w.branch_y[0] = 200.0;
+        w.branch_prev_x[0] = 606.0;
+        w.branch_prev_y[0] = 200.0;
+        w.branch_angle[0] = 0.0;
+        w.update(&mut grid, 0.1);
+        assert!(w.branch_active[0], "warper branch was deactivated");
+        // The branch keeps its out-of-bounds position; it is not wrapped.
+        assert!(w.branch_x[0] > 606.0, "branch was wrapped");
+    }
+
+    #[test]
+    fn branches_move_and_paint_their_own_trail() {
+        let mut w = worm(8);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        let start = w.x;
+        w.spawn_branches([
+            (80.0, 200.0, 0.0),
+            (80.0, 220.0, 90.0),
+            (80.0, 240.0, 180.0),
+            (80.0, 260.0, 270.0),
+            (w.anchor_x, w.anchor_y, w.anchor_angle),
+        ]);
+        assert!(w.any_branch_active());
+        w.update(&mut grid, 0.05);
+        assert!(w.x > start);
+        assert!(w.branch_x[0] > 80.0);
+        assert!(w.branch_y[1] > 220.0);
+        assert!(w.alive);
+        // The branch trail is painted with the worm's index. The 2x2 brush is
+        // anchored around the branch position, so accept any of its four cells.
+        let bx = w.branch_x[0].round_ties_even() as i32;
+        let by = w.branch_y[0].round_ties_even() as i32;
+        let painted = [(bx, by), (bx - 1, by), (bx, by - 1), (bx - 1, by - 1)]
+            .iter()
+            .any(|&(x, y)| grid.get(x, y) == 0);
+        assert!(painted);
+    }
+
+    #[test]
+    fn branches_keep_exact_spawn_positions_and_out_of_bounds_die() {
+        let mut w = worm(13);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 16.0, 17.0, 0.0);
+        w.spawn_branches([
+            (16.0, -8.0, 270.0),
+            (16.0, 42.0, 90.0),
+            (16.0, 67.0, 90.0),
+            (16.0, 92.0, 90.0),
+            (w.anchor_x, w.anchor_y, w.anchor_angle),
+        ]);
+        // No clamping: the stored seed is exactly -8.
+        assert_eq!(w.branch_y[0], -8.0);
+        w.update(&mut grid, 0.05);
+        // Out-of-bounds branches are deactivated; no reflection workaround.
+        assert!(!w.branch_active[0], "out-of-bounds branch survived");
+    }
+
+    #[test]
+    fn anchor_branch_is_created_only_once_per_round() {
+        let mut w = worm(8);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        let seeds = [
+            (90.0, 100.0, 60.0),
+            (90.0, 100.0, 300.0),
+            (90.0, 100.0, 120.0),
+            (90.0, 100.0, 240.0),
+            (w.anchor_x, w.anchor_y, w.anchor_angle),
+        ];
+        w.spawn_branches(seeds);
+        assert!(w.branch_active[4]);
+        w.branch_active = [false; BRANCH_COUNT];
+        w.spawn_branches(seeds);
+        assert!(w.branch_active[0]);
+        assert!(!w.branch_active[4], "anchor branch was recreated");
+    }
+
+    #[test]
+    fn head_death_promotes_the_first_active_branch() {
+        let mut w = worm(13);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        w.spawn_branches([
+            (300.0, 300.0, 45.0),
+            (310.0, 310.0, 90.0),
+            (320.0, 320.0, 135.0),
+            (330.0, 330.0, 180.0),
+            (340.0, 340.0, 225.0),
+        ]);
+        assert!(!w.kill_or_promote());
+        assert!(w.alive);
+        assert_eq!(w.x, 300.0);
+        assert_eq!(w.y, 300.0);
+        assert_eq!(w.heading, 45.0);
+        assert!(!w.branch_active[0]);
+        assert!(w.branch_active[1]);
+    }
+
+    #[test]
+    fn cut_branch_near_removes_every_branch_in_radius() {
+        // `00897ea8:2038-2105` / `008b42cc:1046-1079`: every branch point in
+        // the radius is deactivated, not only the first one.
+        let mut w = worm(13);
+        let mut grid = Grid::new();
+        w.spawn(&mut grid, 100.0, 100.0, 0.0);
+        w.spawn_branches([
+            (200.0, 200.0, 0.0),
+            (202.0, 200.0, 0.0),
+            (204.0, 200.0, 0.0),
+            (500.0, 300.0, 0.0),
+            (w.anchor_x, w.anchor_y, w.anchor_angle),
+        ]);
+        assert!(w.cut_branch_near(201.0, 201.0, 6.0));
+        assert!(!w.branch_active[0]);
+        assert!(!w.branch_active[1]);
+        assert!(!w.branch_active[2]);
+        assert!(w.branch_active[3], "far branch must survive");
     }
 
     #[test]

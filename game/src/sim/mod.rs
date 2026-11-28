@@ -19,9 +19,9 @@ use crate::sim::grid::{Grid, WORM_COLORS};
 use crate::sim::jobs::JobEvent;
 use crate::sim::rng::DelphiRng;
 use crate::sim::settings::{PlayerKind, Settings};
-use crate::sim::worm::Worm;
+use crate::sim::worm::{Worm, MAX_MANA};
 
-pub const MAX_PLAYERS: usize = 12;
+pub use crate::sim::settings::MAX_PLAYERS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchMode {
@@ -34,7 +34,10 @@ pub enum Phase {
     MainMenu,
     Setup,
     About,
-    /// Countdown 3, 2, 1, GO. `index` 0..3, timer counts down.
+    /// State 2: 0.5 s `get_ready` pause before "3".
+    GetReady,
+    /// Countdown 3, 2, 1, GO. `index` 0..3, plus index 4 for the 0.5 s
+    /// hold after "go".
     Countdown { index: u8 },
     Playing,
     /// Intermediate result, waiting for human fire keys.
@@ -63,7 +66,7 @@ impl Phase {
     }
 
     pub fn is_countdown(self) -> bool {
-        matches!(self, Phase::Countdown { .. })
+        matches!(self, Phase::GetReady | Phase::Countdown { .. })
     }
 }
 
@@ -136,6 +139,18 @@ pub struct Game {
     /// 0..1 for the original “Positions: Surprise” countdown.
     pub worms_visible: bool,
     pub ai_enabled: bool,
+    /// Global 0.3 s debounce timestamps for the erektor / infernal / thick
+    /// activation sounds (`008af568`, shared across all players).
+    pub job_sound_debounce: [f64; 3],
+
+    /// `FUN_008bf610`: per-round background grid parameters.
+    pub grid_spacing_x: i32,
+    pub grid_spacing_y: i32,
+    pub grid_speed_x: f64,
+    pub grid_speed_y: f64,
+    pub grid_dir_x: f64,
+    pub grid_dir_y: f64,
+    pub grid_color: [u8; 3],
 }
 
 impl Game {
@@ -174,6 +189,14 @@ impl Game {
             logs: Vec::new(),
             worms_visible: true,
             ai_enabled: true,
+            job_sound_debounce: [f64::NEG_INFINITY; 3],
+            grid_spacing_x: 100,
+            grid_spacing_y: 70,
+            grid_speed_x: 35.0,
+            grid_speed_y: 35.0,
+            grid_dir_x: 1.0,
+            grid_dir_y: 1.0,
+            grid_color: [55, 56, 26],
         }
     }
 
@@ -230,6 +253,7 @@ impl Game {
     pub fn start_round(&mut self) {
         self.game_number += 1;
         self.game_time = 0.0;
+        self.job_sound_debounce = [f64::NEG_INFINITY; 3];
         self.grid.clear();
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
@@ -240,6 +264,21 @@ impl Game {
         self.bonus
             .set_team_mode(matches!(self.mode, MatchMode::TeamDeathmatch));
         self.pending_sounds.clear();
+
+        // `FUN_008bf610`: randomise the background grid every round.
+        // Colour channels are each `random(0x40)` (0..63), which is why the
+        // reference line colour is the dark olive #37381A.
+        self.grid_color = [
+            self.rng.range(0x40) as u8,
+            self.rng.range(0x40) as u8,
+            self.rng.range(0x40) as u8,
+        ];
+        self.grid_speed_y = (self.rng.range(0xA0) + 5) as f64;
+        self.grid_speed_x = (self.rng.range(0x78) + 5) as f64;
+        self.grid_spacing_x = (self.rng.range(100) + 20) as i32;
+        self.grid_spacing_y = (self.rng.range(0x50) + 20) as i32;
+        self.grid_dir_y = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
+        self.grid_dir_x = if self.rng.range(2) == 0 { -1.0 } else { 1.0 };
 
         // Resolve random jobs and reset all worms.
         for i in 0..MAX_PLAYERS {
@@ -265,8 +304,8 @@ impl Game {
                 w.speed = self.speed;
             }
         }
-        self.phase = Phase::Countdown { index: 0 };
-        self.phase_timer = 0.6;
+        self.phase = Phase::GetReady;
+        self.phase_timer = 0.5;
         self.worms_visible = self.settings.show_positions;
     }
 
@@ -300,28 +339,29 @@ impl Game {
                     (304.0 + 243.2 * a.to_radians().cos(), 204.0 + 163.2 * a.to_radians().sin(), 0.0)
                 }
                 3 => {
-                    // Proportional spacing. The original n=2/n=3 special
-                    // cases place worms at the centre/right edge; clamping to
-                    // the playable area is required because x=608 is outside
-                    // the 0..607 grid.
+                    // `0089d998:93-172`. Note the transpose: x uses
+                    // `slot % rows` and divides by `rows+1`, y uses
+                    // `slot / rows` and divides by `cols+1`.
                     if n == 3 {
                         (((slot + 1) as f64) * 608.0 / 4.0, 204.0, 0.0)
                     } else if n == 2 {
                         (((slot + 1) as f64) * 608.0 / 3.0, 204.0, 0.0)
                     } else {
                         let cols = (n as f64).sqrt().round().max(1.0) as usize;
-                        let cols = if n != cols * cols { cols + 1 } else { cols };
-                        let rows = (n as f64).sqrt().round().max(1.0) as usize;
+                        let mut rows = (n as f64 / cols as f64).round().max(1.0) as usize;
+                        if n != cols * cols {
+                            rows += 1;
+                        }
                         (
-                            (((slot % cols) + 1) as f64) * 608.0 / (cols + 1) as f64,
-                            (((slot / cols) + 1) as f64) * 408.0 / (rows + 1) as f64,
+                            (((slot % rows) + 1) as f64) * 608.0 / (rows + 1) as f64,
+                            (((slot / rows) + 1) as f64) * 408.0 / (cols + 1) as f64,
                             0.0,
                         )
                     }
                 }
                 5 => (
                     16.0,
-                    (slot as f64 + 0.5) * 408.0 / n as f64,
+                    ((slot + 1) as f64) * 408.0 / (n + 1) as f64,
                     0.0,
                 ),
                 _ => {
@@ -342,7 +382,7 @@ impl Game {
                 }
             };
             if mode <= 2 {
-                heading = (y - 204.0).atan2(x - 288.0).to_degrees();
+                heading = (y - 204.0).atan2(x - 304.0).to_degrees();
                 if mode == 1 {
                     heading += 180.0;
                 } else if mode == 2 {
@@ -368,12 +408,27 @@ impl Game {
         self.phase_timer -= dt;
 
         match self.phase {
-            Phase::Countdown { index } => {
+            Phase::GetReady => {
+                // `008a60e0:991-1027`: worms are ticked, but input is only
+                // applied in state 1. After 0.5 s the "3" state starts.
+                self.tick_countdown_worms(dt);
                 if self.phase_timer <= 0.0 {
-                    if index >= 3 {
+                    self.phase = Phase::Countdown { index: 0 };
+                    self.phase_timer = 0.6;
+                }
+            }
+            Phase::Countdown { index } => {
+                self.tick_countdown_worms(dt);
+                if self.phase_timer <= 0.0 {
+                    if index >= 4 {
                         self.phase = Phase::Playing;
                         self.round_start_time = 0.0;
                         self.worms_visible = true;
+                    } else if index == 3 {
+                        // `008a60e0:3563-3574`: state 0xcc holds "go" for
+                        // another 0.5 s before gameplay begins.
+                        self.phase = Phase::Countdown { index: 4 };
+                        self.phase_timer = 0.5;
                     } else {
                         self.phase = Phase::Countdown { index: index + 1 };
                         self.phase_timer = 0.6;
@@ -403,6 +458,35 @@ impl Game {
             }
             Phase::MatchOver => {}
             _ => {}
+        }
+    }
+
+    /// `008a60e0` states 2 and 200..204 call the worm update without applying
+    /// player input. Worms therefore advance along their initial heading during
+    /// the countdown.
+    fn tick_countdown_worms(&mut self, dt: f64) {
+        let dt = if dt > 0.1 { 0.01 } else { dt };
+        let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
+        for i in 0..MAX_PLAYERS {
+            if !self.worms[i].active || !self.worms[i].alive {
+                continue;
+            }
+            let w = &mut self.worms[i];
+            w.left = false;
+            w.right = false;
+            w.fire = false;
+            w.speed = self.speed;
+            if w.update(&mut self.grid, dt) {
+                new_deaths.push((i, w.prev_x, w.prev_y));
+            }
+        }
+        for (index, x, y) in new_deaths {
+            if let Some(worm) = self.worms.get(index) {
+                self.entities.spawn_rip(index, x, y, worm.heading);
+            }
+            self.deaths.push((index, x, y, 0.0));
+            self.deaths_total += 1;
+            self.pending_sounds.push("death.mp3");
         }
     }
 
@@ -442,6 +526,10 @@ impl Game {
             })
             .collect();
 
+        // --- input pass ----------------------------------------------------
+        // Collect every worm's input before any worm moves, so the job
+        // switch (below) sees the same start-of-frame head and heading as the
+        // original (`00897ea8:339` runs before movement at `:2333-2358`).
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -470,8 +558,36 @@ impl Game {
                 w.fire = false;
             }
             w.speed = self.speed;
+        }
+
+        // --- job switch ----------------------------------------------------
+        // The original runs the job case before the movement/bounds/probe
+        // code. This matters for activation on the death frame, branch
+        // creation (branches move and are probed in the same update), the
+        // stopper/pauser flags, the thicker disc and the effect positions.
+        let job_events = jobs::update(self, dt);
+        self.handle_job_events(job_events);
+
+        // --- movement, bounds and collision -------------------------------
+        for i in 0..MAX_PLAYERS {
+            if !self.worms[i].active || !self.worms[i].alive {
+                continue;
+            }
+            let w = &mut self.worms[i];
             if w.update(&mut self.grid, dt) {
                 new_deaths.push((i, w.x, w.y));
+            }
+        }
+        // Warper: `00897ea8:2554,2566,2578,2590` plays `teleport.mp3` once for
+        // each axis that wrapped on this frame.
+        for i in 0..MAX_PLAYERS {
+            let wraps = self.worms[i].warp_events;
+            if wraps == 0 {
+                continue;
+            }
+            self.worms[i].warp_events = 0;
+            for _ in 0..wraps {
+                self.pending_sounds.push("teleport.mp3");
             }
         }
         for (index, x, y) in new_deaths {
@@ -484,8 +600,6 @@ impl Game {
         }
 
         self.update_effects(dt);
-        let job_events = jobs::update(self, dt);
-        self.handle_job_events(job_events);
 
         // Remove stopped-pause flags after the owning worm releases fire.
         let alive = self.alive_indices();
@@ -613,6 +727,18 @@ impl Game {
         };
 
         self.last_result = Some(result);
+        // `008a60e0:1430-1462` (state 6): restore `+4 = 1` and mana 81.0 for
+        // every configured player. This is why the twelve mana bars stay
+        // visible on the result screen and show who has not pressed fire.
+        for i in 0..MAX_PLAYERS {
+            if self.settings.players[i].kind.is_active() {
+                let w = &mut self.worms[i];
+                w.active = true;
+                w.alive = true;
+                w.mana = MAX_MANA;
+                w.paused_by = None;
+            }
+        }
         // CPU players are ready immediately; humans must press fire.
         for i in self.active_indices() {
             self.ready[i] = self.settings.players[i].kind.is_cpu();
@@ -679,6 +805,28 @@ mod tests {
     }
 
     #[test]
+    fn fourteen_players_start_inside_the_field() {
+        let mut settings = Settings::default();
+        for (index, player) in settings.players.iter_mut().enumerate() {
+            player.kind = PlayerKind::CpuIq0;
+            player.job = 6;
+            player.team = (index % 4 + 1) as u8;
+        }
+        settings.start_position = 5;
+        assert_eq!(settings.active_count(), MAX_PLAYERS);
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        assert_eq!(game.active_indices().len(), MAX_PLAYERS);
+        for worm in game.worms.iter().take(MAX_PLAYERS) {
+            assert!(worm.active && worm.alive);
+            assert!(worm.x >= 0.0 && worm.x < 608.0);
+            assert!(worm.y >= 0.0 && worm.y < 408.0);
+        }
+        assert!(game.worms[MAX_PLAYERS - 1].y < 408.0);
+        assert_eq!(game.bonus.slots.len(), MAX_PLAYERS);
+    }
+
+    #[test]
     fn team_match_awards_team_round_win() {
         let mut settings = Settings::default();
         settings.players[1].team = 2;
@@ -689,6 +837,33 @@ mod tests {
         game.finish_round();
         assert_eq!(game.team_scores[1], 1);
         assert!(matches!(game.phase, Phase::RoundOver));
+    }
+
+    #[test]
+    fn job_activation_precedes_movement_on_the_death_frame() {
+        // `00897ea8:339` (job switch) runs before movement/bounds at
+        // `:2333-2358`. A teleporter pressed while heading out of bounds must
+        // teleport first, not die on that frame.
+        let mut settings = Settings::default();
+        settings.players[0].kind = PlayerKind::Human;
+        settings.players[0].job = 15;
+        settings.players[0].key_fire = 40;
+        settings.players[0].key_left = 37;
+        settings.players[0].key_right = 39;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        game.ai_enabled = false;
+        game.worms[0].spawn(&mut game.grid, 606.0, 200.0, 0.0);
+        game.worms[0].job = crate::sim::settings::Job::Teleporter;
+        game.worms[0].mana = MAX_MANA;
+
+        let mut input = InputSnapshot::default();
+        input.keys[40] = true;
+        game.update(1.0 / 60.0, &input);
+
+        assert!(game.worms[0].alive, "teleporter died before its job ran");
+        assert!((30.0..=577.0).contains(&game.worms[0].x));
     }
 
     #[test]
@@ -703,12 +878,37 @@ mod tests {
     }
 
     #[test]
-    fn countdown_reaches_playing() {
-        let settings = Settings::default();
+    fn a_bonus_spawns_in_a_long_enough_normal_round() {
+        let mut settings = Settings::default();
+        // Two stationary humans on the race grid never collide, so the round
+        // lasts long enough for the real 30-33 s bonus cooldown.
+        settings.start_position = 5;
+        settings.bonuses = true;
         let mut game = Game::new(settings);
         game.start_match(MatchMode::Deathmatch);
         let input = InputSnapshot::default();
-        for _ in 0..160 {
+        for _ in 0..(45 * 60) {
+            game.update(1.0 / 60.0, &input);
+        }
+        let spawned = game.bonus.slots.iter().any(|slot| {
+            !matches!(
+                slot.phase,
+                crate::sim::bonus::BonusPhase::Waiting | crate::sim::bonus::BonusPhase::Cooldown
+            )
+        });
+        assert!(spawned, "no bonus slot left the cooldown phase");
+    }
+
+    #[test]
+    fn countdown_reaches_playing() {
+        let mut settings = Settings::default();
+        // Race spacing keeps the two countdown-driven worms apart; the
+        // default proportional spawn can collide before the countdown ends.
+        settings.start_position = 5;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let input = InputSnapshot::default();
+        for _ in 0..240 {
             game.update(1.0 / 60.0, &input);
         }
         assert_eq!(game.phase, Phase::Playing);
