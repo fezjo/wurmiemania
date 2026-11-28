@@ -17,15 +17,16 @@ const BACKGROUND: [u8; 4] = [0, 0, 0, 255];
 
 pub struct GameView {
     texture: Texture2D,
-    pixels: Vec<u8>,
+    /// RGBA pixels packed as native-endian words (byte order R,G,B,A).
+    pixels: Vec<u32>,
     pub elapsed: f64,
 }
 
 impl GameView {
     pub fn new() -> Self {
-        let pixels = vec![0u8; GRID_W * GRID_H * 4];
+        let pixels = vec![0u32; GRID_W * GRID_H];
         let image = macroquad::texture::Image {
-            bytes: pixels.clone(),
+            bytes: vec![0u8; GRID_W * GRID_H * 4],
             width: GRID_W as u16,
             height: GRID_H as u16,
         };
@@ -40,36 +41,39 @@ impl GameView {
 
     pub fn update(&mut self, game: &Game, dt: f64) {
         self.elapsed += dt;
-        self.pixels.fill(0);
-        for px in self.pixels.chunks_exact_mut(4) {
-            px.copy_from_slice(&BACKGROUND);
+
+        // One lookup table instead of a per-pixel branch + colour decode:
+        // cell value -> RGBA. Player cells are 0..MAX_PLAYERS-1; the port's
+        // xonix wall cell (15) is rendered white, like the original's slot 12.
+        let mut lut = [[255u8, 255, 255, 255]; 256];
+        lut[EMPTY as usize] = BACKGROUND;
+        for (cell, entry) in lut.iter_mut().enumerate().take(crate::sim::MAX_PLAYERS) {
+            let [r, g, b] = tcolor_rgb(game.worms[cell].color_t);
+            *entry = [r, g, b, 255];
         }
+        // Convert through u32 words: one load/store per pixel, which also
+        // keeps the unoptimised (opt-level 0) build cheap.
+        let lut32: [u32; 256] = std::array::from_fn(|i| u32::from_ne_bytes(lut[i]));
+        let words = &mut self.pixels[..];
+        let cells = game.grid.cells();
+        let n = words.len().min(cells.len());
+        let (words, cells) = (&mut words[..n], &cells[..n]);
+        // Plain indexed loop: no iterator adaptor calls at opt-level 0.
+        let mut i = 0;
+        while i < n {
+            words[i] = lut32[cells[i] as usize];
+            i += 1;
+        }
+        // Background lines only show through empty cells, so they are drawn
+        // after the trails (touching a few thousand pixels, not all of them).
         self.draw_background(game);
-
-        // Trails: one byte per pixel.
-        for y in 0..GRID_H {
-            for x in 0..GRID_W {
-                let cell = game.grid.cells()[y * GRID_W + x];
-                if cell == EMPTY {
-                    continue;
-                }
-                // Player cells are 0..MAX_PLAYERS-1; the port's xonix wall
-                // cell (15) is rendered white, like the original's slot 12.
-                let color = if (cell as usize) < crate::sim::MAX_PLAYERS {
-                    tcolor_rgb(game.worms[cell as usize].color_t)
-                } else {
-                    [255, 255, 255]
-                };
-                let index = (y * GRID_W + x) * 4;
-                self.pixels[index] = color[0];
-                self.pixels[index + 1] = color[1];
-                self.pixels[index + 2] = color[2];
-                self.pixels[index + 3] = 255;
-            }
-        }
-
+        // SAFETY: any initialised `[u32]` is valid as `[u8]` of 4x the length
+        // (alignment only relaxes), and the borrow lasts for this call.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(self.pixels.as_ptr().cast::<u8>(), self.pixels.len() * 4)
+        };
         self.texture
-            .update_from_bytes(GRID_W as u32, GRID_H as u32, &self.pixels);
+            .update_from_bytes(GRID_W as u32, GRID_H as u32, bytes);
     }
 
     fn draw_background(&mut self, game: &Game) {
@@ -78,8 +82,14 @@ impl GameView {
         if !game.settings.background_effect {
             return;
         }
-        let color = [game.grid_color[0], game.grid_color[1], game.grid_color[2], 255];
+        let color = u32::from_ne_bytes([
+            game.grid_color[0],
+            game.grid_color[1],
+            game.grid_color[2],
+            255,
+        ]);
         let t = self.elapsed;
+        let cells = game.grid.cells();
         let sx = game.grid_spacing_x.max(1) as f64;
         let sy = game.grid_spacing_y.max(1) as f64;
         let phase_x = (game.grid_dir_x * game.grid_speed_x * t).rem_euclid(sx);
@@ -91,17 +101,21 @@ impl GameView {
         while x < GRID_W as f64 {
             let xi = x as usize;
             for y in 0..GRID_H {
-                let i = (y * GRID_W + xi) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&color);
+                let i = y * GRID_W + xi;
+                if cells[i] == EMPTY {
+                    self.pixels[i] = color;
+                }
             }
             x += sx;
         }
         let mut y = phase_y;
         while y < GRID_H as f64 {
             let yi = y as usize;
+            let row = yi * GRID_W;
             for x in 0..GRID_W {
-                let i = (yi * GRID_W + x) * 4;
-                self.pixels[i..i + 4].copy_from_slice(&color);
+                if cells[row + x] == EMPTY {
+                    self.pixels[row + x] = color;
+                }
             }
             y += sy;
         }
