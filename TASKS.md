@@ -29,8 +29,8 @@
 ## Current user-reported fixes (2026-11-28)
 - [x] Move the start-position diagram lower, level with its popup.
 - [x] Shift the atomic-bomber blast cloud slightly right.
-- [ ] Match the original infernal visual (large fire column; see the job
-  preview). **Do this last.**
+- [x] Match the original infernal visual: GLScene fire manager ported
+  (`game/src/firefx.rs`). Awaiting a look in the running game.
 - [x] Remove the port-only worm head graphic at the user's request.
 - [x] Team popup: 14 teams, all rows inside the panel, top-aligned, plain
   numbers. User-confirmed.
@@ -42,7 +42,6 @@
 - [x] Per-keyboard popup lists merged-input players too.
 - [ ] Replace the composed menu marquee with the original 81-sprite marquee
   (optional parity item).
-- [!] Infernal visual still needs the GLScene-derived particle match.
 
 ## Deferred user feature requests
 

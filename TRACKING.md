@@ -48,9 +48,10 @@ The exceptions and the new reports below stay open.
   (`2` selects team 2). User-confirmed working.
 - [x] Per-keyboard popup now lists merged-input players too. User says the
   `P#` display works now.
-- [!] Infernal visual is not the original effect; the original is visible in the
-  job-preview image (`infernal.png`): a large vertical fire/particle column at
-  the head, not two small side dots. **Do this last.**
+- [x] Infernal visual: ported `TGLFireFXManager` from the decompilation
+  (`game/src/firefx.rs`: 48 particles, 9x time, additive fans, clouds follow
+  the flame and burn out after release). Checked against `infernal.png` with a
+  software raster; **still needs a look in the running game.**
 - [x] Worm head graphic **removed** at the user's request. The trail is now
   the only worm body marker.
 - [x] Team popup supports 14 teams, keeps every row inside the panel, starts
@@ -193,7 +194,7 @@ Latest user reports (2026-11-27, continuation):
     164-byte format is unchanged. Effects and music both use the same level.
   - The row was moved to the space right of `Background Effect` and above
     `Music` (`x=300, y=430`), left of the original `LEFT RIGHT` glyphs.
-- [?] **Speech toggle hit box fixed; awaiting audible confirmation.**
+- [x] **Speech toggle hit box fixed.** User-confirmed.
   - The draw layout has `speech` at x=170 and its ON/OFF value at x=256, but
     the old hit box was only `(256,455)` — clicking the visible word did
     nothing. The audio hit boxes now cover the label **and** value for
@@ -207,7 +208,8 @@ Latest user reports (2026-11-27, continuation):
   - Verified live: 14-player deathmatch and 4-team match both start, 14 mana
     bars appear, and the team score row renders.
 
-- [?] **Escape confirmation implemented; awaiting confirmation.**
+- [x] **Escape confirmation.** User-confirmed. The pause no longer times out
+  (it used to auto-resume after 3 s).
   - First Escape in a match pauses and shows “PRESS ESC AGAIN TO ABORT THE
     MATCH / ANY OTHER KEY OR CLICK CONTINUES”. A second Escape aborts to the
     main menu; any other key/click cancels. The original aborts immediately;
@@ -297,7 +299,7 @@ Latest user reports (2026-11-27, continuation):
   Virus Infester, Virus Controller, Multiplier, Reproducer, Thicker, Erector,
   Random. Implemented in `Job::MENU_ORDER`; job ids/cfg encoding unchanged.
   This is a deliberate deviation from the original order.
-- [?] **Per-keyboard input implemented (needs a live two-keyboard test).**
+- [x] **Per-keyboard input.** User-confirmed on real keyboards.
   Each USB keyboard is a separate input device, with a Setup
   `Keyboards: SINGLE/MULTI` toggle, a colour-coded hover list, and key
   rebinding that records the keyboard and marks the player's key column with
@@ -337,8 +339,7 @@ Latest user corrections (2026-11-27):
   implemented, awaiting confirmation.
 - [?] Bonus icons are still not drawn correctly even after the opacity and
   blink-phase fixes. Needs a live original/port comparison.
-- [?] The rocket must not kill its owner. The impact loop excludes the rocket
-  owner; implemented, awaiting confirmation.
+- [x] The rocket does not kill its owner. User-confirmed.
 - [x] Warper. Re-read from `00897ea8:2538-2594`: wrap checks now run every
   warper frame and use `605/2` and `405/2`. The user reports it seems to work.
   Repeller still needs a live confirmation.
@@ -432,13 +433,13 @@ Comparison sources:
 
 ### UI / setup
 
-- [?] **Hover zoom still grows from the top-left and is still too fast.**
+- [x] **Hover zoom.** User-confirmed good (the notes below are the history).
   - User report: `hit_the_fire_button` is still fast/top-left, and menu items
     still use a sine bob instead of just enlarging.
   - The previous `label_scaled_from_centre` / `hover_pulse` changes are not
     accepted. Re-read `FUN_0089f130` and reproduce its per-item grow/shrink
     exactly, including the result-screen `main_menu` / `exit_program`.
-- [?] **All buttons must show hover, including result-screen buttons.**
+- [x] **All buttons show hover, including result-screen buttons.** User-confirmed.
   - Especially `hit_the_fire_button`, `main_menu`, `exit_program`.
 - [?] **Round-over “Main menu” and “Exit program” both did the same thing.**
   - Previously patched by splitting the hit rectangles; not user-verified.
@@ -598,7 +599,9 @@ Comparison sources:
     cut the touched branch instead of always killing the whole worm.
   - Still missing: exact five non-branch body segments for rockets/fireballs;
     the original only has branches, so this is now equivalent in practice.
-- [?] **One reproducer branch dies immediately after spawning.**
+- [x] **Reproducer branch dying after spawn.** User-confirmed working. Regression
+  test `multiplier_and_reproducer_branches_survive_every_heading` launches both
+  jobs from 48 headings and requires all five branches to survive.
   - Still broken according to the user.
   - The previous agent added clamping, angle reflection and a two-frame grace.
     That patched symptoms and is not accepted. Find the original branch
@@ -611,7 +614,8 @@ Comparison sources:
     start-of-frame head and are moved/probed/painted in the **same** frame as
     the original. Re-test this in the running build; do not treat it as fixed
     until the user confirms.
-- [?] **Infernal/flamethrower visual is wrong.**
+- [x] **Infernal/flamethrower visual.** Superseded: now the real fire manager
+  (see the entry near the top); the notes below are the history.
   - Current port draws a **huge cone**; the user says it looks terrible.
   - The intended original effect is two side flames that rotate back and forth,
     not a cone and not the shot/bonus icon. Read `FUN_00897ea8` case 17 and
