@@ -688,6 +688,9 @@ Comparison sources:
   end-to-end by a human.
 - [ ] **AI IQ10** follows original plan search but often self-dies; original also
   weak. Stronger bots are intentionally postponed in `TASKS.md`.
+  - 2026-11-28: planner, hazards (viruses, rockets, diggers, bombs, fireballs,
+    atomic), plan-buffer quirk, per-job LOS ranges and IQ0 fire-off timing
+    re-read from the decompilation (`PARITY_LOG.md`). Confirm live.
 - [ ] **RNG seed** differs (clock vs original startup seed); sequences are not
   frame-identical.
 - [ ] **x87 80-bit vs Rust f64** can drift slightly over long matches.

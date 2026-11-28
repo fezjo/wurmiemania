@@ -357,6 +357,9 @@ impl Game {
             }
             let color = WORM_COLORS[i];
             self.worms[i] = Worm::from_setup(i, &setup, color);
+            if setup.kind == PlayerKind::CpuIq0 {
+                ai::init_iq0_timers(&mut self.worms[i], 0.0, &mut self.rng);
+            }
         }
 
         let active = self.active_indices();
@@ -583,18 +586,6 @@ impl Game {
         self.teleport_fx.retain(|fx| fx.2 < 0.5);
         let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
         let others_snapshot = self.worms.clone();
-        let bonus_boxes: Vec<ai::BonusBox> = self
-            .bonus
-            .slots
-            .iter()
-            .filter(|slot| slot.phase.is_pickable())
-            .map(|slot| ai::BonusBox {
-                x: slot.x,
-                y: slot.y,
-                kind: slot.kind.code(),
-                state: slot.phase.code(),
-            })
-            .collect();
 
         // --- input pass ----------------------------------------------------
         // Collect every worm's input before any worm moves, so the job
@@ -606,6 +597,7 @@ impl Game {
             }
             let setup = self.settings.players[i];
             let w = &mut self.worms[i];
+            w.speed = self.speed;
             if let Some(sb) = &self.sandbox {
                 // Sandbox: only the controlled worm listens, using player 1's
                 // keys; the rest idle.
@@ -619,23 +611,20 @@ impl Game {
                 w.right = input.key_for(i, setup.key_right);
                 w.fire = input.key_for(i, setup.key_fire);
             } else if self.ai_enabled {
-                ai::update_cpu_with(
-                    w,
-                    &self.grid,
-                    &others_snapshot,
-                    &self.settings,
-                    &bonus_boxes,
-                    matches!(self.mode, MatchMode::TeamDeathmatch),
-                    self.game_time,
-                    dt,
-                    &mut self.rng,
-                );
+                let world = ai::AiWorld {
+                    grid: &self.grid,
+                    worms: &others_snapshot,
+                    entities: &self.entities,
+                    bonuses: &self.bonus.slots,
+                    team_mode: matches!(self.mode, MatchMode::TeamDeathmatch),
+                    scale: self.speed,
+                };
+                ai::update_cpu(w, &world, self.game_time, &mut self.rng);
             } else {
                 w.left = false;
                 w.right = false;
                 w.fire = false;
             }
-            w.speed = self.speed;
         }
 
         // --- job switch ----------------------------------------------------
@@ -1119,6 +1108,27 @@ mod tests {
         // changes. `eprintln!` shows the new value under `--nocapture`.
         eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
         assert_eq!(first, (0xe8f3_f2ed_fa26_2b1e, 360));
+    }
+
+    #[test]
+    fn cpu_match_runs_every_job_without_panicking() {
+        use crate::sim::settings::PlayerSetup;
+        for job in 1..=20u8 {
+            let mut settings = Settings::default();
+            settings.start_position = 5;
+            settings.players[0] = PlayerSetup::new(PlayerKind::CpuIq10, job, 0, 0, 0, 1);
+            settings.players[1] = PlayerSetup::new(PlayerKind::CpuIq10, 12, 0, 0, 0, 2);
+            settings.players[2] = PlayerSetup::new(PlayerKind::CpuIq0, job, 0, 0, 0, 3);
+            let mut game = Game::new(settings);
+            game.start_match(MatchMode::Deathmatch);
+            let input = InputSnapshot::default();
+            let mut steered = false;
+            for _ in 0..900 {
+                game.update(1.0 / 60.0, &input);
+                steered |= game.worms[0].left || game.worms[0].right || game.worms[2].left;
+            }
+            assert!(steered, "job {job}: the CPU never steered");
+        }
     }
 
     #[test]

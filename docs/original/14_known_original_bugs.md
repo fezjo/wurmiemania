@@ -80,5 +80,19 @@ with the decompiled evidence.
 34. A draw or a win decrements the games counter; match-over replaces the
     round-result screen when it reaches zero. (`11`)
 
+## AI
+
+35. IQ10 executes the best plan's steps with the *last built* plan's step count
+    and start time, so fixed manoeuvres run on into leftover steps and long
+    random winners are cut short. (`12`)
+36. The planner scores survival up to plan end or horizon + 10 s, and always
+    draws all 200 random plans even after a bonus stopped the search. (`12`)
+37. The atomic bomber CPU is not held off by its cooldown: it presses fire every
+    other frame while an enemy is within 32 px or the path is blocked. (`12`)
+38. CPU infernal/pauser use the blocked-path timer even when an enemy was found
+    first; the planner treats its own atomic bomb as a hazard. (`12`)
+39. AI commands are produced after the frame's movement, so they take effect one
+    frame late, and the stopper alarm `+0xf80` lives for one frame only. (`12`)
+
 If a port change fixes one of these on purpose, record it in
 `15_deviations.md` with the reason.

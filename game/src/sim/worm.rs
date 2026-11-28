@@ -44,24 +44,13 @@ impl Default for PlanEntry {
 
 /// CPU-controller state, corresponding to `TCerv +0xf40..+0x11e8`.
 ///
-/// Kept as a single sub-struct so the gameplay fields of [`Worm`] stay
-/// unchanged. All timers are absolute scene times (seconds) like the original;
-/// `clock` is the per-worm scene clock used by the compatibility
-/// [`crate::sim::ai::update_cpu`] entry point.
-#[derive(Debug, Clone, PartialEq)]
+/// All timers are absolute scene times (seconds), like the original.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CpuAi {
-    /// Per-worm scene time accumulated from `dt` by the simple entry point.
-    pub clock: f64,
-    /// IQ0 initial timers have been seeded.
-    pub initialized: bool,
-
-    // Virtual CPU keys (+0xf40..+0xf45).
+    // Virtual CPU keys (+0xf40..+0xf42).
     pub left: bool,
     pub right: bool,
     pub fire: bool,
-    pub prev_left: bool,
-    pub prev_right: bool,
-    pub prev_fire: bool,
 
     // IQ0 timers (+0xf48/+0xf50, +0xf58/+0xf60, +0xf68/+0xf69).
     pub turn_start: f64,
@@ -98,61 +87,14 @@ pub struct CpuAi {
     pub erector_start: f64,
     pub erector_dur: f64,
 
-    // IQ10 plan state (+0xfd0, +0xfd8, +0xfe0, +0x10e0..+0x11e8).
+    // IQ10 planner: state (+0xfd0), state-3 timestamp (+0xfd8), best buffer
+    // (+0xfe0), current plan (+0x10e0), step count (+0x11e0), start (+0x11e8).
     pub plan_state: u8,
     pub busy_start: f64,
     pub best_plan: [PlanEntry; PLAN_MAX_ENTRIES],
-    pub best_count: u8,
     pub plan: [PlanEntry; PLAN_MAX_ENTRIES],
     pub plan_count: u8,
-    pub plan_cursor: u8,
     pub plan_start: f64,
-}
-
-impl Default for CpuAi {
-    fn default() -> Self {
-        Self {
-            clock: 0.0,
-            initialized: false,
-            left: false,
-            right: false,
-            fire: false,
-            prev_left: false,
-            prev_right: false,
-            prev_fire: false,
-            turn_start: 0.0,
-            turn_dur: 0.0,
-            fire_start: 0.0,
-            fire_dur: 0.0,
-            turn_phase: false,
-            fire_phase: false,
-            job_latch: false,
-            job_timer_start: 0.0,
-            job_timer_dur: 0.0,
-            latch81: false,
-            latch82: false,
-            latch83: false,
-            latch84: false,
-            rocket_latch: false,
-            repeller_count: 0,
-            repeller_start: 0.0,
-            repeller_dur: 0.0,
-            atomic_cooldown: false,
-            atomic_start: 0.0,
-            atomic_dur: 0.0,
-            erector_cooldown: false,
-            erector_start: 0.0,
-            erector_dur: 0.0,
-            plan_state: 0,
-            busy_start: 0.0,
-            best_plan: [PlanEntry::STRAIGHT; PLAN_MAX_ENTRIES],
-            best_count: 0,
-            plan: [PlanEntry::STRAIGHT; PLAN_MAX_ENTRIES],
-            plan_count: 0,
-            plan_cursor: 0,
-            plan_start: 0.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -218,7 +160,8 @@ pub struct Worm {
     pub job_cooldown: f64,
     pub job_latch: bool,
     pub reverse_armed: bool,
-    pub atomic_armed: bool,
+    /// `+0xf80`: set on the frame an atomic bomb arms, cleared on the next.
+    pub atomic_alarm: bool,
     pub infernal_active: bool,
     pub thick_active: bool,
     pub pauser_active: bool,
@@ -288,7 +231,7 @@ impl Worm {
             job_cooldown: 0.0,
             job_latch: false,
             reverse_armed: false,
-            atomic_armed: false,
+            atomic_alarm: false,
             infernal_active: false,
             thick_active: false,
             pauser_active: false,

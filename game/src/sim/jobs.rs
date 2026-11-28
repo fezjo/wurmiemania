@@ -236,18 +236,13 @@ pub fn update(game: &mut Game, dt: f64) -> Vec<JobEvent> {
         worm.paused_by = None;
         worm.speed_multiplier = 1.0;
         worm.thick_active = false;
+        worm.atomic_alarm = false;
         // Infernal is latched from the press edge (`008af568:377-391`); a
         // mana refill while fire stays held must not re-show the flames.
         if !worm.fire {
             worm.infernal_active = false;
         }
         worm.pauser_active = false;
-    }
-
-    // The atomic alarm consumed by the AI is derived from the entity list, so
-    // it clears automatically when the bomb finishes.
-    for i in 0..game.worms.len() {
-        game.worms[i].atomic_armed = game.entities.atomic_active(i);
     }
 
     // --- stopper bookkeeping (before any update, like the input function) --
@@ -911,7 +906,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 };
                 if paid {
                     game.entities.spawn_atomic(worm_index, x, y);
-                    game.worms[worm_index].atomic_armed = true;
+                    game.worms[worm_index].atomic_alarm = true;
                     events.push(JobEvent::AtomicBomb {
                         worm: worm_index,
                         x,
@@ -1730,18 +1725,17 @@ mod tests {
     }
 
     #[test]
-    fn atomic_armed_tracks_the_entity_lifecycle() {
+    fn atomic_alarm_is_a_one_frame_pulse() {
         let (mut game, i) = one_worm(12, 300.0, 200.0, 0.0);
         game.worms[i].mana = MAX_MANA;
         hold_fire(&mut game, i);
         update(&mut game, 0.1);
-        assert!(game.worms[i].atomic_armed);
+        assert!(game.worms[i].atomic_alarm);
         assert!(game.entities.atomic_active(i));
 
-        game.entities.reset();
-        game.worms[i].fire = false;
         update(&mut game, 0.1);
-        assert!(!game.worms[i].atomic_armed);
+        assert!(!game.worms[i].atomic_alarm);
+        assert!(game.entities.atomic_active(i));
     }
 
     #[test]
@@ -2259,5 +2253,5 @@ mod tests {
         update(&mut game, 0.1);
         assert!(game.worms[i].thick, "new press must restart growth");
     }
-
 }
+

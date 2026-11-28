@@ -16,6 +16,9 @@ bug or a guess.
 | RNG seed | process startup seed | clock-derived seed | Replays cannot be bit-identical; the LCG itself is exact (`01_boot_and_frame.md`). |
 | 64-bit floats | x87 80-bit extended for some intermediates | Rust `f64` with `round_ties_even` where Dijkstra/Delphi rounds | Tiny long-run drift; documented in the old caveats. |
 | In-match Escape | aborts immediately to the main menu (state 4) | first Escape pauses and asks for a second Escape; any other key or a click resumes; the pause never times out | User request: a single accidental key press must not throw away a long match. |
+| AI state lifetime | AI timers/latches/plan are reset once per match (`FUN_008a2354`, 24 draws for 12 slots); the clock runs on | `Worm`s (and their `CpuAi`) are rebuilt every round, the scene clock restarts, IQ0 timers are seeded in `start_round` | Carrying absolute timers across rounds would need the original's never-resetting clock; the effect is a few frames of stale CPU state per round. |
+| AI input timing | `FUN_008af568` runs after movement, so all inputs (human and CPU) act one frame late | inputs are collected at the start of the tick and used in the same tick | One frame (about 16 ms) of latency; moving the whole input pass is a frame-loop change. |
+| x87 precision in the planner | extended-precision sums for plan time, position and score | `f64` | Only exact-tie comparisons (a step boundary equal to the simulated time) can differ. |
 | Player count | 12 worm slots plus a 13th object | up to 14 players and 14 bonus slots | User request; the HUD has room for two more bottom mana bars. The loader still accepts the legacy 164-byte 12-player cfg and writes a 188-byte 14-player cfg. |
 | Team count | team ids `1..4` | team ids `1..14`; the team popup is top-aligned so all rows fit | User request. The cfg byte is unchanged. Team mode's HUD compresses above five teams (drops the `team` word) so every active team stays on screen. |
 | Team headers | `team` header is not clickable; each row opens the picker | `Team` header opens the same picker and writes the chosen team to every active player | User request; same pattern as the `Active` and `Job` headers. Individual rows still open the single-player picker. |
@@ -34,9 +37,7 @@ bug or a guess.
 
 | Area | Port | Question |
 |---|---|---|
-| IQ10 AI hazards | simplified compared with `12_ai.md` | implement the full plan simulator or accept a weaker bot? |
 | Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
 | Network menu entries | absent | unreachable in v1.6; keep absent. |
 | Multiplayer joystick input | absent | original DXInput joystick support is not ported. |
 | Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |
-| Atomic AI alarm | `+0xf80` is set only on the launch frame | `atomic_armed` stays true while the atomic entity is alive | only the simplified AI consumes it; recorded here so it is not mistaken for parity. |
