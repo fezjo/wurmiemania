@@ -294,7 +294,7 @@ impl Default for Settings {
     fn default() -> Self {
         let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 37, 39, 40, 2); MAX_PLAYERS];
         players[0] = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 40, 1);
-        players[1] = PlayerSetup::new(PlayerKind::Human, 6, 81, 90, 65, 1);
+        players[1] = PlayerSetup::new(PlayerKind::Human, 6, 65, 68, 83, 1);
         players[2] = PlayerSetup::new(PlayerKind::Off, 0xff, 37, 39, 40, 2);
         players[3] = PlayerSetup::new(PlayerKind::Off, 6, 81, 69, 87, 2);
         players[4] = PlayerSetup::new(PlayerKind::Off, 6, 33, 36, 35, 2);
@@ -530,9 +530,9 @@ mod tests {
         let settings = Settings::load(&path).unwrap();
         assert_eq!(settings.players[0].kind, PlayerKind::Human);
         assert_eq!(settings.players[0].team, 1);
-        assert_eq!(settings.players[1].key_left, 81);
-        assert_eq!(settings.players[1].key_right, 90);
-        assert_eq!(settings.players[1].key_fire, 65);
+        assert_eq!(settings.players[1].key_left, 65);
+        assert_eq!(settings.players[1].key_right, 68);
+        assert_eq!(settings.players[1].key_fire, 83);
         assert_eq!(settings.players[2].job, 0xff);
         assert_eq!(settings.background_effect, true);
         assert_eq!(settings.music, true);
