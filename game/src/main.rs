@@ -16,13 +16,35 @@ use wurmiemania::app::{clear_frame, App};
 use wurmiemania::config;
 
 fn window_conf() -> Conf {
-    Conf {
+    let mut conf = Conf {
         window_title: config::WINDOW_TITLE.to_string(),
         window_width: config::DEFAULT_WINDOW_WIDTH,
         window_height: config::DEFAULT_WINDOW_HEIGHT,
         high_dpi: true,
         window_resizable: true,
         ..Default::default()
+    };
+    // A requested frame cap also means "do not let driver vsync decide the
+    // pacing"; the main loop sleeps to the requested rate instead.
+    if frame_cap_setting().is_some() {
+        conf.platform.swap_interval = Some(0);
+    }
+    conf
+}
+
+/// `WURMIEMANIA_FPS` overrides the display's vsync pacing.
+///
+/// * unset: leave vsync alone
+/// * `0`: disable vsync and run uncapped
+/// * positive value: disable vsync and cap the frame rate to that value
+fn frame_cap_setting() -> Option<f64> {
+    let value = std::env::var("WURMIEMANIA_FPS").ok()?;
+    match value.trim().parse::<f64>() {
+        Ok(fps) if fps >= 0.0 => Some(fps),
+        _ => {
+            eprintln!("WURMIEMANIA_FPS must be a non-negative number; ignoring {value:?}");
+            None
+        }
     }
 }
 
@@ -55,7 +77,7 @@ async fn main() -> anyhow::Result<()> {
             "--sandbox" => sandbox = true,
             "--help" | "-h" => {
                 println!(
-                    "wurmiemania [--config PATH] [--sandbox]\n\n  --config PATH   read/write settings at PATH instead of the XDG config dir\n  --sandbox       start in the debug test level (also F9 on the main menu)"
+                    "wurmiemania [--config PATH] [--sandbox]\n\n  --config PATH   read/write settings at PATH instead of the XDG config dir\n  --sandbox       start in the debug test level (also F9 on the main menu)\n\nEnvironment:\n  WURMIEMANIA_FPS=N   disable vsync and cap at N fps (0 = uncapped)\n  WURMIEMANIA_PROF=1  print per-second frame timing"
                 );
                 return Ok(());
             }
@@ -82,6 +104,10 @@ async fn main() -> anyhow::Result<()> {
 
     let prof = std::env::var_os("WURMIEMANIA_PROF").is_some();
     let mut stats = FrameStats::default();
+    let frame_period = frame_cap_setting()
+        .filter(|fps| *fps > 0.0)
+        .map(|fps| std::time::Duration::from_secs_f64(1.0 / fps));
+    let mut next_frame_at = std::time::Instant::now();
 
     loop {
         let t0 = std::time::Instant::now();
@@ -133,6 +159,17 @@ async fn main() -> anyhow::Result<()> {
 
         let t3 = std::time::Instant::now();
         next_frame().await;
+        if let Some(period) = frame_period {
+            next_frame_at += period;
+            let now = std::time::Instant::now();
+            if next_frame_at > now {
+                std::thread::sleep(next_frame_at - now);
+            } else if now.duration_since(next_frame_at) > period {
+                // More than a frame behind: drop the backlog instead of
+                // sprinting through several frames to catch up.
+                next_frame_at = now;
+            }
+        }
         if prof {
             stats.add(
                 (t1 - t0).as_secs_f64(),
