@@ -278,6 +278,10 @@ pub fn update(game: &mut Game, dt: f64, global_dt: f64) -> Vec<JobEvent> {
         if game.worms[i].fire_edge {
             apply_one_shot(game, i, &mut events);
         }
+        if game.worms[i].job == Job::Shooter {
+            let (now, speed) = (game.game_time, game.speed);
+            game.entities.release_volley_shot(&game.worms[i], now, speed);
+        }
     }
 
     for event in &events {
@@ -861,8 +865,14 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 };
                 if paid {
                     let a = heading.to_radians();
-                    game.entities
-                        .spawn_shooter_volley(worm_index, x, y, heading);
+                    game.entities.spawn_shooter_volley(
+                        worm_index,
+                        x,
+                        y,
+                        heading,
+                        game.game_time,
+                        game.speed,
+                    );
                     events.push(JobEvent::ShooterVolley {
                         worm: worm_index,
                         x: x + 7.0 * a.cos(),

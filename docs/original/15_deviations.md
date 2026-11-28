@@ -41,4 +41,9 @@ bug or a guess.
 | Countdown worm movement | worms frozen until gameplay | the original moves worms during 3/2/1/go (`01_boot_and_frame.md`); implement or document as a change? |
 | Network menu entries | absent | unreachable in v1.6; keep absent. |
 | Multiplayer gamepad input | evdev gamepads, remappable axes/buttons | original DXInput force feedback and joystick effects are not ported. |
-| Teleporter reticle | 24-frame `tele00..23`, 24×48, 24 fps, `50/base_speed` lifetime | 0.5 s expanding cyan ring | the job's gameplay (random landing, radius-40 clear) is exact; the reticle animation is still a port approximation. |
+| Teleporter reticle | 24-frame `tele00..23`, 24×48, `50/speed` lifetime | same; lifetime progress is advanced with the current speed instead of fixed at cast time | the reticle is no longer hidden when the worm dies. |
+| Rocket sprite rotation | GLScene rotation from `atan(slope)` (sign convention depends on the camera, unverified) | sprite aligned to the aim−body vector with `atan2` | the original formula was not verified against a capture. |
+| Infernal flame particles | `Random` draws (5 per particle) from the game RNG | private xorshift in `firefx.rs` | unobservable except for the game RNG stream. |
+| Sprite positions | float32 sprite coordinates | `f64` | sub-pixel; only changes a carve edge at exact `.5` boundaries. |
+| Atomic cloud x | centred on the blast | drawn 8 px right | user-requested; damage and crater unchanged. |
+| Atomic of worm 1 after the slot-1 rocket bug | target sprite stays | the frame becomes a missing cloud material, so nothing is drawn | the damage/no-crater behaviour is reproduced. |

@@ -1153,23 +1153,23 @@ impl App {
             }
         };
 
-        // Killer fireball: the original grows 16 -> 18 -> 20 px.
+        // Killer fireball: 16/18 px, never rotated.
         for f in &self.game.entities.killer_fireballs {
             let size = f.size() as f32;
             draw(f.material(), f.x, f.y, size, size, 0.0);
         }
-        // Bonus fireball: fixed 16x16 sprite.
+        // Bonus fireball: 16x16, re-rolled to a random angle every frame.
         for f in &self.game.entities.fireballs {
             let size = f.size() as f32;
-            draw(f.material(), f.x, f.y, size, size, 0.0);
+            draw(f.material(), f.x, f.y, size, size, f.rotation.to_radians() as f32);
         }
-        // Shooter shots: 10x10 in the original reset (`0089e368`).
+        // Shooter shots: 10x10, never rotated (`0089e368`).
         for b in &self.game.entities.bullets {
-            draw(b.material(), b.x, b.y, 10.0, 10.0, b.angle.to_radians() as f32);
+            draw(b.material(), b.x, b.y, 10.0, 10.0, 0.0);
         }
         // Lasers: `laserh` is already horizontal and `laserv` already vertical,
-        // so no rotation is applied. The original keeps the beam 12 px long and
-        // grows only its thickness (12/14/16 px) with the animation frame.
+        // so no rotation is applied. Each tip is 12 px long and its thickness
+        // alternates 12/14 px.
         for laser in &self.game.entities.lasers {
             let thickness = laser.thickness() as f32;
             for (i, beam) in laser.beams.iter().enumerate() {
@@ -1210,7 +1210,7 @@ impl App {
                     a.sprite_height() as f32,
                     0.0,
                 );
-            } else if ((a.timer * 10.0) as i32) % 2 == 0 {
+            } else if a.frame % 2 == 0 {
                 draw("target", a.x, a.y, 48.0, 48.0, 0.0);
             }
         }
@@ -1252,18 +1252,10 @@ impl App {
         // see `firefx.rs`.
         self.draw_fire();
 
-        for (x, y, age) in &self.game.teleport_fx {
-            let t = (*age / 0.5).clamp(0.0, 1.0) as f32;
-            let alpha = 1.0 - t;
-            let radius = 6.0 + t * 48.0;
-            let color = Color::new(0.4, 0.9, 1.0, alpha);
-            macroquad::prelude::draw_circle_lines(
-                config::screen_x(*x),
-                config::screen_y(*y),
-                radius,
-                2.0,
-                color,
-            );
+        // Teleporter reticle (`FUN_008a2734`): 24 frames over its lifetime.
+        for (x, y, progress) in &self.game.teleport_fx {
+            let frame = ((progress * 24.0).round_ties_even() as i32).clamp(0, 23);
+            draw(&format!("tele{frame:02}"), *x, *y, 24.0, 48.0, 0.0);
         }
     }
 

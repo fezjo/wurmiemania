@@ -123,16 +123,17 @@ FUN_0086cdb8(sprite, 1, ..., (int)(
 
    `_DAT_008bdd30 = 70.0`, `_DAT_008bdd34 = 50.0` → `70*dt` px per second.
 
-2. Carve a 33×33 square in entity space:
+2. Carve an 11×11 square in entity space:
 
 ```c
 // disassembly of 008bd87c (x bounds; y analogous with +40)
-flds 0x18(sprite_pos); fsubs 16; fsubs 16   // entity.x - 16
-flds 0x18(sprite_pos); fsubs 16; fadds 16   // entity.x + 16
+flds 0x18(sprite_pos); fsubs 0x8bdd38 (16); fsubs 0x8bdd3c (5)   // entity.x - 5
+flds 0x18(sprite_pos); fsubs 0x8bdd38 (16); fadds 0x8bdd3c (5)   // entity.x + 5
 ```
 
-   i.e. map cells `[entity.x−16, entity.x+16] × [entity.y−16, entity.y+16]`
-   are set to `0xff` (`008bd87c_FUN_008bd87c.c:77-98`).
+   i.e. map cells `[entity.x−5, entity.x+5] × [entity.y−5, entity.y+5]` are set
+   to `0xff` (`008bd87c_FUN_008bd87c.c:77-98`); both bounds are rounded
+   separately. (`0x8bdd3c` is 5.0, not 16.0.)
 
 3. Kill worms within **7 px** of the entity (`_DAT_008bdd44 = 7.0`),
    excluding the owner (`+0x50 != worm index`), body and every branch point
@@ -154,7 +155,7 @@ FUN_00888d0c(sprite, ..., (float)iVar6);
 ```c
 // 008bd87c_FUN_008bd87c.c:181-200
 if (sprite.x < -16 || sprite.x > 656 ||
-    sprite.y < -16 || sprite.y >= 496) remove;
+    sprite.y < -16 || sprite.y > 496) remove;
 ```
 
    `_DAT_008bdd48 = −16.0`, `_DAT_008bdd4c = 656.0`,
@@ -249,7 +250,7 @@ frame = round((now - +0x58) * 8.0) mod 4
    It is **not** `Random(4)`. The three BMPs deliberately bob by one pixel,
    so the 8 Hz cycle is the original animation.
 
-5. Delete when `sprite.x >= _DAT_008be24c = 660.0`
+5. Delete when `sprite.x > _DAT_008be24c = 660.0`
    (`008bdd54_FUN_008bdd54.c:215-236`). With spawn x = −10 and speed
    30 px/s this is a **22.33 s** lifetime.
 
@@ -314,11 +315,14 @@ FUN_0086cdb8(sprite, 0, ..., (int)(
 8be3fa: map[y*608 + x] = 0x0c
 ```
 
-So each frame it writes **one map byte**, at
-`map[round(sprite.y) * 608 + round(sprite.x)] = 12 (0x0c)`
-(`008be250_FUN_008be250.c:63-102`).
+So each frame it writes map value 12 (`0x0c`) at
+`map[round(sprite.y) * 608 + x]` for every `x` from the rounded **old**
+`sprite.x` (read before the move, `0x8be2d0`) to the rounded new `sprite.x`
+inclusive (`for x := old to new`, `0x8be35a-0x8be417`;
+`008be250_FUN_008be250.c:63-102`). The span is one or two columns at 50 fps
+and closes any gap after a long frame.
 
-3. Delete when `sprite.x >= _DAT_008be484 = 640.0`
+3. Delete when `sprite.x > _DAT_008be484 = 640.0`
    (`008be250_FUN_008be250.c:104-115`). At 30 px/s the sweep takes
    **21.33 s**.
 
@@ -400,7 +404,9 @@ FUN_008c0674("bombeaten.mp3");
 
 ### Phase 0 — fuse (`008be488_FUN_008be488.c:77-215`)
 
-* Duration: `_DAT_008bf54c / FPS` = 100/50 = **2.0 s**.
+* Duration: `_DAT_008bf54c / FPS` = 100/50 = **2.0 s**, compared as
+  `now - +0x58 > duration` *before* the animation and damage; on expiry the
+  frame only switches phase (`0x8be525-0x8be5af`).
 * Animation: deterministic `round((now - +0x58) * 8.0) mod 4` → `s_bomb_1`,
   `s_bomb_2`, `s_bomb_3`, `s_bomb_2` (3 aliases 1). Machine code
   `0x8be5b4-0x8be5cf`; rate `0x8bf570 = 8.0`. `+0x58` is the creation time.
@@ -436,11 +442,11 @@ but it does not dig until it explodes. It re-applies the damage every frame.
   (`008be488_FUN_008be488.c:257-339` for the body and `:341-494` for each
   branch point). The first hit kills; the remaining tests are skipped for
   that worm.
-* Map clear: six **17×17** squares (half-size 8) at centres on/around the
-  bomb entity. The machine code shows centres at the entity and at
-  ±16 px in x and y (six blocks between `0x8beefe` and `0x8bf4b0`);
-  the practical footprint is a 49×49 cross around the bomb. Each square is
-  clipped to the 608×408 map (`008be488_FUN_008be488.c:498-725`).
+* Map clear: five **17×17** squares (half-size 8) centred on the bomb entity
+  and at ±16 px in x and y (blocks at `0x8beefe`, `0x8bf031`, `0x8bf170`,
+  `0x8bf2af`, `0x8bf3ee`); the footprint is a plus of 49×49 extent. Each
+  square is clipped to the 608×408 map
+  (`008be488_FUN_008be488.c:498-725`).
 * When 0.5 s expires the node is deleted (lines 727-732).
 
 The bomb does **not** check the owner. Because it is spawned on opponents
@@ -523,22 +529,23 @@ full cycle.
 Evidence: `008b42cc_FUN_008b42cc.c:4045-4096` (state 1), `:4171-4222`
 (state 2), `:4108-4159` (state 3), `:4234-4296` (state 4).
 
-State 0 (the spawn state) has no edge motion. Instead the per-virus random
-values `+0xc84`/`+0xd88` produce an up-left drift:
+State 0 (the spawn state) has no edge motion. Instead it random-walks:
 
 ```c
 // 008b42cc_FUN_008b42cc.c:3511-3533
 fVar10 = ((FPS/50) * 2.0 * dt * (int)((+0xc84 - 0x720) + rnd)) / 80.0;
-+0x3d8 += fVar10;                       // x drift, about -45 px/s
++0x3d8 += fVar10;                       // noise +-0.5 px/frame plus a weak bias
 ...
 // 008b42cc_FUN_008b42cc.c:3556-3578
 fVar10 = ((FPS/50) * 2.0 * dt * (int)((+0xd88 - 0x4c8) + rnd)) / 80.0;
 +0x5e0 += fVar10;                       // y drift, about -30 px/s
 ```
 
-So a freshly spawned virus first drifts up-left until it touches the left or
-top edge, then enters the clockwise perimeter crawl. Exact drift speed
-depends on the random values; see open questions.
+The bias `+0xc84/+0xd88` is `Random(200) + round(304 - caster.x) - 100` (y:
+`204`), so the mean drift is a few px/s towards the screen centre and the
+noise dominates: a swarm hovers around the caster for a long time. Every frame
+(in any state) the position is tested against the edges (−8, 616, −8, 416);
+touching one assigns the crawl state and the virus then circles the border.
 
 Sprite position is `(x+16, y+56)` and size stays 12×12
 (`008b42cc_FUN_008b42cc.c:4308-4348`).
@@ -634,11 +641,11 @@ FUN_008c0674("teleport.mp3");
 
 ### Update (`008a2734_FUN_008a2734.c:31-99`)
 
-Every frame while `now <= +0x1200`:
+Every frame while `now <= +0x1200` (the frame is deterministic):
 
 ```c
 // 008a2734_FUN_008a2734.c:57-81
-uVar1 = FUN_00802b54();                 // rounded ST0 = random frame
+uVar1 = FUN_00802b54();                 // round(24*(now-start)/(end-start))
 local_c = clamp(uVar1, 0, 0x17);        // 0..23
 IntToStr(local_c, buf);
 if (len < 2) prepend "0";
@@ -646,8 +653,9 @@ FUN_00804c40(&local_10, "tele", local_10);
 FUN_0087783c(reticle, local_10);        // "tele00".."tele23"
 ```
 
-The frame is **random every frame**, not a sequence. At the end time the
-reticle is hidden and `+0x11f4 = 0`.
+The 24 frames play in order over the lifetime (`0x8a2800-0x8a285c`: `(now -
++0x11f8) * 24.0 / (+0x1200 - +0x11f8)`, rounded, clamped 0..23). At the end
+time the reticle is hidden and `+0x11f4 = 0`.
 
 ## Bounds summary
 
@@ -676,7 +684,7 @@ reticle is hidden and `+0x11f4 = 0`.
 | bomb blast | 48×48 | 48×48 | 4 time-based at 7 Hz (`x_bomb_1..4`) | `008be488:0x8be834` |
 | virus | 16×16 | 12×12 | 9 ping-pong (`virus1..9`) | `0089e368:674-744` |
 | death rip | 24×24 | 16×16 → 8×8 | 1 (`rip`) | `0089e368:306-354`, `008b42cc:5570-5596` |
-| reticle | 24×48 | 24×48 | 24 random (`tele00..23`) | `00897ea8:1560-1565`, `008a2734:68-81` |
+| reticle | 24×48 | 24×48 | 24 in order (`tele00..23`) | `00897ea8:1560-1565`, `008a2734:68-81` |
 
 ## Constants
 
@@ -685,12 +693,12 @@ reticle is hidden and `+0x11f4 = 0`.
 | `0x8bdd30` | f32 | 70.0 | bonus fireball speed |
 | `0x8bdd34` | f32 | 50.0 | frame-rate base |
 | `0x8bdd38` | f32 | 16.0 | sprite x anchor / fireball carve offset |
-| `0x8bdd3c` | f32 | 16.0 | fireball carve offset |
+| `0x8bdd3c` | f32 | 5.0 | fireball carve half-size |
 | `0x8bdd40` | f32 | 40.0 | playfield top margin |
 | `0x8bdd44` | f32 | 7.0 | bonus fireball kill radius |
 | `0x8bdd48` | f32 | −16.0 | left/top delete bound |
 | `0x8bdd4c` | f32 | 656.0 | right delete bound |
-| `0x8bdd50` | f32 | 496.0 | bottom delete bound |
+| `0x8bdd50` | f32 | 496.0 | bottom delete bound (strict `>`) |
 | `0x8be1f8` | f32 | 30.0 | digger speed |
 | `0x8be1fc` | f32 | 50.0 | frame-rate base |
 | `0x8be200` | f32 | 16.0 | sprite anchor |
@@ -724,13 +732,13 @@ reticle is hidden and `+0x11f4 = 0`.
    (`008a0df4_FUN_008a0df4.c:34`), not the wall. The wall is map value 12,
    rendered white. A port that draws a 16×16 square at the wall front is
    wrong.
-2. **Xonix draws one pixel per frame**, not a full column. At 30 px/s the
-   rounded x advances by one every other frame, producing a continuous
-   one-pixel line.
-3. **Digger sprite flickers randomly** between three images; it is not a
-   walking animation.
-4. **Bomb fuse is lethal and digs** for the full 2 s, then the blast lasts
-   0.5 s. Total 2.5 s.
+2. **Xonix draws one pixel row**, a few columns per frame (old..new rounded x).
+   At 30 px/s the rounded x advances by one every other frame, producing a
+   continuous one-pixel line.
+3. **Digger sprite bobs** over `digger1,2,3,2` at 8 Hz, deterministically
+   from the creation time (not random).
+4. **Bomb fuse is lethal but does not dig** for 2 s, then the blast lasts
+   0.5 s. Total 2.5 s. The expiry frame does no damage.
 5. **Bomb blast samples a plus shape** (centre and ±16 x/y), not a filled
    circle; a worm can survive in the corners of the 48×48 cell.
 6. **Bonus fireball spins randomly every frame**; its rotation is not
@@ -762,19 +770,16 @@ reticle is hidden and `+0x11f4 = 0`.
 6. **Bomb.mp3 cadence.** `DAT_0092d144`/`_DAT_0092d148` gate the sound with
    a 0.3 s interval (`_DAT_008bf564` ext80 = 0.3). Confirm whether the
    original plays it once per frame while any bomb changes phase.
-7. **Virus `+0xc84`/`+0xd88`.** The job-9/20 spawn writes a random −100..+100
-   value per virus, and `FUN_008b42cc` uses it in a drift term divided by
-   `_DAT_008b9868 = 80.0` (`008b42cc_FUN_008b42cc.c:3501-3578`). The exact
-   intended per-virus wobble must be checked against a capture; it is not
-   the main 100 px/s crawl.
+7. (resolved) `+0xc84/+0xd88` is the per-virus walk bias described above.
 
 ## Port impact
 
 * Remove any xonix front sprite. Replace it with the map-value-12 sweep.
 * Digger carve must be the asymmetric 16×18 hole, not a centred circle.
-* Bomb fuse must apply damage/carve every frame for 2 s and then run the
+* Bomb fuse must apply damage (no carve) every frame for 2 s and then run the
   0.5 s plus-shaped blast.
-* Bonus fireball must spin randomly, not align to velocity.
+* Bonus fireball must spin randomly (one `Random(360)` per frame, after the
+  kill test), not align to velocity.
 * Virus animation must be per-virus random duration and the 16-frame material
   table; the crawl must use the four direction states.
 * Death "rip" must shrink 16→8 and drift 3 px/s.
@@ -782,11 +787,11 @@ reticle is hidden and `+0x11f4 = 0`.
 ## Implementation checklist
 
 * [ ] Fireball list node: `+0x38` sprite, `+0x40/+0x48` unit velocity, `+0x50` owner.
-* [ ] Fireball: 16×16 `fire_ball`, 70 px/s, 33×33 carve, 7 px kill excluding owner, random rotation every frame, delete at x<−16 / x>656 / y<−16 / y≥496.
-* [ ] Digger: 30×30 `digger1`, spawn `(−10, random(0..408)+56)`, x += 30·dt, carve `[x−26,x−11]×[y−67,y−50]`, 8 px kill excluding owner, deterministic `round((now−spawn)*8) mod 4` → `digger1/2/3/2`, delete at x≥660.
-* [ ] Xonix: hidden 16×16 sprite at `(0, random(0..408))`, x += 30·dt, set `map[round(y)*608+round(x)] = 12`, delete at x≥640. No front sprite, no material, no rotation.
-* [ ] Bomb: 48×48 `s_bomb_1`, 2.0 s fuse with a 7 px kill test each frame (no map clear), `bomb.mp3` at 2.0 s, 0.5 s `x_bomb_1..4` blast with plus-pattern 7 px damage and the 49×49 cross of 17×17 clears, then delete.
+* [ ] Fireball: 16×16 `fire_ball`, 70 px/s, 11×11 carve, 7 px kill excluding owner, random rotation every frame, delete at x<−16 / x>656 / y<−16 / y≥496.
+* [ ] Digger: 30×30 `digger1`, spawn `(−10, random(0..408)+56)`, x += 30·dt, carve `[x−26,x−11]×[y−67,y−50]`, 8 px kill excluding owner, deterministic `round((now−spawn)*8) mod 4` → `digger1/2/3/2`, delete at x>660.
+* [ ] Xonix: hidden 16×16 sprite at `(0, random(0..408))`, x += 30·dt, set `map[round(y)*608+x] = 12` for x from old to new rounded x, delete at x>640. No front sprite, no material, no rotation.
+* [ ] Bomb: 48×48 `s_bomb_1`, 2.0 s fuse with a 7 px kill test each frame (no map clear), `bomb.mp3` at 2.0 s, 0.5 s `x_bomb_1..4` blast with plus-pattern 7 px damage and the plus of five 17×17 clears, then delete.
 * [ ] Virus: 65 slots, 12×12, per-virus 0.02..0.06 s frame, 16-frame ping-pong table, 100 px/s perimeter crawl, 6 px kill excluding owner, 11×11 clear; job 20 adds 10 px/s homing.
 * [ ] Death: `rip` 16×16 → 8×8, 3 px/s drift along `+0x40`, 1.0 s, `death.mp3`.
-* [ ] Reticle: `tele00..tele23` 24×48, random frame each frame, 1.0 s, position destination+(16,56), `teleport.mp3`; 40 px map clear at cast time.
+* [ ] Reticle: `tele00..tele23` 24×48, frame `round(24·elapsed/lifetime)`, 1.0 s, position destination+(16,56), `teleport.mp3`; 40 px map clear at cast time.
 * [ ] Keep the asymmetric/odd behaviour; note any deliberate change in `15_deviations.md`.

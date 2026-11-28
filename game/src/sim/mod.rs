@@ -604,10 +604,11 @@ impl Game {
             death.3 += dt;
         }
         self.deaths.retain(|death| death.3 < 1.0);
+        // The reticle lives `50 / speed` seconds; `.2` is the fraction elapsed.
         for fx in &mut self.teleport_fx {
-            fx.2 += dt;
+            fx.2 += dt * self.speed / 50.0;
         }
-        self.teleport_fx.retain(|fx| fx.2 < 0.5);
+        self.teleport_fx.retain(|fx| fx.2 <= 1.0);
         let mut new_deaths: Vec<(usize, f64, f64)> = Vec::new();
         let others_snapshot = self.worms.clone();
 

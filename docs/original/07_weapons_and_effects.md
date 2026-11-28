@@ -39,9 +39,9 @@ this order:
 
 | # | Pass | Worm fields | Lines |
 |---:|---|---|---|
-| 1 | atomic bomb | `+0xed8,+0xee0..0xeec,+0xef0,+0xef8,+0xf20` | 866–1405 |
+| 1 | atomic bomb (arm/blink, cloud damage, detonation crater) | `+0xed8,+0xee0..0xeec,+0xef0,+0xef8,+0xf20` | 866–1405 |
 | 2 | rocket | `+0xed8,+0xee0..0xeec,+0xef0,+0xef8,+0xefc,+0xefd,+0xf00..0xf1c` | 1406–2544 |
-| 3 | killer fireball | `+0x74,+0x78,+0x80,+0x88,+0x90,+0x98,+0xa0` | 2545–2992 |
+| 3 | killer fireball (move 2545–2805, carve+kill 2807–2991) | `+0x74,+0x78,+0x80,+0x88,+0x90,+0x98,+0xa0` | 2545–2992 |
 | 4 | shooter shots (7) | `+0x168[7],+0xa4[7],+0xc0[?],+0xf8[?],+0x130[?]` | 2993–3459 |
 | 5 | viruses (65) | `+0x2d4[65],+0x3d8[65],+0x5e0[65],+0x7e8[65],+0x830[65],+0xa38[65],+0xc40[65],+0xe8c[65]` | 3460–4740 |
 | 6 | laser beams (4) update | `+0x17c[4],+0x1d0,+0x1d8,+0x1e0` | 4741–5021 |
@@ -51,7 +51,10 @@ this order:
 
 There is no team check anywhere in the function. Each effect either excludes
 its owner explicitly or does not have an owner at all; see the table in
-"Owner rules".
+"Owner rules". Every hit test has the same shape: the worm's previous head
+`+0x20/+0x28` is tested and, on a hit, `FUN_0089e114` kills it (or promotes a
+branch); then **each** active branch point is tested independently and cut with
+`FUN_0089e340`. A head hit does not skip the branch tests.
 
 ## Shared conventions
 
@@ -184,8 +187,9 @@ Confirming machine code (width push is `0x43000000`, height `0x43400000`):
 
 4. shows the sprite and plays `atomovka.mp3`
    (`008b42cc_FUN_008b42cc.c:1276-1285`),
-5. immediately performs the 100 px-diameter crater and 50 px kill test
-   (see below).
+5. immediately carves the 100 px-diameter crater (see below). The detonation
+   tick does **not** test worms (`008b42cc:1289-1400` has no `FUN_0089e114`);
+   the first kill test is the next frame's cloud tick.
 
 ### Cloud animation (`frame = 1,3,...,99`)
 
@@ -236,9 +240,12 @@ texture. This resolves the disputed cloud size:
 
 ### Damage and map carve
 
-The kill/carve block runs every frame while `frame < 100`
-(`008b42cc_FUN_008b42cc.c:978-1090`) and once on the detonation frame
-(`008b42cc_FUN_008b42cc.c:1289-1400`). Both use the same geometry:
+The kill test runs every frame while `frame < 100`
+(`008b42cc_FUN_008b42cc.c:978-1090`), including the tick that pushes the frame
+to 100 and deactivates the bomb. The crater is carved **once**, on the
+detonation tick (`008b42cc_FUN_008b42cc.c:1289-1400`; the only `0xff` write in
+the atomic pass, line 1389), so worms can paint trail inside the hole during
+the cloud. Same geometry for both:
 
 ```c
 // 008b42cc_FUN_008b42cc.c:1352-1389  (detonation copy; the cloud copy is 1020-1085)
@@ -259,6 +266,11 @@ if (x in [0,0x260) && y in [0,0x198)) {
   `+0x208/+0x230` are also tested for the same radius
   (`008b42cc_FUN_008b42cc.c:1046-1079`).
 * No owner check: the caster can be killed by its own atomic bomb.
+* Original bug: a rocket explosion start writes `+0xef8 = 0` into **worm slot
+  1** (`DAT_00905374`, `008b5ace`) instead of the exploding worm. If worm 1 has
+  an armed atomic bomb, its countdown frame becomes 0 and it falls into the
+  cloud branch (damage every tick, no crater, no cloud sprite) until the frame
+  reaches 100. See `14_known_original_bugs.md`.
 
 ## Rockets
 
@@ -304,9 +316,11 @@ While `+0xefd == 1` (`008b42cc_FUN_008b42cc.c:1542-2540`):
 1. **Animation.** Timer step 2.5/50 = 0.05 s; frame cycles 0,1,2,3 and resets
    at 4; materials are `rocket1`, `rocket2`, `rocket3`, `rocket2`
    (`008b42cc_FUN_008b42cc.c:1549-1655`).
-2. **Retarget.** Every frame the nearest enemy worm/branch point is found
-   again; the search skips the caster (`local_10 != local_8`) and any worm
-   with `+0x1251` set (`008b42cc_FUN_008b42cc.c:1656-1885`).
+2. **Retarget.** Every frame the nearest enemy head/branch point to the rocket
+   body is found again (strict `<`, start distance 10000, head before
+   branches); the search skips the caster (`local_10 != local_8`) and any worm
+   with `+0x1251` set. With no candidate the old target is kept
+   (`008b42cc_FUN_008b42cc.c:1656-1885`).
 3. **Aim-point steering.** The aim point `+0xf00/+0xf08` moves toward the
    target at `0.8 * FPS * 2.0 * dt` = **80 px/s**:
 
@@ -321,7 +335,10 @@ aim_x = aim_x - fVar10;
 4. **Body movement.** The body moves toward the aim point at
    `0.8 * FPS * dt` = **40 px/s** (`008b42cc_FUN_008b42cc.c:1984-2067`).
    The decompiled expression is:
-   `body.x += (aim.x - body.x) * 40*dt / |aim - body|`.
+   `body.x += (aim.x - body.x) * 40*dt / |aim - body|`. Neither the aim point
+   nor the body step is clamped to the distance, so a point that is closer than
+   one step overshoots and swings back next frame (the aim point jitters around
+   a stationary target).
 5. **Rotation.** The original `gl_rotation` formula:
 
 ```c
@@ -337,18 +354,22 @@ else         rot = atan( slope,1)*(-180)/pi;
 
 ### Impact, timeout, bounds
 
-* Impact test: any worm body or branch point within 7 px of the rocket body
-  (`_DAT_008b9818 = 7.0`). It calls `FUN_0089e114(worm)` and starts the
-  explosion; there is **no owner check** on impact, so the caster is a valid
-  target (`008b42cc_FUN_008b42cc.c:2195-2205`, branch points 2306-2311).
+* Impact test: any worm **other than the caster** (`local_10 != local_8`,
+  line 2162) whose body or branch point is within 7 px of the rocket body
+  (`_DAT_008b9818 = 7.0`). Each hit calls `FUN_0089e114`/`FUN_0089e340`,
+  restarts the explosion and plays `rocketboom.mp3` again
+  (`008b42cc_FUN_008b42cc.c:2195-2205`, branch points 2306-2311). User-verified:
+  the rocket does not kill its owner.
 * Explosion start sets `+0xefd = 0`, timer 0, material library
   `DAT_008c87b4 + 0x328`, material `"000"`, size **32×32**, and plays
   `rocketboom.mp3` (`008b42cc_FUN_008b42cc.c:2199-2249`).
-* Timeout: if the body gets within 2.0 px of its aim point
-  (`_DAT_008b97f8`) it explodes the same way, with no damage
-  (`008b42cc_FUN_008b42cc.c:2400-2449`).
+* Timeout: if the body gets within 2.0 px of its **target** (`+0xf10/+0xf18`,
+  `_DAT_008b97f8`) it explodes the same way, with no damage
+  (`008b42cc_FUN_008b42cc.c:2377-2449`).
 * Out of bounds: sprite x < −10, x > 650, y < −10 or y > 490 deactivates the
-  rocket without an explosion (`008b42cc_FUN_008b42cc.c:2459-2540`).
+  rocket without an explosion; the test runs after the impact tests, so it also
+  cancels an explosion started in the same frame
+  (`008b42cc_FUN_008b42cc.c:2459-2540`).
 
 ### Explosion animation
 
@@ -357,7 +378,11 @@ While `+0xefd == 0` (`008b42cc_FUN_008b42cc.c:1421-1540`):
 * timer step `_DAT_008b984c` = **0.03 s** (`0x8b984c` is an ext80, not
   `5/50`; disassembly at `0x8b5f44` loads it directly);
 * frame 0..24 → three-digit material `"000"` … `"024"` from library
-  `+0x328` (25 frames, **0.75 s**);
+  `+0x328`. The explosion start does **not** reset the rocket's own `+0xef8`
+  (the slot-1 bug above), so the counter continues from the flight frame 0..3:
+  the explosion shows `"000"` first, then jumps to the counter value on the
+  first tick and lasts `0.03*(25 - frame)` s (0.66–0.75 s). The material is
+  only written on ticks;
 * size remains **32×32** during the animation;
 * when frame >= 25: hide, `+0xefc = 0`, restore the shots library (`+800`),
   and set size back to **24×24**.
@@ -391,7 +416,9 @@ Per frame (`008b42cc_FUN_008b42cc.c:2553-2802`):
 * Sprite at `(pos.x+16, pos.y+56)`.
 * Bounds: sprite must stay inside x ∈ [−10,650], y ∈ [−10,490]; otherwise
   hide + deactivate (lines 2758-2802).
-* Damage: any worm within **7 px** is killed; no owner check (lines 2914-2920).
+* Damage: any worm within **7 px** is killed, **owner excluded**
+  (`local_8 != local_c`, lines 2914-2920, 2974-2980). Carve and kill run in a
+  second pass, only if the fireball survived the bounds test.
 * Carve: 11×11 (`pos ± 5`, `_DAT_008b9858`) written `0xff`
   (`008b42cc_FUN_008b42cc.c:2764-2879`; machine code at `0x8b6644` loads
   `+0x78`, subtracts/adds 5.0). The 33×33 carve belongs to the bonus
@@ -413,7 +440,10 @@ Spawn (`00897ea8_FUN_00897ea8.c:1580-1616`): slot 0 is filled on the first
 shot, then `+0x17a` increments 0..6 on later volleys
 (`00897ea8_FUN_00897ea8.c:1881-1949`). Each shot starts 7 px ahead of the
 caster, angle = caster facing at spawn, sprite visible, and
-`gulomet.mp3` plays once per volley. Reset size is 10×10 and material
+`gulomet.mp3` plays once per volley. Shots 2–7 are released from the job code
+(before the worm moves) when `+0x170 < now`, from the head `+0x20/+0x28` and
+the *current* heading; each release sets `+0x170 = now + 11.5/FPS`, so the
+spacing is the first frame boundary after 0.23 s, not an average of 0.23 s. Reset size is 10×10 and material
 `tripple` (`0089e368_FUN_0089e368.c:758-854`).
 
 Per frame (`008b42cc_FUN_008b42cc.c:2993-3459`):
@@ -421,11 +451,12 @@ Per frame (`008b42cc_FUN_008b42cc.c:2993-3459`):
 * entity moves along its fixed angle at **110 px/s**
   (`_DAT_008b9860` = 110; lines 3018-3082);
 * sprite at `(pos.x+16, pos.y+56)`;
-* kill radius **5 px** (`_DAT_008b9858`; lines 3366-3372);
-* carve 9×9 (`pos ± 4`, `_DAT_008b9864`; lines 3263-3319);
+* kill radius **5 px** (`_DAT_008b9858`; lines 3366-3372), owner excluded
+  (`local_8 != local_c`);
+* carve 9×9 (`pos ± 4`, `_DAT_008b9864`; lines 3263-3319; disassembly
+  `0x8b6d67`);
 * bounds x ∈ [−10,650], y ∈ [−10,490]; otherwise hide + deactivate
-  (lines 3147-3216);
-* no owner check.
+  (lines 3147-3216).
 
 ## Viruses (jobs 9 and 20)
 
@@ -479,17 +510,24 @@ Per frame (`008b42cc_FUN_008b42cc.c:3460-4738`):
   * right edge (x > 616) → state 3: y++ (down);
   * bottom edge (y > 416) → state 4: x−− (left); delete when x + 16 < −10
     (lines 3944-4032, 4045-4296).
-* Spawn state 0 has no edge motion; the per-virus random values in
-  `+0xc84`/`+0xd88` produce an up-left drift (about −45/−30 px/s) until the
-  virus reaches the left or top edge, then it starts the clockwise crawl
-  (lines 3501-3578). See `09_entities.md`.
+* Spawn state 0 has no edge motion: a random walk
+  `dx = (FPS/50)*2*dt*(Random(3648) + bias_x - 1824)/80` (y: `Random(2448)`,
+  `-1224`; lines 3489-3578) whose bias `(+0xc84/+0xd88)` was set at spawn to
+  `Random(200) + round(centre - caster) - 100` (centre 304/204), i.e. a weak
+  pull towards the screen centre plus noise of about 0.5 px/frame. A virus
+  usually hovers near the caster for a long time; once outside −8..616 /
+  −8..416 it starts the perimeter crawl. See `09_entities.md`.
+* Per-slot order (worm, then slot 0..64): walk (2 RNG draws, x then y) →
+  homing → carve → kill → edge detection (four sequential tests, later wins,
+  runs in every state) → crawl (four sequential `if`s in order 1,3,2,4, so
+  1→2 and 3→4 also move again in the same frame) → animation.
 * Sprite at `(x+16, y+56)`, size 12×12 (lines 4308-4348).
 * Damage: any worm within **6 px** is killed (`_DAT_008b9870`; lines 3843-3849);
   branch points likewise (3917-3923). The owner is excluded
   (`local_8 != local_10`, line 3844).
 * Carve: 11×11 (`pos ± 5`, `_DAT_008b9858`; lines 3764-3789).
 * Homing (job 20 only, `+0xed4 != 0` and `+0xed5 == 0`): the position moves
-  toward the caster's current branch point at **10 px/s** (`_DAT_008b986c`;
+  toward the caster's next head `+0x30/+0x38` at **10 px/s** (`_DAT_008b986c`;
   lines 3593-3705). The owner flag `+0xed5` makes the swarm alternate between
   homing and free crawl; the exact toggle rule lives in the spawn code
   (`00897ea8_FUN_00897ea8.c:1862-1871`).
@@ -527,12 +565,12 @@ Per frame (`008b42cc_FUN_008b42cc.c:4749-5021`):
 * Timer step `0.1 s` (`_DAT_008b9914` = 0.1; lines 4762-4767).
 * Frame increments and wraps at 2 → 0 (lines 4803-4816). Therefore the size
   is `12 + 2*frame` = **12 or 14 px**, never 16.
-* Sprite 0/1 width and sprite 2/3 height are set from that size; the other
-  dimension is also set from the same formula (lines 4825-4887). All four
-  sprites are square 12×12 or 14×14.
+* Only the width of sprites 2/3 (vertical) and the height of sprites 0/1
+  (horizontal) are set from that size (lines 4825-4887); the other dimension
+  stays 12. Horizontal tips are 12×(12|14), vertical tips (12|14)×12.
 * Movement: each tip moves outward at **100 px/s**
   (`_DAT_008b9880`): s0 x+, s1 x−, s2 y+, s3 y− (lines 4888-4954).
-* End: only when all four tips are out of bounds — s0.x > 650,
+* End: only when **all four** tips are out of bounds — s0.x > 650,
   s1.x < −10, s2.y > 490, s3.y < −10; then all four are hidden and
   `+0x1d0 = 0` (`008b42cc_FUN_008b42cc.c:4961-5014`).
 * Carve, after all four updates (`008b42cc_FUN_008b42cc.c:5023-5186`):
@@ -543,8 +581,9 @@ Per frame (`008b42cc_FUN_008b42cc.c:4749-5021`):
   (`|worm.x - sprite.x + 16| < 4` and the same in y); the owner is excluded
   (`local_8 != local_c`).
 
-The beam asset is 16×16, not a long strip; the effect is four small square
-“drills” growing outward from the head, not four full-length beams.
+The beam asset is 16×16, not a long strip; the effect is four small
+“drills” moving outward from the head, not four full-length beams. The laser
+stays active (blocking a new cast) until the farthest tip has left the screen.
 
 ## Death sprite ("rip")
 
@@ -606,8 +645,10 @@ if (fVar4 <= *(double *)(worm + 0x1200)) {
 else { +0x11f4 = 0; hide reticle; }
 ```
 
-* The frame is picked at random from 0..23 **every frame**; it is not played
-  in sequence. Materials are `tele00` … `tele23` (24×48).
+* The frame is deterministic: `clamp(round(24*(now - start)/(end - start)),
+  0, 23)` (`0x8a2861`, constant `0x8a293c = 24.0`; start `+0x11f8`, end
+  `+0x1200`), i.e. the 24 images play in order over the lifetime. No RNG is
+  drawn. Materials are `tele00` … `tele23` (24×48).
 * Lifetime: `+0x1200 = now + _DAT_0089d57c/FPS` = **1.0 s**
   (`00897ea8_FUN_00897ea8.c:1569-1572`; `_DAT_0089d57c` = 50).
 * Spawned by job 15 at the teleport destination `+16/+56`, size 24×48,
@@ -638,9 +679,9 @@ are hidden here but are not cleared by this function.
 | Effect | Owner field | Self-damage possible? | Evidence |
 |---|---|---|---|
 | atomic | none | **yes** | no `local_8 != local_c` check, 1013-1080 |
-| rocket | searched out of targeting, not kept | **yes** on impact | 2195-2205 |
-| killer fireball | none | yes if it curves back (spawn 7 px away) | 2914-2920 |
-| shooter shot | none | no in practice (spawn 7 px, radius 5) | 3366-3372 |
+| rocket | `local_8` = worm index | **no** | 2162 |
+| killer fireball | `local_8` = worm index | **no** | 2914-2920 |
+| shooter shot | `local_8` = worm index | **no** | 3366-3372 |
 | virus | `local_8` = worm index | **no** | 3844 |
 | laser | `local_8` = worm index | **no** | 5303-5308 |
 | digger | `+0x50` | **no** | `008bdd54_FUN_008bdd54.c:125-131` |
@@ -675,8 +716,8 @@ enemies.
 | `0x8b9858` | f32 | 5.0 | shot kill radius / fireball carve half-size |
 | `0x8b985c` | f32 | 150.0 | killer fireball speed |
 | `0x8b9860` | f32 | 110.0 | shot speed |
-| `0x8b9864` | f32 | 4.0 | shot carve half-size / laser hit box |
-| `0x8b9868` | f32 | 80.0 | divisor in the per-virus drift term (see 09 open questions) |
+| `0x8b9864` | f32 | 4.0 | shooter-shot carve half-size / laser hit box |
+| `0x8b9868` | f32 | 80.0 | divisor in the virus walk term |
 | `0x8b986c` | f32 | 10.0 | virus homing speed |
 | `0x8b9870` | f32 | 6.0 | virus kill radius |
 | `0x8b9874` | f32 | −8.0 | virus left/top crawl bound |
@@ -704,17 +745,21 @@ enemies.
 3. **Atomic cloud is 32 px above the blast.** Damage and crater stay at the
    entity, so the visual cloud is not centred on the hole.
 4. **Atomic damages its owner** and every frame of the 2.5 s cloud repeats
-   the 50 px kill test.
+   the 50 px kill test (but not the crater).
 5. **Rocket warhead cannot kill its owner.** The impact loop is guarded by
-   `if (victim != rocket_owner)` (`008b42cc:2130-2205`); targeting also
-   excludes the owner.
+   `if (victim != rocket_owner)` (`008b42cc:2162`); targeting also excludes
+   the owner. Killer fireball, shooter shots, viruses and lasers exclude their
+   owner too; atomic, bomb never do.
 6. **Rocket explosion is 32×32 for 25 frames of 0.03 s (0.75 s).** The
    24×24 value is the reset after the animation.
 7. **Fireball and laser never reach their third frame.** `frame==2` is reset
    to 0 in the same tick, so fireball is 16/18 px and laser 12/14 px.
 8. **Laser is four square tips**, not four long beams.
 9. **Death rip shrinks 16→8** while drifting at 3 px/s for 1 s.
-10. **Reticle frame is random each frame**, not an ordered animation.
+10. **Rocket explosion start clears worm slot 1's frame**, not the rocket's
+    own (see Atomic bomb and Rocket).
+11. **Virus branch-point owner test compares the owner with the slot index**
+    (`008b42cc:3917`), harmless because a virus owner has no branches.
 
 ## Open questions
 
@@ -742,11 +787,33 @@ enemies.
 * Laser code that draws long beams or rotates `laserh`/`laserv` must become
   four small square tips growing 12↔14 px and moving outward at 100 px/s.
 * Fireball growth must stop at 18; laser growth must stop at 14.
-* Rocket explosions must be 32×32 for 25 frames at 0.03 s; the 24×24 reset
-  is only the post-animation size.
+* Rocket explosions must be 32×32 for up to 25 frames at 0.03 s; the 24×24
+  reset is only the post-animation size.
 * Add owner-hit rules exactly as in the table above; do not "fix" the atomic
   and bomb self-damage in the parity build; record any intentional change in
   `15_deviations.md`.
+
+## Legacy-matching complexity (port)
+
+* `entities.rs::update_virus`: the original's per-slot order (walk, homing,
+  carve, kill, four sequential edge tests, four sequential crawl `if`s) is kept
+  verbatim because later tests override earlier ones and a state change moves
+  again in the same frame. A `match` on the state would be simpler but changes
+  trajectories at the corners. `update` also sorts viruses by (owner, slot) to
+  keep the RNG draw order.
+* `entities.rs::pull`: unclamped step (overshoot and swing-back of the rocket
+  aim point). A clamped step would be simpler but removes the aim jitter.
+* `entities.rs::Rocket::{frame, shown}` and `reset_slot_one_frame`: reproduce
+  the slot-1 `+0xef8` bug and the "material only changes on ticks" rule. A plain
+  `frame` field would be simpler but shortens/alters the explosion and drops
+  the atomic side effect.
+* `entities.rs::carve_rect`: bounds rounded separately with ties-to-even
+  (x87 `FISTP`), which differs from rounding the centre only at x.5.
+* `entities.rs::strike`: head then every branch independently, shared by all
+  effects.
+* Sprite positions of the original are float32 in the sprite object; the port
+  keeps `f64`. The difference is below 1e-3 px and only changes a carve edge at
+  exact `.5` boundaries.
 
 ## Implementation checklist
 

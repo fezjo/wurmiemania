@@ -93,6 +93,7 @@ The exceptions and the new reports below stay open.
 
 ### Weapons / jobs / effects
 - [x] Rocket impact excludes its owner.
+- [?] Weapons parity pass (2026-11-28): owner-exclusion for fireball/shooter, 9x9 shooter carve, laser end rule, atomic crater once, unclamped rocket aim, virus edge crawl, xonix span, teleporter reticle sprites, atomic blink by frame, bonus fireball spin (see `PARITY_LOG.md`).
 - [x] Bomb fuse is lethal within 7 px; blast uses the five sample points.
 - [x] Atomic cloud size/animation and the +8 px rightward blast offset are
   user-confirmed good.

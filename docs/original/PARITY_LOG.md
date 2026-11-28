@@ -92,3 +92,14 @@ it fixed.
 | 2026-11-28 | Jobs: IQ10 | IQ10 travellers and warpers press fire themselves before a lethal probe or an out-of-bounds frame, pay one frame of cost and survive while mana lasts. | `FUN_00897c84`; call sites `00897ea8:2508,2646,2717,2789,2861,2933` |
 | 2026-11-28 | Jobs: infernal/thicker | Flame angles and thicker radius advance with the unclamped frame delta; the thicker radius starts at the 1.0 floor like the original after the countdown frames; the infernal press resets the angles even without mana. | `00897ea8:1953-1962,2231-2246`; `008af568:377-391` |
 | 2026-11-28 | Jobs: cleanup | Dropped the job-time rocket target (dead: the seeker retargets every frame) and the scratch-field reuse (`job_cooldown`, `anchor_angle`) for thicker/infernal in favour of `flame_angles`, `thick_radius`, `thick_growing`. | `008b42cc:1700-1880` |
+| 2026-11-28 | Weapons | Killer fireball and shooter bullets exclude their owner again (the 11-27 entry was a misreading); shooter carve is 9×9 (`pos ± 4`), not 11×11. | `008b42cc:2914,2974,3366,3440`; disassembly `0x8b6d67` |
+| 2026-11-28 | Weapons | Laser ends only when all four tips are off-screen (was: first tip). | `008b42cc:4961-5014` |
+| 2026-11-28 | Atomic | Crater carved once on the detonation tick (no re-carve during the cloud); the detonation tick does not kill, the first kill is the next cloud tick. | `008b42cc:978-1090,1289-1400` |
+| 2026-11-28 | Rocket | Aim/body steps are unclamped (overshoot and swing-back); impact on several worms/branches plays one explosion sound per hit; the out-of-bounds test also cancels a same-frame explosion; explosion start leaves the own frame counter alone and clears slot 1's (original bug). | `008b42cc:1916-2067,2162-2540`; `008b5ace` |
+| 2026-11-28 | Effects | Every effect tests the head and then each active branch independently (a head hit no longer skips branch cuts). | all passes of `008b42cc`, `008bd87c`, `008bdd54`, `008be488` |
+| 2026-11-28 | Virus | Order per slot is walk, homing, carve, kill, edge detection, crawl (edge detection runs in every state, so free-walking viruses reach the border); RNG order is by owner then slot. | `008b42cc:3460-4300` |
+| 2026-11-28 | Xonix | Paints every column from the old to the new rounded x. | `008be250` `0x8be2d0-0x8be417` |
+| 2026-11-28 | Bomb | The fuse-expiry frame does no damage (phase switch only). | `008be488` `0x8be525-0x8be5af` |
+| 2026-11-28 | Carve | Rectangle bounds are rounded separately (ties-to-even). | `008bd87c` `0x8bd9aa` etc. |
+| 2026-11-28 | Shooter | Shots 2-7 are released in the job phase from the start-of-frame head, scheduled `now + 11.5/speed` after each release (first frame past the timer). | `00897ea8:1881-1949` |
+| 2026-11-28 | Effects render | Atomic target blinks by frame parity; bonus fireball spins randomly; shooter bullets are not rotated; teleporter reticle plays `tele00..23` over 1.0 s instead of a cyan ring. | `008b42cc:1146-1190`, `008bd87c`, `008a2734` |

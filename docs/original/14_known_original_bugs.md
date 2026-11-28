@@ -20,9 +20,9 @@ with the decompiled evidence.
    trail and die on the look-ahead probe. (`06`)
 6. Repeller has no distance limit and no zero-distance guard; it pushes
    teammates too. (`06`)
-7. Atomic bombs can kill their owner; bombs and killer fireballs have no owner
-   exclusion; the rocket impact explicitly excludes its owner; laser and virus
-   exclude only the owner, not teammates. (`07`, `09`)
+7. Atomic bombs and bombs can kill their owner; rockets, killer fireballs,
+   shooter shots, lasers and viruses exclude only the owner, not teammates.
+   (`07`, `09`)
 8. Stopper/pauser zero speed and turn flags but still run bounds, probes and
    trail painting. (`06`, `05`)
 9. The thinner/thicker disc's y upper bound is `cy+R+1` while x is `cx+R−1`. (`06`)
@@ -30,11 +30,19 @@ with the decompiled evidence.
     maximum sizes are 18 and 14 px, never 20/16. (`07`)
 11. Atomic clouds are 128×192 (2× the 64×96 textures) and the sprite is shifted
     32 px up from the damage centre. (`07`)
-12. Xonix has no visible sprite; it writes one map byte per frame and the map
-    renderer paints value 12 white. (`09`)
-13. Digger sprite frames are random `digger1/2/3/2`, not an ordered walk. (`09`)
+12. Xonix has no visible sprite; it writes value 12 from the old to the new
+    rounded x per frame and the map renderer paints it white. (`09`)
+13. Digger sprite frames are `digger1/2/3/2` from `round(8·age) mod 4`. (`09`)
 14. Death rip shrinks from 16 to 8 px while drifting at 3 px/s. (`07`)
-15. Teleporter reticle frame is random every frame, not sequential. (`09`)
+15. Teleporter reticle plays `tele00..23` in order over its lifetime. (`09`)
+16. A rocket explosion start clears `+0xef8` of worm slot 1 instead of its own
+    worm (`008b5ace`): the rocket's own frame counter keeps its flight value,
+    and worm 1's armed atomic bomb drops into the damage-only cloud phase.
+    (`07`)
+17. The virus branch-point owner test compares the owner index with the slot
+    index (`008b42cc:3917`); harmless in play. (`07`)
+18. Lasers stay active until the farthest of the four tips leaves the screen,
+    so a laser aimed near an edge blocks the next cast for seconds. (`07`)
 
 ## Bonuses
 
