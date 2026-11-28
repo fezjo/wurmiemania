@@ -28,3 +28,16 @@ Module map:
 | `src/bin/prepare_assets.rs` | BMP conversion + manifest |
 
 The reverse-engineering notes are under `../analysis/specs/`.
+
+## Debug sandbox (testing sounds, jobs, bonuses)
+
+```bash
+cargo run -- --sandbox      # or press F9 on the main menu
+```
+
+Four worms on an endless field; only the controlled one moves (steer with
+player 1's keys). All eleven bonuses sit on the field and respawn a second
+after pickup. Hotkeys: `Tab` next worm, `Q`/`E` previous/next job of the
+controlled worm, `M` infinite mana on/off, `F` let the other worms move,
+`R` wipe the field and respawn, `Esc` twice to leave. Dead worms respawn and
+the round never ends.
