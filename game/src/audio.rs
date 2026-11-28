@@ -17,13 +17,13 @@ use std::path::Path;
 /// Concurrent sound streams in the original (BASS stream slots).
 pub const MAX_VOICES: usize = 20;
 /// Playfield width in original pixels (pan reference).
-const PAN_WIDTH: f32 = 608.0;
+const PAN_WIDTH: f64 = 608.0;
 
 /// Original pan formula (`FUN_008c0674`): `Round(x * 200 / 608) - 100`,
 /// clamped to `-100..=100`; `stereo_swap` negates it.
 pub fn pan_from_x(x: f64, stereo_swap: bool) -> i32 {
     // Delphi `Round` is banker's rounding.
-    let pan = (x as f32 * 200.0 / PAN_WIDTH).round_ties_even() as i32 - 100;
+    let pan = (x * 200.0 / PAN_WIDTH).round_ties_even() as i32 - 100;
     let pan = pan.clamp(-100, 100);
     if stereo_swap {
         -pan
@@ -404,6 +404,13 @@ mod tests {
         assert_eq!(pan_from_x(-50.0, false), -100);
         assert_eq!(pan_from_x(900.0, false), 100);
         assert_eq!(pan_from_x(0.0, true), 100);
+    }
+
+    #[test]
+    fn pan_rounds_to_nearest_even_and_negates_when_swapped() {
+        assert_eq!(pan_from_x(152.0, false), -50);
+        assert_eq!(pan_from_x(456.0, false), 50);
+        assert_eq!(pan_from_x(456.0, true), -50);
     }
 
     #[test]

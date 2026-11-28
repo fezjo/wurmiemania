@@ -765,6 +765,7 @@ Comparison sources:
     warning label/texture is the original red `select_more_*` art and stays
     visible only while the row is highlighted. Awaiting an audible check.
 - [?] **Stereo swap option** negates the effect pan (`audio::pan_from_x`); not heard.
+- [?] **Audio parity pass (2026-11-28):** `sounds` toggle plays `off.mp3` when turned on, Setup Back keeps the playing track, random music starts only in the menu and during play (see `PARITY_LOG.md`). Not heard.
 
 ---
 

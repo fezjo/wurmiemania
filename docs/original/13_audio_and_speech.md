@@ -401,6 +401,13 @@ Music toggle off (`menu item 0x3ef`) calls `BASS_ChannelStop` immediately when
 the setting changes from on to off (`008a60e0:2489-2498`). Music toggle on does
 not start a track by itself; the next state trigger does.
 
+Random tracks start **only** from the two `FUN_008c0828` sites above (round
+running, main menu). The setup, about and between-rounds states never start
+music. Returning from setup with `back` (item 1) sets `DAT_0092d198`
+(`008a60e0:2215`), which makes the next menu entry skip the `dlz-i1rm.xm`
+request (`1965-1969`), so the playing track continues; every other return to
+the menu requests `dlz-i1rm.xm`.
+
 ## Sound list (sounds.dat)
 
 42 records, in file order:
@@ -439,16 +446,22 @@ All go through `FUN_008c03fc` (speech enabled, pan 0):
 | `s_neplayers.mp3` | menu selection becomes Deathmatch and fewer than 2 active players | 008a60e0:2066-2070 |
 | `s_neteams.mp3` | menu selection becomes Team Deathmatch and fewer than 2 teams | 008a60e0:2071-2075 |
 | `s_3.mp3` | countdown state 200 | 008a60e0:3406 |
-| `s_2.mp3` | countdown state 0xc9 after 0.6 s | 008a60e0:3447 |
-| `s_1.mp3` | countdown state 0xca after 0.6 s | 008a60e0:3489 |
-| `s_fight.mp3` | countdown state 0xcb after 0.6 s | 008a60e0:3531 |
+| `s_2.mp3` | state 0xc9 handler, 0.6 s after `s_3`, then enters 0xca | 008a60e0:3447 |
+| `s_1.mp3` | state 0xca handler, 0.6 s after `s_2`, then enters 0xcb | 008a60e0:3489 |
+| `s_fight.mp3` | state 0xcb handler, 0.6 s after `s_1`, then enters 0xcc | 008a60e0:3531 |
 | `s_winner.mp3` | match over: state 6 sets state 7 when `DAT_0092cf28` becomes 0, fades the music, then plays this | 008a60e0:1056-1074 |
 
-Countdown interval is `_DAT_008aaa08` ext80 = **0.6 s** (0x8aaa08).
+Countdown interval is `_DAT_008aaa08` ext80 = **0.6 s** (0x8aaa08). State
+0xcc (after `s_fight`) holds `_DAT_008aa89c` f32 = **0.5 s** before the round
+starts (`008a60e0:3563-3575`), so the cues land at 0, 0.6, 1.2 and 1.8 s and
+play begins at 2.3 s (after the 0.5 s `get_ready` pause of state 2).
 
-Winner speech delay before returning to the menu is
-`_DAT_008aa8a4` f32 = **4.0 s** when speech is enabled, otherwise
-`_DAT_008aa8a8` ext80 = **0.1 s** (`008a60e0:1070-1075`).
+`crowd.mp3` is not speech: `FUN_008c0468("crowd.mp3", 0)`, so it needs the
+`sounds` flag. State 6 arms it when the match ends (`DAT_0092d388 = 1`,
+deadline `DAT_0092d38c`); state 7 plays it once when the clock passes the
+deadline (`008a60e0:1475-1483`). The deadline is now + `_DAT_008aa8a4` f32
+= **4.0 s** when speech is enabled, otherwise now + `_DAT_008aa8a8` ext80 =
+**0.1 s** (`008a60e0:1068-1073`), i.e. the crowd waits for the winner clip.
 
 Warning clips are menu-hover warnings, not countdown warnings: they play when
 the highlighted menu item changes to Deathmatch/Team Deathmatch with too few
@@ -483,9 +496,14 @@ Volume:
 * The setting feedback sounds are inverted relative to the flag meaning:
   `sounds` item 0x3ed does
   `if (flag == 0) { flag = 1; play "off.mp3"; } else { flag = 0; play "on.mp3"; }`
-  (`008a60e0:2465-2472`). Since `flag != 0` is the enabled state in
-  `FUN_008c0468`, turning sound **on** plays `off.mp3`. The same inverted
-  pattern is used for background_effect, music and speech.
+  (`008a60e0:2465-2472`). The flag changes **before** the clip, so turning
+  sounds on plays `off.mp3` (audible) and turning them off plays a muted
+  `on.mp3`. The other flags (background_effect, music, speech, and the HUD
+  toggles at 0x3eb etc.) play the inverted clip with the same names but are
+  unaffected by the order.
+* `FUN_008c0828` is called every frame while the music channel is inactive,
+  including with music switched off, so it consumes `Random(18)` from the
+  shared LCG each frame; the port keeps an independent music RNG.
 * Speech temporarily forces `DAT_00908568 = 1`, so turning sound effects off
   does not silence speech if the speech flag is on.
 * A 20-voice limit silently drops new sounds when all slots are active.
@@ -542,6 +560,26 @@ Exact values and names:
   stereo swap 0x3f1.
 * if audio init fails: `DAT_008c8a38 = 0`, all play functions become no-ops,
   no UI.
+
+## Legacy-matching complexity in the port
+
+* `music.rs::MusicSequencer` replays the four-state machine with ramps
+  because BASS slides volume natively and the port must synthesise the fade
+  gain itself. A simpler "play, then fade timer" would lose the 1 s switch
+  fade and the rule that a request waits for a duration fade-out to finish.
+* `app.rs::update_music` starts random tracks only in the main menu and while
+  a round is running, and `SetupHit::Back` does not request the menu track
+  (`DAT_0092d198`); a blanket "keep music playing" rule would be simpler
+  but would restart or start tracks where the original is silent.
+* `app.rs` toggles: `Sounds` sets the flag before `flag_sound` so the muted
+  `on.mp3` / audible `off.mp3` asymmetry survives; no simpler equivalent
+  without changing what is heard.
+* `audio::pan_from_x` uses banker's rounding (x87 `FISTP`) and clamps; plain
+  rounding differs on exact `.5` ties only.
+* `crowd_pending`/`crowd_delay` and `welcome_pending`/`welcome_deadline`
+  mirror the original one-shot flag + deadline pairs; they could be a single
+  timer queue but then pause and menu-state exits would not cancel like the
+  original.
 
 ## Port impact
 

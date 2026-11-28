@@ -200,14 +200,13 @@ mod backend {
 
     use anyhow::{Context, Result};
     use rodio::buffer::SamplesBuffer;
-    use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
+    use rodio::{OutputStream, OutputStreamHandle, Sink};
 
     const RATE: i32 = 44_100;
 
     struct Pending {
         rx: Receiver<Result<Vec<f32>, String>>,
         path: std::path::PathBuf,
-        loop_play: bool,
     }
 
     /// Render a tracker module to interleaved stereo float PCM.
@@ -295,7 +294,7 @@ mod backend {
         /// Begin loading a track. The (slow) module render runs on a worker
         /// thread so the game never stalls; [`Backend::poll`] starts playback
         /// once it is ready.
-        pub fn play(&mut self, path: &Path, loop_play: bool) -> Result<()> {
+        pub fn play(&mut self, path: &Path) -> Result<()> {
             if let Some(old) = self.sink.take() {
                 old.stop();
             }
@@ -313,7 +312,6 @@ mod backend {
             self.pending = Some(Pending {
                 rx,
                 path: path.to_path_buf(),
-                loop_play,
             });
             self.status = format!("loading {}", path.display());
             Ok(())
@@ -334,11 +332,7 @@ mod backend {
                     Ok(sink) => {
                         sink.set_volume(self.volume * self.level);
                         let buffer = SamplesBuffer::new(2, RATE as u32, pcm);
-                        if pending.loop_play {
-                            sink.append(buffer.repeat_infinite());
-                        } else {
-                            sink.append(buffer);
-                        }
+                        sink.append(buffer);
                         self.sink = Some(sink);
                         self.status = format!("playing {}", pending.path.display());
                     }
@@ -453,13 +447,13 @@ impl MusicEngine {
         }
     }
 
-    pub fn play(&mut self, path: &Path, loop_play: bool) -> bool {
+    pub fn play(&mut self, path: &Path) -> bool {
         #[cfg(feature = "music")]
         {
             let Some(backend) = &mut self.backend else {
                 return false;
             };
-            match backend.play(path, loop_play) {
+            match backend.play(path) {
                 Ok(()) => {
                     self.status = backend.status().to_string();
                     true
@@ -472,7 +466,7 @@ impl MusicEngine {
         }
         #[cfg(not(feature = "music"))]
         {
-            let _ = (path, loop_play);
+            let _ = path;
             false
         }
     }
@@ -595,6 +589,21 @@ mod tests {
             .iter()
             .position(|c| *c == MusicCmd::Load("b.xm".into()))
             .unwrap();
+        assert!(stop < load);
+    }
+
+    #[test]
+    fn request_during_duration_fade_out_waits_for_the_stop() {
+        let mut seq = MusicSequencer::new();
+        seq.request(track("a.xm", 1.0, 2.0, 5.0));
+        seq.tick(0.0, false);
+        run(&mut seq, 5.5, true);
+        seq.request(track("b.xm", 1.0, 2.0, 5.0));
+        let cmds = run(&mut seq, 1.0, true);
+        assert!(!cmds.iter().any(|c| matches!(c, MusicCmd::Load(_) | MusicCmd::Stop)));
+        let cmds = run(&mut seq, 1.5, true);
+        let stop = cmds.iter().position(|c| *c == MusicCmd::Stop).unwrap();
+        let load = cmds.iter().position(|c| matches!(c, MusicCmd::Load(_))).unwrap();
         assert!(stop < load);
     }
 

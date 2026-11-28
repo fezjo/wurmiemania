@@ -374,7 +374,7 @@ impl App {
         };
         app.apply_volume();
         if settings.music {
-            app.play_music("dlz-i1rm.xm", true);
+            app.play_music("dlz-i1rm.xm");
         }
         Ok(app)
     }
@@ -446,7 +446,7 @@ impl App {
                 if self.clicked || self.snap.key_pressed(27) {
                     self.screen = Screen::MainMenu;
                     self.sound("menuclick.mp3");
-                    self.play_music("dlz-i1rm.xm", true);
+                    self.play_music("dlz-i1rm.xm");
                 }
             }
             Screen::Match => self.tick_match(dt),
@@ -469,7 +469,7 @@ impl App {
         self.enter_main_menu();
         self.game.phase = Phase::MainMenu;
         self.sound("menuclick.mp3");
-        self.play_music("dlz-i1rm.xm", true);
+        self.play_music("dlz-i1rm.xm");
     }
 
     /// FormCreate sets the pending flag, and the first menu frame starts a
@@ -685,7 +685,6 @@ impl App {
                 self.save_settings();
                 self.enter_main_menu();
                 self.sound("menuclick.mp3");
-                self.play_music("dlz-i1rm.xm", true);
                 return;
             }
             SetupHit::AllActive
@@ -742,9 +741,11 @@ impl App {
                 self.settings.background_effect = on;
             }
             SetupHit::Sounds => {
+                // The flag changes before the clip, so it is heard when
+                // turning sounds on (`off.mp3`) and not when turning them off.
                 let on = !self.settings.sounds;
-                self.flag_sound(on);
                 self.settings.sounds = on;
+                self.flag_sound(on);
             }
             SetupHit::Speech => {
                 let on = !self.settings.speech;
@@ -755,9 +756,7 @@ impl App {
                 let on = !self.settings.music;
                 self.flag_sound(on);
                 self.settings.music = on;
-                if on {
-                    self.play_music("dlz-i1rm.xm", true);
-                } else {
+                if !on {
                     self.stop_music_now();
                 }
             }
@@ -833,7 +832,7 @@ impl App {
                 self.round_over_time = 0.0;
             }
             match self.game.phase {
-                Phase::RoundOver => self.play_music("antipa38.mod", false),
+                Phase::RoundOver => self.play_music("antipa38.mod"),
                 Phase::MatchOver => {
                     // `008a60e0:1064-1067`: fade the music to 0 over 1 s.
                     self.music_seq.fade_out(crate::music::SWITCH_FADE);
@@ -844,7 +843,7 @@ impl App {
                     self.crowd_delay = if self.settings.speech { 4.0 } else { 0.1 };
                     self.match_over_time = 0.0;
                 }
-                Phase::MainMenu => self.play_music("dlz-i1rm.xm", true),
+                Phase::MainMenu => self.play_music("dlz-i1rm.xm"),
                 _ => {}
             }
             self.last_phase = self.game.phase;
@@ -924,7 +923,7 @@ impl App {
                 self.enter_main_menu();
                 self.game.phase = Phase::MainMenu;
                 self.sound("menuclick.mp3");
-                self.play_music("dlz-i1rm.xm", true);
+                self.play_music("dlz-i1rm.xm");
             } else if hit_rect(
                 exit_rect.0,
                 exit_rect.1,
@@ -1704,10 +1703,8 @@ impl App {
         }
     }
 
-    /// Request a track through the original fade/timer state machine. The
-    /// `_loop_play` flag is obsolete: tracks are cut by their `music.dat`
-    /// duration and followed by a random one.
-    fn play_music(&mut self, file: &str, _loop_play: bool) {
+    /// Request a track through the original fade/timer state machine.
+    fn play_music(&mut self, file: &str) {
         if !self.settings.music {
             return;
         }
@@ -1733,7 +1730,7 @@ impl App {
             MusicCmd::Load(file) => {
                 self.music.set_level(0.0);
                 let path = config::original_root().join("music").join(file);
-                self.music.play(&path, false);
+                self.music.play(&path);
             }
             MusicCmd::Gain(g) => self.music.set_level(g),
             MusicCmd::Stop => self.music.stop(),
@@ -1756,12 +1753,13 @@ impl App {
 
     fn start_match_music(&mut self) {
         if let Some(file) = self.random_music_file() {
-            self.play_music(&file, false);
+            self.play_music(&file);
         }
     }
 
     /// Drive the music state machine, and queue a random track whenever the
-    /// channel is idle during menus or play (`008a60e0:972,2046`).
+    /// channel is idle in the main menu or while a round is running
+    /// (`008a60e0:972,2046`); no other state restarts music.
     fn update_music(&mut self, dt: f64) {
         self.music.poll();
         let active = self.music.is_playing();
@@ -1769,12 +1767,15 @@ impl App {
             self.apply_music_cmd(cmd);
         }
         self.music_retry = (self.music_retry - dt).max(0.0);
-        let between = matches!(self.game.phase, Phase::RoundOver | Phase::MatchOver)
-            && self.screen == Screen::Match;
+        let autostart = match self.screen {
+            Screen::MainMenu => true,
+            Screen::Match => self.game.phase == Phase::Playing,
+            Screen::Setup | Screen::About => false,
+        };
         if self.settings.music
             && self.music.available()
             && self.music_seq.is_idle()
-            && !between
+            && autostart
             && self.music_retry <= 0.0
         {
             self.music_retry = 1.0;
@@ -1803,9 +1804,8 @@ impl App {
         }
     }
 
-    /// Setup feedback for an on/off flag. The original plays `off.mp3` when
-    /// the flag turns on and `on.mp3` when it turns off (`008a60e0:2186-2193`),
-    /// before the flag changes, so toggling `sounds` is heard only when it was on.
+    /// Setup feedback for an on/off flag: `off.mp3` when it turns on, `on.mp3`
+    /// when it turns off (`008a60e0:2186-2193`).
     fn flag_sound(&mut self, new_value: bool) {
         self.sound(if new_value { "off.mp3" } else { "on.mp3" });
     }
