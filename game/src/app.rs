@@ -83,7 +83,6 @@ pub struct App {
     /// Two-step in-match abort. A single Escape only asks for confirmation so
     /// an accidental key press cannot throw away a long match.
     abort_confirm: bool,
-    abort_confirm_timer: f64,
     warning: Option<&'static str>,
     warning_timer: f64,
     rebind: Option<(usize, KeySlot)>,
@@ -253,7 +252,6 @@ impl App {
             clicked: false,
             quit: false,
             abort_confirm: false,
-            abort_confirm_timer: 0.0,
             warning: None,
             warning_timer: 0.0,
             rebind: None,
@@ -312,7 +310,6 @@ impl App {
                 self.abort_match();
             } else {
                 self.abort_confirm = true;
-                self.abort_confirm_timer = 3.0;
                 self.sound("menuclick.mp3");
             }
             return;
@@ -321,10 +318,11 @@ impl App {
             if self.screen != Screen::Match {
                 self.abort_confirm = false;
             } else {
-                self.abort_confirm_timer -= dt;
+                // The pause never times out on its own: it ends only on a
+                // click, another key, or a second Escape (abort).
                 let other_input =
                     self.clicked || keymap::first_pressed(&self.snap).is_some();
-                if self.abort_confirm_timer <= 0.0 || other_input {
+                if other_input {
                     self.abort_confirm = false;
                 } else {
                     // Pause the match while the confirmation is on screen.
@@ -354,7 +352,6 @@ impl App {
     fn abort_match(&mut self) {
         // Original in-game abort returns to the main menu (state 4).
         self.abort_confirm = false;
-        self.abort_confirm_timer = 0.0;
         self.screen = Screen::MainMenu;
         self.game.phase = Phase::MainMenu;
         self.sound("menuclick.mp3");
