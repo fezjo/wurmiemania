@@ -40,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
     camera.render_target = Some(target.clone());
 
     let mut config_path: Option<std::path::PathBuf> = None;
+    let mut sandbox = false;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -51,9 +52,10 @@ async fn main() -> anyhow::Result<()> {
                 }
                 config_path = Some(std::path::PathBuf::from(&args[i]));
             }
+            "--sandbox" => sandbox = true,
             "--help" | "-h" => {
                 println!(
-                    "wurmiemania [--config PATH]\n\n  --config PATH   read/write settings at PATH instead of the XDG config dir"
+                    "wurmiemania [--config PATH] [--sandbox]\n\n  --config PATH   read/write settings at PATH instead of the XDG config dir\n  --sandbox       start in the debug test level (also F9 on the main menu)"
                 );
                 return Ok(());
             }
@@ -66,6 +68,9 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let mut app = App::new(config_path)?;
+    if sandbox {
+        app.start_sandbox();
+    }
 
     // Debug hook: `WURMIEMANIA_SCREENSHOT=out.png` opens the setup screen,
     // saves the logical 640x480 frame after a few frames, and exits.

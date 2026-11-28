@@ -112,6 +112,75 @@ impl App {
         self.screen = Screen::Setup;
     }
 
+    /// Enter the debug sandbox (`--sandbox`, or F9 on the main menu).
+    pub fn start_sandbox(&mut self) {
+        self.game.set_settings(self.settings);
+        self.game.start_sandbox();
+        self.screen = Screen::Match;
+        self.last_countdown = None;
+        self.last_phase = self.game.phase;
+        self.start_match_music();
+    }
+
+    /// Sandbox hotkeys: Tab worm, Q/E job, M mana, F all-move, R reset.
+    fn sandbox_keys(&mut self) {
+        if !self.game.in_sandbox() {
+            return;
+        }
+        if self.snap.key_pressed(9) {
+            self.game.sandbox_next_worm();
+        }
+        if self.snap.key_pressed(81) {
+            self.game.sandbox_cycle_job(-1);
+        }
+        if self.snap.key_pressed(69) {
+            self.game.sandbox_cycle_job(1);
+        }
+        if self.snap.key_pressed(77) {
+            self.game.sandbox_toggle_mana();
+        }
+        if self.snap.key_pressed(70) {
+            self.game.sandbox_toggle_all_move();
+        }
+        if self.snap.key_pressed(82) {
+            self.game.sandbox_reset();
+        }
+    }
+
+    fn draw_sandbox(&self) {
+        let Some(sb) = &self.game.sandbox else { return };
+        let ctl = &self.game.worms[sb.controlled];
+        // Ring around the controlled worm's head.
+        macroquad::prelude::draw_circle_lines(
+            config::screen_x(ctl.x),
+            config::screen_y(ctl.y),
+            9.0,
+            1.5,
+            ui::YELLOW,
+        );
+        let top = config::PLAYFIELD_Y + config::PLAYFIELD_DRAW_HEIGHT - 44.0;
+        draw_rectangle(
+            config::PLAYFIELD_X,
+            top,
+            config::PLAYFIELD_DRAW_WIDTH,
+            44.0,
+            Color::new(0.0, 0.0, 0.0, 0.55),
+        );
+        let line1 = format!(
+            "SANDBOX  WORM {}/{}  JOB {} - {}   MANA {}  OTHERS {}",
+            sb.controlled + 1,
+            crate::sim::sandbox::SANDBOX_WORMS,
+            ctl.job as u8,
+            crate::sim::sandbox::job_name(ctl.job).to_uppercase(),
+            if sb.infinite_mana { "INF" } else { "NORMAL" },
+            if sb.all_move { "MOVE" } else { "FROZEN" },
+        );
+        let line2 = "TAB WORM   Q/E JOB   M MANA   F OTHERS MOVE   R RESET   ESC ESC EXIT";
+        let x = config::PLAYFIELD_X + 6.0;
+        self.font.draw_text_dyn(&line1, x, top + 4.0, 0.5, ui::YELLOW);
+        self.font.draw_text_dyn(line2, x, top + 24.0, 0.45, WHITE);
+    }
+
     pub fn new(config_path: Option<std::path::PathBuf>) -> Result<Self> {
         if !config::assets_prepared() {
             anyhow::bail!(
@@ -309,6 +378,11 @@ impl App {
 
     fn tick_main_menu(&mut self) {
         self.tick_welcome_speech();
+        if self.snap.key_pressed(120) {
+            // F9: debug sandbox.
+            self.start_sandbox();
+            return;
+        }
 
         let previous = self.menu.hovered;
         self.menu.hover(self.mouse_x, self.mouse_y);
@@ -650,6 +724,7 @@ impl App {
             }
         }
 
+        self.sandbox_keys();
         self.game.update(dt, &self.snap);
         if self.game.phase == Phase::RoundOver {
             self.round_over_time += dt;
@@ -821,6 +896,7 @@ impl App {
                 self.draw_entities();
                 self.draw_bonuses();
                 self.draw_hud();
+                self.draw_sandbox();
                 self.draw_abort_confirm();
             }
         }
