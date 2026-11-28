@@ -134,5 +134,11 @@ post-parity work, including stronger AI bots.
 - `analysis/specs/` — older notes; superseded, may contain unverified claims.
 - `analysis/decomp/` — Ghidra decompilation used for the port.
 
+## License
+
+The Rust port source is licensed under the **GNU Affero General Public License,
+version 3 or later**. See [LICENSE](LICENSE).
+
 The original game is freeware and its assets remain the work of their original
-authors. Do not sell the game or its assets.
+authors. They are not relicensed by this project. Do not sell the game or its
+assets.
