@@ -129,6 +129,10 @@ impl App {
         self.screen = Screen::Setup;
     }
 
+    pub fn debug_open_about(&mut self) {
+        self.screen = Screen::About;
+    }
+
     /// Enter the debug sandbox (`--sandbox`, or F9 on the main menu).
     pub fn start_sandbox(&mut self) {
         self.game.set_settings(self.settings);
@@ -1476,7 +1480,9 @@ impl App {
                 draw_rectangle(x, 22.0, 12.0, 12.0, color);
                 draw_rectangle_lines(x, 22.0, 12.0, 12.0, 1.0, WHITE);
                 let text = game.scores[player].to_string();
-                let left = x - 1.0 + 8.0 * (text.len() as f32 - 1.0);
+                // Centre multi-digit scores on the swatch: the single-digit
+                // position is the anchor, extra digits grow both ways.
+                let left = x - 1.0 - 0.5 * 12.0 * (text.len() as f32 - 1.0);
                 draw_number_scaled(
                     &self.font,
                     &self.sizes,
