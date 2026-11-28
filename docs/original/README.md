@@ -46,6 +46,7 @@ function (and ideally a quoted snippet).
 | `13_audio_and_speech.md` | sounds, music, speech, positioning |
 | `14_known_original_bugs.md` | quirks that are part of observed behaviour |
 | `15_deviations.md` | deliberate port differences, each with reason and owner |
+| `16_legacy_complexity.md` | index of port code that is complex only because it replicates original behaviour |
 | `font_inventory.md` | pre-rendered label font identification (Cooper Black 18 px, unhinted sub-pixel; shadow/compositing rules) and available/missing glyphs |
 | `PARITY_LOG.md` | every port change made from the decompilation, with evidence |
 | `function_map.md` | address → function → document, growing as we read |
