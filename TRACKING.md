@@ -700,8 +700,11 @@ Comparison sources:
   (`every_job_can_be_activated`) and every bonus type 0..10
   (`every_bonus_type_can_be_picked_up`), on top of the existing exact-cost,
   targeting, warper/repeller, bomb, digger/xonix and virus tests.
-  Still missing: explicit assertions for every blocked/denied path, branch
-  promotion, teammate filters, edge positions, and the 14-player boundary.
+  - 2026-11-28: added the explicit denied-path matrix
+    (`every_job_is_denied_at_the_mana_floor`) and a 14-player boundary test
+    (`stopper_reaches_every_index_at_fourteen_players`). Branch promotion,
+    teammate filters and edge cases already had dedicated tests. Still
+    missing: screenshot comparisons for HUD/modal/weapon geometry.
 
 ---
 

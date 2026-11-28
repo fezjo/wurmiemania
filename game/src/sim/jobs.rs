@@ -1403,6 +1403,79 @@ mod tests {
     }
 
     #[test]
+    fn every_job_is_denied_at_the_mana_floor() {
+        // Every job pays before it acts; at the floor no job may spawn an
+        // entity, change speed or move mana. This is the denied-path matrix
+        // missing from the earlier smoke test.
+        for job in 1..=20u8 {
+            let (mut game, i) = one_worm(job, 300.0, 200.0, 0.0);
+            game.worms[i].mana = MANA_FLOOR;
+            let counts = |game: &Game| {
+                [
+                    game.entities.killer_fireballs.len(),
+                    game.entities.fireballs.len(),
+                    game.entities.bullets.len(),
+                    game.entities.shooter_volleys.len(),
+                    game.entities.lasers.len(),
+                    game.entities.rockets.len(),
+                    game.entities.atomics.len(),
+                    game.entities.bombs.len(),
+                    game.entities.diggers.len(),
+                    game.entities.xonixes.len(),
+                    game.entities.viruses.len(),
+                    game.entities.rips.len(),
+                ]
+            };
+            let before = counts(&game);
+            hold_fire(&mut game, i);
+            update(&mut game, 0.1);
+            assert_eq!(
+                game.worms[i].mana, MANA_FLOOR,
+                "job {job} spent mana below the floor"
+            );
+            assert_eq!(counts(&game), before, "job {job} spawned at the floor");
+            assert_eq!(
+                game.worms[i].speed_multiplier, 1.0,
+                "job {job} changed speed at the floor"
+            );
+            assert!(
+                game.pending_sounds.is_empty(),
+                "job {job} played an activation cue at the floor"
+            );
+        }
+    }
+
+    #[test]
+    fn stopper_reaches_every_index_at_fourteen_players() {
+        let mut settings = blank_settings();
+        for (index, player) in settings.players.iter_mut().enumerate() {
+            *player = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 40, 1);
+            if index == 0 {
+                player.job = 3; // stopper
+            }
+        }
+        let mut game = Game::with_seed(settings, 4321);
+        game.mode = MatchMode::Deathmatch;
+        game.grid.clear();
+        for index in 0..crate::sim::MAX_PLAYERS {
+            let x = if index % 2 == 0 { 120.0 } else { 480.0 };
+            let y = 20.0 + index as f64 * 26.0;
+            game.worms[index].spawn(&mut game.grid, x, y, 0.0);
+        }
+        assert_eq!(game.alive_indices().len(), crate::sim::MAX_PLAYERS);
+        game.worms[0].mana = MAX_MANA;
+        hold_fire(&mut game, 0);
+        update(&mut game, 0.1);
+        for index in 1..crate::sim::MAX_PLAYERS {
+            assert_eq!(
+                game.worms[index].paused_by,
+                Some(0),
+                "stopper did not reach worm {index}"
+            );
+        }
+    }
+
+    #[test]
     fn speeder_doubles_speed_and_drains_mana() {
         let (mut game, i) = one_worm(2, 300.0, 200.0, 0.0);
         game.worms[i].mana = MAX_MANA;
