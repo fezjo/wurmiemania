@@ -84,6 +84,8 @@ pub struct App {
     /// Player setups when Setup was opened between rounds, to find the edits.
     setup_snapshot: [PlayerSetup; MAX_PLAYERS],
     join: Option<crate::join::JoinSession>,
+    /// Setup: the player whose controls move to the next device that is used.
+    transfer_player: Option<usize>,
     quick_bind: bool,
     quick_bind_device: Option<u32>,
 
@@ -214,6 +216,34 @@ impl App {
         } else {
             0
         });
+    }
+
+    /// Hand a player's controls to the device that just produced `captured`.
+    /// The key bindings stay as they are, so the same keys now work on the
+    /// other keyboard; across device kinds they reset to that kind's defaults.
+    fn transfer_controls(&mut self, player: usize, captured: CapturedInput) {
+        let current = self.settings.players[player];
+        let was_pad = current.input_is_gamepad();
+        let is_pad = captured.kind == DeviceKind::Gamepad;
+        let tag = self
+            .keyboards
+            .device(captured.device)
+            .map_or(0, |device| crate::keyboard::name_tag(&device.name));
+        let setup = &mut self.settings.players[player];
+        if was_pad != is_pad {
+            let (left, right, fire) = if is_pad {
+                default_gamepad_controls()
+            } else {
+                default_keyboard_controls()
+            };
+            setup.key_left = left;
+            setup.key_right = right;
+            setup.key_fire = fire;
+        }
+        setup.set_input_is_gamepad(is_pad);
+        setup.set_keyboard_id(captured.device);
+        setup.set_device_name_tag(tag);
+        self.settings.per_keyboard = true;
     }
 
     fn capture_setup_input(&self) -> Option<CapturedInput> {
@@ -390,6 +420,7 @@ impl App {
             setup_return: Screen::MainMenu,
             setup_snapshot: Settings::default().players,
             join: None,
+            transfer_player: None,
             quick_bind: false,
             quick_bind_device: None,
             screen: Screen::MainMenu,
@@ -470,6 +501,23 @@ impl App {
             } else {
                 // The pause never times out on its own: it ends only on a
                 // click, another key, or a second Escape (abort).
+                if self.snap.key_pressed(113)
+                    || (self.clicked
+                        && hit_rect(
+                            PAUSE_SETUP.0,
+                            PAUSE_SETUP.1,
+                            PAUSE_SETUP.2,
+                            PAUSE_SETUP.3,
+                            self.mouse_x,
+                            self.mouse_y,
+                        ))
+                {
+                    // Setup from the pause menu: keys swap at once, the
+                    // roster changes from the next round.
+                    self.abort_confirm = false;
+                    self.open_setup_between_rounds();
+                    return;
+                }
                 let other_input =
                     self.clicked || keymap::first_pressed(&self.snap).is_some();
                 if other_input {
@@ -850,6 +898,18 @@ impl App {
             return;
         }
 
+        if let Some(player) = self.transfer_player {
+            if self.snap.key_pressed(27) || self.clicked {
+                self.transfer_player = None;
+            } else if let Some(captured) = self.keyboards.first_captured() {
+                self.transfer_controls(player, captured);
+                self.transfer_player = None;
+                self.save_settings();
+                self.sound("key.mp3");
+            }
+            return;
+        }
+
         if self.snap.key_pressed(27) {
             self.leave_setup();
             return;
@@ -902,6 +962,12 @@ impl App {
             | SetupHit::ConstantSpeed
             | SetupHit::FromSpeed
             | SetupHit::ToSpeed => unreachable!("these open a modal"),
+            SetupHit::Color(player) => {
+                // Next key pressed on any device takes the player over.
+                self.transfer_player = Some(player);
+                self.sound("menuclick.mp3");
+                return;
+            }
             SetupHit::Bonus => {
                 let on = !self.settings.bonuses;
                 self.flag_sound(on);
@@ -1175,6 +1241,18 @@ impl App {
                     |vk| keymap::key_name(vk, &self.data.keys),
                     &self.keyboards,
                 );
+                if let Some(player) = self.transfer_player {
+                    draw_rectangle(0.0, 196.0, 640.0, 60.0, Color::new(0.0, 0.0, 0.0, 0.85));
+                    let line = format!(
+                        "Player {}: press any key on the keyboard to move to",
+                        player + 1
+                    );
+                    let w = self.font.measure_text_dyn(&line, 0.8);
+                    self.font.draw_text_dyn(&line, (640.0 - w) / 2.0, 206.0, 0.8, ui::YELLOW);
+                    let hint = "(the keys stay the same; Esc or a click cancels)";
+                    let w = self.font.measure_text_dyn(hint, 0.6);
+                    self.font.draw_text_dyn(hint, (640.0 - w) / 2.0, 232.0, 0.6, WHITE);
+                }
                 if self.modal.is_none() {
                     // Port-only hint for the auto-join shortcut.
                     self.font.draw_text_dyn(
@@ -1541,6 +1619,14 @@ impl App {
             scale,
             WHITE,
         );
+        let (bx, by, bw, bh) = PAUSE_SETUP;
+        let hovered = hit_rect(bx, by, bw, bh, self.mouse_x, self.mouse_y);
+        let color = if hovered { ui::YELLOW } else { WHITE };
+        draw_rectangle_lines(bx, by, bw, bh, 1.0, color);
+        let label = "SETUP (F2)";
+        let w = self.font.measure_text_dyn(label, scale);
+        self.font
+            .draw_text_dyn(label, bx + (bw - w) * 0.5, by + 3.0, scale, color);
     }
 
     fn draw_hud(&self) {
@@ -2118,6 +2204,8 @@ impl App {
     }
 }
 
+/// Setup button on the Esc pause overlay.
+const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 24.0;
 const JOIN_UP_X: f32 = 520.0;

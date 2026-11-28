@@ -177,6 +177,8 @@ pub struct Game {
     pub scores: [u32; MAX_PLAYERS],
     pub team_scores: [u32; MAX_TEAMS],
     pub remaining_games: u32,
+    /// Roster edits made while a round was running; applied by `start_round`.
+    pending_roster: Vec<(usize, settings::PlayerSetup)>,
     /// Seconds since this round's state 0 (`now - DAT_00905360`). It runs
     /// through the countdown and is the "now" of every timer, the speed ramp
     /// and the HUD game time; only worm movement uses the clamped delta.
@@ -239,6 +241,7 @@ impl Game {
             scores: [0; MAX_PLAYERS],
             team_scores: [0; MAX_TEAMS],
             remaining_games: settings.game_count(),
+            pending_roster: Vec::new(),
             game_time: 0.0,
             phase_timer: 0.0,
             speed: settings.constant_speed() as f64,
@@ -265,12 +268,27 @@ impl Game {
         self.remaining_games = self.settings.game_count();
     }
 
-    /// Take over edited player setups between rounds. Only the listed players
-    /// change, so already rolled random jobs of everyone else are kept. The
-    /// new roster applies from the next `start_round`; scores are untouched.
+    /// Take over edited player setups. Only the listed players change, so
+    /// already rolled random jobs of everyone else are kept. Between rounds
+    /// the whole setup applies at once. While a round is running only the
+    /// controls apply at once (so a keyboard can be swapped mid-round); who
+    /// plays, teams and jobs wait for the next `start_round`. Scores stay.
     pub fn adopt_players(&mut self, changed: &[(usize, settings::PlayerSetup)]) {
+        let between_rounds = matches!(self.phase, Phase::RoundOver | Phase::MatchOver);
         for &(index, setup) in changed {
-            self.settings.players[index] = setup;
+            if between_rounds {
+                self.settings.players[index] = setup;
+                continue;
+            }
+            let player = &mut self.settings.players[index];
+            if player.kind.is_active() && setup.kind.is_active() {
+                player.key_left = setup.key_left;
+                player.key_right = setup.key_right;
+                player.key_fire = setup.key_fire;
+                player.reserved = setup.reserved;
+            }
+            self.pending_roster.retain(|(i, _)| *i != index);
+            self.pending_roster.push((index, setup));
         }
     }
 
@@ -317,6 +335,9 @@ impl Game {
     /// `get_ready` pause. The draw order (jobs, grid, AI timers, shuffle,
     /// spawn) follows `008a60e0:463-832`.
     pub fn start_round(&mut self) {
+        for (index, setup) in std::mem::take(&mut self.pending_roster) {
+            self.settings.players[index] = setup;
+        }
         self.game_time = 0.0;
         self.job_sound_gates = [jobs::SoundGate::new(); 3];
         self.grid.clear();
@@ -861,9 +882,30 @@ mod tests {
         game.settings.players[5].job = 7; // a rolled random job
         let mut edited = game.settings.players[3];
         edited.key_left = 99;
+        game.phase = Phase::RoundOver;
         game.adopt_players(&[(3, edited)]);
         assert_eq!(game.settings.players[3].key_left, 99);
         assert_eq!(game.settings.players[5].job, 7);
+    }
+
+    #[test]
+    fn mid_round_edits_swap_keys_now_and_the_roster_later() {
+        let mut game = Game::new(Settings::default());
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        let before = game.settings.players[0];
+        let mut edited = before;
+        edited.key_left = 99;
+        edited.team = 7;
+        let mut off = game.settings.players[1];
+        off.kind = crate::sim::settings::PlayerKind::Off;
+        game.adopt_players(&[(0, edited), (1, off)]);
+        assert_eq!(game.settings.players[0].key_left, 99, "keys swap at once");
+        assert_eq!(game.settings.players[0].team, before.team, "team waits");
+        assert!(game.settings.players[1].kind.is_active(), "removal waits");
+        game.start_round();
+        assert_eq!(game.settings.players[0].team, 7);
+        assert!(!game.settings.players[1].kind.is_active());
     }
 
     #[test]

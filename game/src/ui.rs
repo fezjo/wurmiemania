@@ -52,6 +52,8 @@ pub enum SetupHit {
     Active(usize),
     Team(usize),
     Job(usize),
+    /// The colour square: move this player's controls to another keyboard.
+    Color(usize),
     LeftKey(usize),
     RightKey(usize),
     FireKey(usize),
@@ -898,6 +900,9 @@ impl SetupScreen {
         for i in 0..MAX_PLAYERS {
             // 14 rows must end above the bottom section at y=302.
             let y = 98.0 + 14.0 * i as f32;
+            if settings.players[i].kind.is_active() && hit((4.0, y, 20.0, 14.0), mx, my) {
+                return Some(SetupHit::Color(i));
+            }
             if hit((84.0, y, 52.0 * 1.1, 14.0 * 1.1), mx, my) {
                 return Some(SetupHit::Team(i));
             }
@@ -1048,7 +1053,7 @@ impl SetupScreen {
                     MENU_COLOR,
                 );
             }
-            // Colour swatch (not clickable itself).
+            // Colour swatch; clicking it moves the player to another keyboard.
             label(font, sizes, swatch, 7.0, y + 2.0, 0.75, WHITE);
             // Team digit + c.
             label_scaled_from_centre(
