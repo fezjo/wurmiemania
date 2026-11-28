@@ -16,11 +16,33 @@
 
 ## Final verification pass
 - [ ] Play a full multi-round match with two humans on a real display.
-- [ ] Validate every setup modal once against the original.
-- [ ] Validate bonus beam/icon against the original footage.
-- [ ] Verify team mode and match-over screens.
+- [x] Validate every setup modal once against the original. (2026-11-28: user
+  confirmed UI modal behaviour is good, except the start-position diagram
+  placement.)
+- [x] Validate bonus beam/icon against the original footage. (2026-11-28: user
+  confirmed bonuses are correct.)
+- [ ] Verify team mode and match-over screens. (Team popup and team-count
+  extension still need work.)
 - [x] Add a small deterministic replay/regression test (`Game::with_seed` plus
   `seeded_replay_is_deterministic` in `sim/mod.rs`).
+
+## Current user-reported fixes (2026-11-28)
+- [x] Move the start-position diagram lower, level with its popup.
+- [x] Shift the atomic-bomber blast cloud slightly right.
+- [ ] Match the original infernal visual (large fire column; see the job
+  preview). **Do this last.**
+- [x] Remove the port-only worm head graphic at the user's request.
+- [x] Team popup: 14 teams, all rows inside the panel, top-aligned, plain
+  numbers. User-confirmed.
+- [x] Make the `Team` header open the team picker in apply-to-all mode.
+  User-confirmed.
+- [x] Typing a digit in the team popup selects that team.
+- [x] Fix game stuttering in both builds (`[profile.dev] opt-level = 2`;
+  debug ~6.9 ms/frame).
+- [x] Per-keyboard popup lists merged-input players too.
+- [ ] Replace the composed menu marquee with the original 81-sprite marquee
+  (optional parity item).
+- [!] Infernal visual still needs the GLScene-derived particle match.
 
 ## Deferred user feature requests
 

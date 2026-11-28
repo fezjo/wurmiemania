@@ -40,6 +40,11 @@ openmpt = ["dep:openmpt"]
 # MP3 effects + tracker music via libopenmpt.
 music = ["dep:openmpt", "audio"]
 
+[profile.dev]
+# The per-frame playfield texture upload and pixel loops are too slow at
+# opt-level 0; even `cargo run` must stay smooth for manual testing.
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"

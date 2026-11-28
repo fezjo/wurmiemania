@@ -5,26 +5,51 @@ The original UI text is **not drawn at runtime**. The words (`Bonus:`,
 `menu_items.dat` (GLScene `GLMLmenu`). The `*_sa` single-character images are a
 **separate uppercase pixel set** used for key names and dynamic digits.
 
-## Font identification
+## Font identification (resolved 2026-11-28)
 
-The title-case labels are a **Cooper** face, not Times New Roman. The earlier
-Times identification was based on the full ink bounding box; when the
-comparison is normalized by **capital height**, Cooper Black matches:
+The labels are **Cooper Black (`COOPBL.ttf`) rasterised at 18 px**, unhinted,
+with fractional glyph advances and sub-pixel pen positions, no kerning, and a
+baked drop shadow. Earlier notes (Times New Roman Bold; Cooper Black 22 px by
+"cap height"; Cooper Antique) were wrong.
 
-- reference `Bonus:` cap height ≈ 15 px;
-- Cooper Black at 22 px has cap height ≈ 15 px and the same stroke weight;
-- the T.26/URW **Cooper Antique** “Antique Regular” sample matches even more
-  closely (same sharp serifs and weight).
+How it was established (`analysis/tools/font_match/`): the ink coverage of
+184 shipped text labels was recovered as `max(R,G,B) * alpha` and compared,
+in grayscale and without thresholds, with candidate renders after a best
+integer shift. Mean error `|ref - cand| / ref ink`, each label at its best
+integer size 13-26:
 
-The exact commercial variant the user listed is **Cooper Antique Std Standard
-(D)** / **Cooper Black Std Antique (D)**. It is not available from the free
-mirrors (Cloudflare/captcha), so the port currently uses **Cooper Black 22 px**
-for the port-only `Volume:` label, normalized to the reference cap height.
-If the exact `CooperAntD`/`CooperBlackStd-Antique` font file is provided, it
-should replace Cooper Black.
+| Font | mean | labels won | width off by > 2 px |
+|---|---|---|---|
+| **Cooper Black (COOPBL)** | **0.110** | 88 | 1 |
+| Cooper Std Black | 0.130 | 43 | 1 |
+| Antique (Becker) | 0.131 | 25 | 3 |
+| Pro Poster / Poster | 0.168 | 8 / 9 | 11 |
+| Cooper Star Black / XBold | 0.224 / 0.277 | 11 / 0 | 26 / 26 |
 
-The labels also have a baked dark shadow; candidates are rendered with a 1-px
-shadow for comparison.
+Findings that matter when reproducing it:
+
+- **No hinting and no supersampling.** FreeType hinting modes were worse
+  (0.22 vs 0.09); 8x supersampling blurs stems and widens words by ~10 px.
+- **Sub-pixel pen** (exact outline at the fractional pen position) is worth
+  0.126 -> 0.093 over whole-pixel pen placement. Pen starts at x = 1.
+- **Size:** 162 of 184 labels fit 18 px best, 18 fit 17 px (mostly the
+  multi-word messages such as `Get ready`, `PLEASE WAIT`), 4 fit 19 px.
+- **Baseline:** row 14 of the 32-px canvas fits 142 of 184 labels; short
+  capitalised words often sit one row higher (+-1 px drift is normal). The
+  white `1`..`12` and `Nb` number labels sit 3 rows higher than letters; the
+  cyan `Nc` team digits use the normal baseline.
+- **Shadow:** ink copy shifted 3 px right/down, Gaussian sigma 1.8, kernel
+  radius 3 (finite: shadows end abruptly), strength 1.0.
+- **Compositing:** a pixel with any ink (coverage > 0.02) is the plain ink
+  colour at the ink's own alpha; the shadow is **not** mixed into
+  antialiased ink edges. Only ink-free pixels carry the black shadow. Mixing
+  them (the physically "correct" way) makes labels look crisper than the
+  originals.
+- Ink colours: white 59 labels, cyan 142, red 4 (`PLEASE WAIT`, `Select more
+  ...`, `Waiting`), green 3 (`LOADING`, `Ready`, `Random`).
+
+The port reproduces this in `game/src/cooper.rs` (see
+`docs/original/15_deviations.md`, "Dynamic text").
 
 ## Glyphs present in the pre-baked title-case labels
 
@@ -49,10 +74,11 @@ shadow for comparison.
 This set has **no lowercase**. It is used for dynamic key names and numeric
 values, not for the serif title-case labels.
 
-## Consequence for `Volume:`
+## Consequence for `Volume:` and dynamic text
 
-All glyphs needed for `Volume:` are present (`V` from the job labels,
-`o`/`l`/`u`/`m`/`e`/`:` from setup labels). The port does not need to extract a
-font from the labels: the current embedded `volume_sa.png` is rendered in
-Cooper Black 22 px at the reference cap height, with the same shadow. Replace
-it with the exact Cooper Antique face if that file becomes available.
+`Volume:` has no original texture. It is `game/assets/custom/volume_sa.png`,
+generated with the same pipeline as above. With the dynamic font enabled the
+whole UI (pre-rendered labels, key names, numbers, messages) is re-rendered
+from text with `cooper.rs`; the glyph coverage tables above then no longer
+limit what can be drawn. Known non-matches: the `Copyright (c) 2005 ...` line
+(different, smaller text) is left as its sprite.

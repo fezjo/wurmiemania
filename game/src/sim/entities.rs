@@ -131,6 +131,9 @@ pub const ATOMIC_CLOUD_FRAME_BASE: f64 = 2.5;
 pub const ATOMIC_RADIUS: f64 = 50.0;
 /// The cloud sprite is drawn 32 px higher; the damage position is unchanged.
 pub const ATOMIC_CLOUD_SPRITE_DY: f64 = -32.0;
+/// Port correction requested by the user: the cloud art sits slightly left
+/// of the crater. Damage/carve still use the unshifted `Atomic::x`.
+pub const ATOMIC_CLOUD_SPRITE_DX: f64 = 8.0;
 
 /// Bomb: fuse `100 / speed` s, explosion 0.5 s, five 17x17 squares.
 pub const BOMB_FUSE_BASE: f64 = 100.0;

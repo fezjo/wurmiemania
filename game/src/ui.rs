@@ -17,7 +17,7 @@ use crate::font::Font;
 use crate::keyboard::{color_for_index, KeyboardManager};
 use crate::previews::PreviewAssets;
 use crate::sim::settings::{
-    Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, SPEED_OPTIONS,
+    Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, MAX_TEAMS, SPEED_OPTIONS,
 };
 
 pub const MENU_COLOR: Color = Color::new(0.95, 0.95, 0.95, 1.0);
@@ -47,6 +47,7 @@ pub enum SetupHit {
     Back,
     AllActive,
     AllJobs,
+    AllTeams,
     Active(usize),
     Team(usize),
     Job(usize),
@@ -271,11 +272,46 @@ fn keyboard_color(id: u32, keyboards: &KeyboardManager) -> Option<Color> {
     })
 }
 
+/// Players shown under one physical keyboard. A player is listed there when
+/// their binding names this device, or when they have no usable binding and
+/// therefore fall back to the merged input from every keyboard. Merged users
+/// are returned separately so the caller can mark them with `*`.
+fn keyboard_users(
+    settings: &Settings,
+    device_id: u32,
+    available: &[u32],
+) -> (Vec<String>, Vec<String>) {
+    let mut assigned = Vec::new();
+    let mut merged = Vec::new();
+    for (index, player) in settings.players.iter().enumerate() {
+        if !player.kind.is_active() {
+            continue;
+        }
+        let id = player.keyboard_id();
+        if id == device_id && id != 0 {
+            assigned.push(format!("P{}", index + 1));
+        } else if id == 0 || !available.contains(&id) {
+            // No binding, or the bound device is unplugged: `poll` uses the
+            // merged snapshot, so this player can use this keyboard too.
+            merged.push(format!("P{}*", index + 1));
+        }
+    }
+    (assigned, merged)
+}
+
 /// Hover popup for the port-only `Keyboards:` row: a colour-coded list of the
 /// detected physical keyboards and which players are bound to each one.
 fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardManager) {
     let devices = keyboards.devices();
     let rows = devices.len().clamp(1, 8);
+    let available: Vec<u32> = devices.iter().map(|device| device.id).collect();
+    let any_merged = settings.players.iter().any(|player| {
+        if !player.kind.is_active() {
+            return false;
+        }
+        let id = player.keyboard_id();
+        id == 0 || !available.contains(&id)
+    });
     let mut warnings: Vec<&str> = Vec::new();
     if keyboards.keyd_detected() {
         warnings.push("keyd merges physical keyboards.");
@@ -291,6 +327,11 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
             0.0
         } else {
             warnings.len() as f32 * 12.0 + 2.0
+        }
+        + if any_merged && !devices.is_empty() {
+            12.0
+        } else {
+            0.0
         };
     draw_rectangle(x, y, w, h, MODAL_BG);
     let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
@@ -317,13 +358,8 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         );
         let name: String = device.name.chars().take(30).collect();
         font.draw_text_dyn(&name, x + 21.0, row_y, 0.62, MENU_COLOR);
-        let users: Vec<String> = settings
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, player)| player.kind.is_active() && player.keyboard_id() == device.id)
-            .map(|(player, _)| format!("P{}", player + 1))
-            .collect();
+        let (assigned, merged) = keyboard_users(settings, device.id, &available);
+        let users: Vec<String> = assigned.into_iter().chain(merged).collect();
         if !users.is_empty() {
             // Right-align the player list and shorten it with "+N" instead of
             // letting a full 14-player match overflow the panel.
@@ -365,6 +401,15 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
             line,
             x + 6.0,
             warning_y + index as f32 * 12.0,
+            0.55,
+            YELLOW,
+        );
+    }
+    if any_merged && !devices.is_empty() {
+        font.draw_text_dyn(
+            "* = merged input (any keyboard)",
+            x + 6.0,
+            warning_y + warnings.len() as f32 * 12.0,
             0.55,
             YELLOW,
         );
@@ -694,6 +739,7 @@ impl SetupScreen {
 
     pub fn hit_test(&self, mx: f32, my: f32) -> Option<SetupHit> {
         let header = [
+            (SetupHit::AllTeams, "team", 84.0, 78.0, 52.0, 16.0),
             (SetupHit::AllActive, "active", 158.0, 78.0, 61.0, 16.0),
             (SetupHit::AllJobs, "job", 476.0, 78.0, 35.0, 16.0),
         ];
@@ -830,7 +876,7 @@ impl SetupScreen {
         // Header.
         for (name, x, id) in [
             ("player", 7.0, None),
-            ("team", 84.0, None),
+            ("team", 84.0, Some(SetupHit::AllTeams)),
             ("active", 158.0, Some(SetupHit::AllActive)),
             ("left", 256.0, None),
             ("right", 329.0, None),
@@ -874,7 +920,7 @@ impl SetupScreen {
             label_scaled_from_centre(
                 font,
                 sizes,
-                &format!("{}c", p.team.clamp(1, 4)),
+                &p.team.clamp(1, MAX_TEAMS as u8).to_string(),
                 84.0,
                 y,
                 0.9,
@@ -1224,6 +1270,11 @@ pub enum Modal {
         player: usize,
         anchor: (f32, f32),
     },
+    /// Port extension: the `Team` column header opens the same picker, but the
+    /// chosen value is written to every active player.
+    TeamAll {
+        anchor: (f32, f32),
+    },
 }
 
 /// Result of clicking inside an active modal. `Cancel` is returned for clicks
@@ -1236,6 +1287,7 @@ pub enum ModalChoice {
     Games(u8),
     Speed(SpeedTarget, u8),
     Team(usize, u8),
+    TeamAll(u8),
     Cancel,
 }
 
@@ -1294,8 +1346,16 @@ impl ModalChoice {
                 }
                 true
             }
-            Self::Team(player, team) if (1..=4).contains(&team) => {
+            Self::Team(player, team) if (1..=MAX_TEAMS as u8).contains(&team) => {
                 settings.players[player.min(MAX_PLAYERS - 1)].team = team;
+                true
+            }
+            Self::TeamAll(team) if (1..=MAX_TEAMS as u8).contains(&team) => {
+                for player in &mut settings.players {
+                    if player.kind.is_active() {
+                        player.team = team;
+                    }
+                }
                 true
             }
             _ => false,
@@ -1335,6 +1395,13 @@ const REBIND_MOUSE_DX: f32 = -69.0;
 const REBIND_MOUSE_DY: f32 = 18.0;
 
 const START_PANEL: (f32, f32, f32, f32) = (206.0, 341.0, 260.0, 128.0);
+const START_PREVIEW_X: f32 = 464.0;
+const START_PREVIEW_SIZE: f32 = 64.0;
+/// Port correction: the original capture places the diagram at y=298, but
+/// the user wants it level with the 341..469 selection panel. Center it
+/// vertically beside the panel.
+const START_PREVIEW_Y: f32 =
+    START_PANEL.1 + (START_PANEL.3 - START_PREVIEW_SIZE) * 0.5;
 const START_CHOICE_X: f32 = 222.0;
 const START_CHOICE_Y: [f32; 6] = [357.0, 373.0, 389.0, 405.0, 421.0, 438.0];
 const START_CHOICE_W: f32 = 244.0;
@@ -1352,7 +1419,10 @@ const GAMES_PANEL_H: f32 = 124.0;
 const SPEED_PANEL_W: f32 = 68.0;
 const SPEED_PANEL_H: f32 = 188.0;
 const TEAM_PANEL_W: f32 = 48.0;
-const TEAM_PANEL_H: f32 = 92.0;
+/// The original 4-row panel was 92 px high, which clipped the 4th row (its
+/// top is 38 px below the panel top and the pitch is 16 px). The port sizes
+/// the panel to every team row so 1..=MAX_TEAMS all stay inside the frame.
+const TEAM_PANEL_H: f32 = TEAM_ROW_TOP + MAX_TEAMS as f32 * PICKER_ROW + 8.0;
 
 // Port-only master-volume row. It sits immediately right of
 // `Background Effect` on the same row and above `Music`. The original
@@ -1367,9 +1437,10 @@ const VOLUME_ROW_W: f32 = 125.0;
 const PICKER_ROW_TOP: f32 = 14.0;
 const PICKER_ROW: f32 = 16.0;
 const PICKER_CHOICE_DX: f32 = 16.0;
-/// The team popup's first row is 38 px below its panel top
-/// (`008a5ed4:75-119`); it is not the shared 14-px value.
-const TEAM_ROW_TOP: f32 = 38.0;
+/// The original 4-team popup placed its first row 38 px below the panel top;
+/// with the 14-team extension that looked like two empty rows, so the port
+/// starts the list near the top instead.
+const TEAM_ROW_TOP: f32 = 8.0;
 
 const MODAL_BG: Color = Color::new(0.0, 0.0, 0.0, 1.0);
 /// Original modal frames are cyan (`0x00FFFF`), verified in the live game.
@@ -1479,12 +1550,21 @@ impl Modal {
         }
     }
 
+    /// The `Team` column header opens the same picker as a row, but applies
+    /// the chosen team to every active player.
+    pub fn team_all_at(mouse_x: f32, mouse_y: f32) -> Self {
+        Self::TeamAll {
+            anchor: (mouse_x - 24.0, mouse_y - 62.0),
+        }
+    }
+
     /// Build the modal opened by a setup-screen hit. Toggle/bool/flags have no
     /// modal and return `None`. Popups that the original places at the mouse
     /// use `mouse_x`/`mouse_y`.
     pub fn from_setup_hit(hit: SetupHit, mouse_x: f32, mouse_y: f32) -> Option<Self> {
         Some(match hit {
             SetupHit::AllActive => Self::player_type(ModalTarget::All),
+            SetupHit::AllTeams => Self::team_all_at(mouse_x, mouse_y),
             SetupHit::Active(index) => Self::player_type(ModalTarget::Player(index)),
             SetupHit::AllJobs => Self::job_at(ModalTarget::All, mouse_x, mouse_y),
             SetupHit::Job(index) => Self::job_at(ModalTarget::Player(index), mouse_x, mouse_y),
@@ -1546,7 +1626,9 @@ impl Modal {
             Self::StartPosition => START_PANEL,
             Self::Games { anchor } => (anchor.0, anchor.1, GAMES_PANEL_W, GAMES_PANEL_H),
             Self::Speed { anchor, .. } => (anchor.0, anchor.1, SPEED_PANEL_W, SPEED_PANEL_H),
-            Self::Team { anchor, .. } => (anchor.0, anchor.1, TEAM_PANEL_W, TEAM_PANEL_H),
+            Self::Team { anchor, .. } | Self::TeamAll { anchor } => {
+                (anchor.0, anchor.1, TEAM_PANEL_W, TEAM_PANEL_H)
+            }
         }
     }
 
@@ -1663,9 +1745,16 @@ impl Modal {
                 }
             }
             Self::Team { player, anchor } => {
-                for index in 0..4 {
+                for index in 0..MAX_TEAMS {
                     if hit(Self::team_choice_rect(anchor, index), mx, my) {
                         return Some(ModalChoice::Team(player, index as u8 + 1));
+                    }
+                }
+            }
+            Self::TeamAll { anchor } => {
+                for index in 0..MAX_TEAMS {
+                    if hit(Self::team_choice_rect(anchor, index), mx, my) {
+                        return Some(ModalChoice::TeamAll(index as u8 + 1));
                     }
                 }
             }
@@ -1804,14 +1893,29 @@ impl Modal {
                         color,
                     );
                 }
-                // `008a60e0:2916-2950`: draw a 64x64 diagram with centre
-                // (496,330), top-left (464,298), only while the mouse is over
-                // one of the six rows. It never falls back to the stored value.
+                // `008a60e0:2916-2950`: draw a 64x64 diagram only while the
+                // mouse is over one of the six rows. The original placed it
+                // at y=298; the user wants it level with the selection panel,
+                // so the port centers it vertically beside the panel instead.
                 if let Some(ModalChoice::StartPosition(index)) = hovered_choice {
                     if let Some(current) = START_NAMES.get(index as usize).copied() {
                         let preview = format!("{current}_pic");
-                        if !font.draw_label_sized(&preview, 464.0, 298.0, 64.0, 64.0, WHITE) {
-                            draw_rectangle_lines(464.0, 298.0, 64.0, 64.0, 1.0, MODAL_BORDER);
+                        if !font.draw_label_sized(
+                            &preview,
+                            START_PREVIEW_X,
+                            START_PREVIEW_Y,
+                            START_PREVIEW_SIZE,
+                            START_PREVIEW_SIZE,
+                            WHITE,
+                        ) {
+                            draw_rectangle_lines(
+                                START_PREVIEW_X,
+                                START_PREVIEW_Y,
+                                START_PREVIEW_SIZE,
+                                START_PREVIEW_SIZE,
+                                1.0,
+                                MODAL_BORDER,
+                            );
                         }
                     }
                 }
@@ -1851,18 +1955,42 @@ impl Modal {
                 }
             }
             Self::Team { player, anchor } => {
-                for team in 1..=4u8 {
-                    let (x, y, _, _) = Self::team_choice_rect(anchor, team as usize - 1);
-                    let color = MENU_COLOR;
+                for team in 1..=MAX_TEAMS as u8 {
+                    // The original `1c`..`4c` materials are just cyan digits;
+                    // the `c` is a material-name suffix, not a glyph. Use the
+                    // plain number so 10..=14 look identical to 1..=9.
+                    let name = team.to_string();
+                    let (_, y, _, _) = Self::team_choice_rect(anchor, team as usize - 1);
+                    // Center every row in the panel. The dynamic font is wider
+                    // than the original narrow sprites, so left alignment
+                    // pushed the wider values to the edge.
+                    let base_w = sizes.get(&name).map(|(w, _)| w).unwrap_or(24.0);
                     label_scaled_from_centre(
                         font,
                         sizes,
-                        &format!("{team}c"),
-                        x,
+                        &name,
+                        anchor.0 + TEAM_PANEL_W * 0.5 - base_w * 0.5,
                         y,
                         1.0,
                         choice_scale(ModalChoice::Team(player, team)),
-                        color,
+                        CYAN,
+                    );
+                }
+            }
+            Self::TeamAll { anchor } => {
+                for team in 1..=MAX_TEAMS as u8 {
+                    let name = team.to_string();
+                    let (_, y, _, _) = Self::team_choice_rect(anchor, team as usize - 1);
+                    let base_w = sizes.get(&name).map(|(w, _)| w).unwrap_or(24.0);
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &name,
+                        anchor.0 + TEAM_PANEL_W * 0.5 - base_w * 0.5,
+                        y,
+                        1.0,
+                        choice_scale(ModalChoice::TeamAll(team)),
+                        CYAN,
                     );
                 }
             }
@@ -1910,7 +2038,7 @@ pub fn cycle_job(job: u8) -> u8 {
 }
 
 pub fn cycle_team(team: u8) -> u8 {
-    if team >= 4 {
+    if team >= MAX_TEAMS as u8 {
         1
     } else {
         team + 1
@@ -2139,9 +2267,14 @@ mod tests {
         // `(mouseX-8, mouseY-24+16k)`, i.e. +38 from the panel top.
         let modal = Modal::team_at(2, 100.0, 200.0);
         assert_eq!(modal.player(), Some(2));
-        assert_eq!(modal.panel_rect(), (76.0, 138.0, 48.0, 92.0));
-        for (index, team) in (1u8..=4).enumerate() {
-            let y = 138.0 + 38.0 + 16.0 * index as f32 + 8.0;
+        let (px, py, pw, ph) = modal.panel_rect();
+        assert_eq!((px, py, pw), (76.0, 138.0, 48.0));
+        for (index, team) in (1u8..=MAX_TEAMS as u8).enumerate() {
+            let y = py + TEAM_ROW_TOP + 16.0 * index as f32 + 8.0;
+            assert!(
+                y + 8.0 <= py + ph,
+                "team {team} row must stay inside the panel"
+            );
             assert_eq!(
                 modal.modal_hit(76.0 + 16.0 + 8.0, y),
                 Some(ModalChoice::Team(2, team))
@@ -2199,6 +2332,10 @@ mod tests {
             Some(Modal::job_at(ModalTarget::All, 476.0, 78.0))
         );
         assert!(matches!(
+            Modal::from_setup_hit(SetupHit::AllTeams, 84.0, 78.0),
+            Some(Modal::TeamAll { .. })
+        ));
+        assert!(matches!(
             Modal::from_setup_hit(SetupHit::LeftKey(2), 100.0, 100.0),
             Some(Modal::Rebind {
                 player: 2,
@@ -2233,5 +2370,42 @@ mod tests {
         assert!(ModalChoice::Speed(SpeedTarget::To, 9).apply(&mut settings));
         assert_eq!(settings.to_speed_index, 9);
         assert!(!ModalChoice::Cancel.apply(&mut settings));
+
+        // More than the original four teams.
+        assert!(ModalChoice::Team(1, MAX_TEAMS as u8).apply(&mut settings));
+        assert_eq!(settings.players[1].team, MAX_TEAMS as u8);
+
+        // The header picker writes to every active player.
+        assert!(ModalChoice::TeamAll(4).apply(&mut settings));
+        assert_eq!(settings.players[0].team, 4);
+        assert_eq!(settings.players[1].team, 4);
+    }
+
+    #[test]
+    fn team_header_is_clickable() {
+        let setup = SetupScreen::new();
+        assert_eq!(setup.hit_test(90.0, 82.0), Some(SetupHit::AllTeams));
+    }
+
+    #[test]
+    fn keyboard_list_marks_merged_input_players() {
+        let mut settings = Settings::default();
+        let available = [10u32, 20u32];
+        // P1/P2 are active but unassigned: they use merged input.
+        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        assert!(assigned.is_empty());
+        assert_eq!(merged, vec!["P1*".to_string(), "P2*".to_string()]);
+
+        settings.players[0].set_keyboard_id(10);
+        settings.players[1].set_keyboard_id(20);
+        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        assert_eq!(assigned, vec!["P1".to_string()]);
+        assert!(merged.is_empty());
+
+        // An unplugged binding falls back to merged input.
+        settings.players[0].set_keyboard_id(30);
+        let (assigned, merged) = keyboard_users(&settings, 10, &available);
+        assert!(assigned.is_empty());
+        assert_eq!(merged[0], "P1*");
     }
 }

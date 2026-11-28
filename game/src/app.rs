@@ -22,7 +22,9 @@ use crate::keymap;
 use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
 use crate::previews::PreviewAssets;
 use crate::render::GameView;
-use crate::sim::settings::{self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, SPEED_OPTIONS};
+use crate::sim::settings::{
+    self, Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
+};
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
 use crate::ui::{self, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
 
@@ -479,6 +481,45 @@ impl App {
                 other => other,
             };
             self.modal_anim.update(hovered, get_frame_time());
+            let team_target = match modal {
+                ui::Modal::Team { player, .. } => Some(Some(player)),
+                ui::Modal::TeamAll { .. } => Some(None),
+                _ => None,
+            };
+            if let Some(player) = team_target {
+                // Typing a digit selects that team directly. `0` is team 10;
+                // 11..=MAX_TEAMS remain clickable in the popup. `TeamAll`
+                // writes the choice to every active player.
+                let top_row = (49u8..=57u8)
+                    .find(|&vk| self.snap.key_pressed(vk))
+                    .map(|vk| vk - 48);
+                let keypad = (97u8..=105u8)
+                    .find(|&vk| self.snap.key_pressed(vk))
+                    .map(|vk| vk - 96);
+                let zero = if self.snap.key_pressed(48) || self.snap.key_pressed(96) {
+                    Some(10)
+                } else {
+                    None
+                };
+                if let Some(team) = top_row.or(keypad).or(zero) {
+                    if (1..=MAX_TEAMS as u8).contains(&team) {
+                        match player {
+                            Some(index) => self.settings.players[index].team = team,
+                            None => {
+                                for player in &mut self.settings.players {
+                                    if player.kind.is_active() {
+                                        player.team = team;
+                                    }
+                                }
+                            }
+                        }
+                        self.save_settings();
+                        self.sound("menuclick.mp3");
+                        self.modal = None;
+                    }
+                    return;
+                }
+            }
             if self.snap.key_pressed(27) {
                 self.modal = None;
                 return;
@@ -594,6 +635,11 @@ impl App {
                         player.job = next;
                     }
                 }
+            }
+            SetupHit::AllTeams => {
+                // Handled by `Modal::from_setup_hit` above: the header opens
+                // the team picker in apply-to-all mode.
+                changed = false;
             }
             SetupHit::Active(i) => {
                 self.settings.players[i].kind = self.settings.players[i].kind.cycle();
@@ -1043,7 +1089,7 @@ impl App {
             if a.detonated() {
                 draw(
                     &a.material(),
-                    a.x,
+                    a.x + crate::sim::entities::ATOMIC_CLOUD_SPRITE_DX,
                     a.y + a.sprite_dy,
                     a.sprite_width() as f32,
                     a.sprite_height() as f32,
@@ -1345,41 +1391,78 @@ impl App {
                 );
             }
         } else {
-            for team in 1..=4u8 {
-                if !game.settings.players.iter().any(|p| p.kind.is_active() && p.team == team) {
-                    continue;
+            let teams: Vec<u8> = (1..=MAX_TEAMS as u8)
+                .filter(|&team| {
+                    game.settings
+                        .players
+                        .iter()
+                        .any(|p| p.kind.is_active() && p.team == team)
+                })
+                .collect();
+            if teams.len() <= 5 {
+                for team in teams {
+                    let idx = (team - 1) as usize;
+                    // `008bbfe8:498-663` team layout. The `team` sprite is
+                    // 51.2x25.6 (height/width were swapped in an earlier note),
+                    // centred at (210+87t,35); its ink lands at x≈186, y≈24.
+                    // The team number uses the plain digit texture in a 32x32
+                    // sprite centred at (246+87t,38), and the score digits sit at
+                    // y=48 with their ink at y≈37.
+                    let base = 87.0 * idx as f32;
+                    self.font
+                        .draw_label_sized("team", 184.4 + base, 22.2, 51.2, 25.6, WHITE);
+                    ui::label(
+                        &self.font,
+                        &self.sizes,
+                        &team.to_string(),
+                        230.0 + base,
+                        22.0,
+                        1.0,
+                        WHITE,
+                    );
+                    let text = game.team_scores[idx].to_string();
+                    let step = 8.0;
+                    let right_x = 186.0 + base + step * (text.len() as f32 - 1.0);
+                    draw_number_scaled(
+                        &self.font,
+                        &self.sizes,
+                        game.team_scores[idx] as i64,
+                        right_x,
+                        36.0,
+                        step,
+                        0.8,
+                    );
                 }
-                let idx = (team - 1) as usize;
-                // `008bbfe8:498-663` team layout. The `team` sprite is
-                // 51.2x25.6 (height/width were swapped in an earlier note),
-                // centred at (210+87t,35); its ink lands at x≈186, y≈24.
-                // The team number uses the plain digit texture in a 32x32
-                // sprite centred at (246+87t,38), and the score digits sit at
-                // y=48 with their ink at y≈37.
-                let base = 87.0 * idx as f32;
-                self.font
-                    .draw_label_sized("team", 184.4 + base, 22.2, 51.2, 25.6, WHITE);
-                ui::label(
-                    &self.font,
-                    &self.sizes,
-                    &team.to_string(),
-                    230.0 + base,
-                    22.0,
-                    1.0,
-                    WHITE,
-                );
-                let text = game.team_scores[idx].to_string();
-                let step = 8.0;
-                let right_x = 186.0 + base + step * (text.len() as f32 - 1.0);
-                draw_number_scaled(
-                    &self.font,
-                    &self.sizes,
-                    game.team_scores[idx] as i64,
-                    right_x,
-                    36.0,
-                    step,
-                    0.8,
-                );
+            } else {
+                // Port-only extension: more than five teams. Drop the `team`
+                // word and compress the columns so every active team remains
+                // visible without running off the 640-px frame.
+                let pitch = ((640.0 - 184.0 - 60.0) / teams.len() as f32).max(20.0);
+                for (column, team) in teams.iter().enumerate() {
+                    let idx = (*team - 1) as usize;
+                    let x = 184.0 + pitch * column as f32;
+                    ui::label(
+                        &self.font,
+                        &self.sizes,
+                        &team.to_string(),
+                        x,
+                        22.0,
+                        0.8,
+                        WHITE,
+                    );
+                    let text = game.team_scores[idx].to_string();
+                    let step = 8.0;
+                    let right_x = x + step * (text.len() as f32 - 1.0);
+                    draw_number_scaled(
+                        &self.font,
+                        &self.sizes,
+                        game.team_scores[idx] as i64,
+                        right_x,
+                        36.0,
+                        step,
+                        0.8,
+                    );
+                }
             }
         }
     }

@@ -6,8 +6,7 @@
 //! required.
 
 use macroquad::prelude::{
-    draw_circle, draw_rectangle_lines, draw_texture_ex, Color, DrawTextureParams, FilterMode,
-    Texture2D, Vec2, WHITE,
+    draw_rectangle_lines, draw_texture_ex, DrawTextureParams, FilterMode, Texture2D, Vec2, WHITE,
 };
 
 use crate::config;
@@ -108,7 +107,7 @@ impl GameView {
         }
     }
 
-    pub fn draw(&self, game: &Game) {
+    pub fn draw(&self, _game: &Game) {
         draw_texture_ex(
             &self.texture,
             config::PLAYFIELD_X,
@@ -133,32 +132,9 @@ impl GameView {
             WHITE,
         );
 
-        if game.phase.is_countdown() && !game.worms_visible {
-            return;
-        }
-
-        // The original worm is a raster trail plus a bright GLScene head/glow.
-        // It is not a BMP, so approximate the observed grey-white blob with
-        // concentric circles: about 26 px across at the 640x480 camera scale,
-        // with the player colour showing at the fringe.
-        let time = macroquad::prelude::get_time();
-        for worm in &game.worms {
-            if !worm.active || !worm.alive {
-                continue;
-            }
-            let cx = config::screen_x(worm.x);
-            let cy = config::screen_y(worm.y);
-            let surge = 1.0 + 0.08 * ((time * 9.0 + worm.index as f64).sin()) as f32;
-            let color = Color::new(
-                worm.color[0] as f32 / 255.0,
-                worm.color[1] as f32 / 255.0,
-                worm.color[2] as f32 / 255.0,
-                0.45,
-            );
-            draw_circle(cx, cy, 13.0 * surge, Color::new(1.0, 1.0, 1.0, 0.16));
-            draw_circle(cx, cy, 9.0 * surge, color);
-            draw_circle(cx, cy, 5.0 * surge, Color::new(1.0, 1.0, 1.0, 0.8));
-        }
+        // The user asked to remove the port-only head graphic entirely. The
+        // original head is a runtime GLScene light/glow object; the port now
+        // shows only the raster trail.
     }
 }
 

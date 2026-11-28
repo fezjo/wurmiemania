@@ -111,6 +111,11 @@ distribution. `manifest.ron` stores the tight alpha bounding box and uses
 text and falls back to macroquad's built-in font for characters that have no
 original glyph (lowercase, accented letters, most punctuation).
 
+When `assets/fonts/COOPBL.ttf` exists, the loader instead renders all text
+(including the pre-rendered label words) at runtime with `src/cooper.rs`;
+`WURMIEMANIA_DYNAMIC_FONT=0` restores the sprite path. The label stem -> text
+table is `src/label_text.rs`.
+
 ### Multi-character labels
 
 The other 164 alpha item images are complete labels, not glyphs. Examples:

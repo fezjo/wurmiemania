@@ -16,6 +16,9 @@ cargo run --bin prepare_assets                              # first time only
 cargo run --release --bin wurmiemania                       # play
 ```
 
+Both build profiles are usable for play. The dev profile is compiled with
+`opt-level = 2` so `cargo run` stays smooth; `--release` is still faster.
+
 Sound and music are on by default. On Linux they need the ALSA development
 libraries and `libopenmpt`; without those, build with `--no-default-features`.
 
@@ -33,6 +36,15 @@ More players and rebinding are in Setup.
 Two players can share the same keys if each has their own keyboard (Linux). In
 Setup, switch `Keyboards:` to `MULTI`. If it says `No access`, run
 `sudo usermod -aG input "$USER"` and log in again.
+
+## Text rendering
+
+All text is drawn with a runtime Cooper Black rasteriser
+(`game/src/cooper.rs`, font at `game/assets/fonts/COOPBL.ttf`) that
+reproduces the original pre-rendered labels. Set `WURMIEMANIA_DYNAMIC_FONT=0`
+(or `DYNAMIC_FONT_DEFAULT = false` in `game/src/font.rs`) to use the original
+bitmap sprites instead. `WURMIEMANIA_SCREENSHOT=out.png` saves the setup
+screen to a PNG and exits (debugging aid).
 
 ## Known gaps
 
