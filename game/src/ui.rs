@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use macroquad::prelude::{
-    draw_rectangle, draw_rectangle_lines, draw_texture_ex, Color, DrawTextureParams, Rect, Vec2,
+    draw_rectangle, draw_texture_ex, Color, DrawTextureParams, Rect, Vec2,
     WHITE,
 };
 
@@ -1931,7 +1931,7 @@ impl Modal {
                             START_PREVIEW_SIZE,
                             WHITE,
                         ) {
-                            draw_rectangle_lines(
+                            draw_frame(
                                 START_PREVIEW_X,
                                 START_PREVIEW_Y,
                                 START_PREVIEW_SIZE,
@@ -2036,6 +2036,16 @@ pub fn draw_modal(
 
 pub fn modal_hit(modal: &Modal, mx: f32, my: f32) -> Option<ModalChoice> {
     modal.modal_hit(mx, my)
+}
+
+/// Rectangle outline of `thickness` px inside `(x, y, w, h)`.
+/// `draw_rectangle_lines` loses its left and bottom edges on this render
+/// target, so the edges are drawn as four filled rectangles.
+pub fn draw_frame(x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) {
+    draw_rectangle(x, y, w, thickness, color);
+    draw_rectangle(x, y + h - thickness, w, thickness, color);
+    draw_rectangle(x, y, thickness, h, color);
+    draw_rectangle(x + w - thickness, y, thickness, h, color);
 }
 
 pub fn about(font: &Font, sizes: &LabelSizes) {

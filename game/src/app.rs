@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use macroquad::prelude::{
-    clear_background, draw_rectangle, draw_rectangle_lines, draw_texture_ex, get_frame_time,
+    clear_background, draw_rectangle, draw_texture_ex, get_frame_time,
     is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color, MouseButton, Rect,
     Vec2, BLACK, WHITE,
 };
@@ -1276,11 +1276,7 @@ impl App {
                     let (x, y, w, h) = SETUP_JOIN;
                     let hovered = hit_rect(x, y, w, h, self.mouse_x, self.mouse_y);
                     let color = if hovered { ui::YELLOW } else { WHITE };
-                    draw_rectangle_lines(x, y, w, h, 1.0, color);
-                    let text = "Auto-join keyboards (F3)";
-                    let tw = self.font.measure_text_dyn(text, 0.6);
-                    self.font
-                        .draw_text_dyn(text, x + (w - tw) * 0.5, y + 4.0, 0.6, color);
+                    draw_button(&self.font, (x, y, w, h), "Auto-join keyboards (F3)", 0.6, color);
                 }
                 if let Some(modal) = &self.modal {
                     ui::draw_modal(
@@ -1345,15 +1341,15 @@ impl App {
             match i {
                 0..=3 => {
                     let y = 64.0 + 90.0 * i as f32;
-                    draw_rectangle_lines(5.0, y, 7.0, 82.0, 1.0, WHITE);
-                    draw_rectangle(6.0, y, 3.0, len, bright);
-                    draw_rectangle(9.0, y, 2.0, len, dark);
+                    crate::ui::draw_frame(5.0, y, 7.0, 83.0, 1.0, WHITE);
+                    draw_rectangle(6.0, y + 1.0, 3.0, len, bright);
+                    draw_rectangle(9.0, y + 1.0, 2.0, len, dark);
                 }
                 4..=7 => {
                     let y = 64.0 + 90.0 * (i - 4) as f32;
-                    draw_rectangle_lines(629.0, y, 7.0, 82.0, 1.0, WHITE);
-                    draw_rectangle(630.0, y, 3.0, len, bright);
-                    draw_rectangle(633.0, y, 2.0, len, dark);
+                    crate::ui::draw_frame(629.0, y, 7.0, 83.0, 1.0, WHITE);
+                    draw_rectangle(630.0, y + 1.0, 3.0, len, bright);
+                    draw_rectangle(633.0, y + 1.0, 2.0, len, dark);
                 }
                 _ => {
                     let x = if six_bottom {
@@ -1361,9 +1357,9 @@ impl App {
                     } else {
                         144.0 + 90.0 * (i - 8) as f32
                     };
-                    draw_rectangle_lines(x, 469.0, 83.0, 6.0, 1.0, WHITE);
-                    draw_rectangle(x + 1.0, 469.0, len, 3.0, bright);
-                    draw_rectangle(x + 1.0, 472.0, len, 2.0, dark);
+                    crate::ui::draw_frame(x, 469.0, 83.0, 7.0, 1.0, WHITE);
+                    draw_rectangle(x + 1.0, 470.0, len, 3.0, bright);
+                    draw_rectangle(x + 1.0, 473.0, len, 2.0, dark);
                 }
             }
         }
@@ -1641,11 +1637,7 @@ impl App {
         let (bx, by, bw, bh) = PAUSE_SETUP;
         let hovered = hit_rect(bx, by, bw, bh, self.mouse_x, self.mouse_y);
         let color = if hovered { ui::YELLOW } else { WHITE };
-        draw_rectangle_lines(bx, by, bw, bh, 1.0, color);
-        let label = "SETUP (F2)";
-        let w = self.font.measure_text_dyn(label, scale);
-        self.font
-            .draw_text_dyn(label, bx + (bw - w) * 0.5, by + 3.0, scale, color);
+        draw_button(&self.font, (bx, by, bw, bh), "SETUP (F2)", scale, color);
     }
 
     fn draw_hud(&self) {
@@ -1785,7 +1777,7 @@ impl App {
             let color = Color::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
             draw_rectangle(x, y, size, size, color);
             if size >= 5.0 {
-                draw_rectangle_lines(x, y, size, size, 1.0, WHITE);
+                crate::ui::draw_frame(x, y, size, size, 1.0, WHITE);
             }
         }
     }
@@ -1837,8 +1829,7 @@ impl App {
                 (JOIN_FLIP_X, "<>"),
                 (JOIN_REMOVE_X, "x"),
             ] {
-                draw_rectangle_lines(x, y, 20.0, 18.0, 1.0, grey);
-                font.draw_text_dyn(label, x + 4.0, y + 2.0, 0.6, white);
+                draw_button(font, (x, y, 20.0, 18.0), label, 0.6, white);
             }
         }
         let mut y = JOIN_ROW_Y + JOIN_ROW_H * session.rows().len() as f32 + 6.0;
@@ -1858,8 +1849,7 @@ impl App {
             (JOIN_CANCEL, "Cancel".to_string(), true),
         ] {
             let c = if enabled { white } else { grey };
-            draw_rectangle_lines(rect.0, rect.1, rect.2, rect.3, 1.0, c);
-            font.draw_text_dyn(&label, rect.0 + 12.0, rect.1 + 4.0, 0.7, c);
+            draw_button(font, rect, &label, 0.7, c);
         }
         font.draw_text_dyn(
             "^ v move (row 1 = player 1, green)   <> swap left/right   x drop a row   Esc cancels",
@@ -1887,7 +1877,7 @@ impl App {
                     1.0,
                 );
                 draw_rectangle(x, 22.0, 12.0, 12.0, color);
-                draw_rectangle_lines(x, 22.0, 12.0, 12.0, 1.0, WHITE);
+                crate::ui::draw_frame(x, 22.0, 12.0, 12.0, 1.0, WHITE);
                 let text = game.scores[player].to_string();
                 // Centre multi-digit scores on the swatch: the single-digit
                 // position is the anchor, extra digits grow both ways.
@@ -2249,6 +2239,16 @@ const JOIN_REMOVE_X: f32 = 600.0;
 const JOIN_APPLY: (f32, f32, f32, f32) = (190.0, 436.0, 110.0, 24.0);
 const JOIN_CANCEL: (f32, f32, f32, f32) = (340.0, 436.0, 110.0, 24.0);
 
+/// A framed button with its label centred in the box.
+fn draw_button(font: &Font, rect: (f32, f32, f32, f32), label: &str, scale: f32, color: Color) {
+    let (x, y, w, h) = rect;
+    crate::ui::draw_frame(x, y, w, h, 1.0, color);
+    let tw = font.measure_text_dyn(label, scale);
+    // Text is drawn from its top; a cap-height of about 0.55 em at this font.
+    let th = 22.0 * scale;
+    font.draw_text_dyn(label, x + (w - tw) * 0.5, y + (h - th) * 0.5, scale, color);
+}
+
 /// Order of a quick bind: the keys are pressed left, fire, right.
 fn quick_bind_next(slot: KeySlot) -> Option<KeySlot> {
     match slot {
@@ -2368,6 +2368,6 @@ pub fn clear_frame() {
 /// Unused helper reserved for the debug browser / future overlays.
 pub fn draw_border(rect: Rect, color: Color) {
     draw_rectangle(rect.x, rect.y, rect.w, rect.h, color);
-    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, color);
+    crate::ui::draw_frame(rect.x, rect.y, rect.w, rect.h, 1.0, color);
     let _ = (Vec2::ZERO, Job::None, GAME_COUNT_OPTIONS, SPEED_OPTIONS, PathBuf::new());
 }

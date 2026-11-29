@@ -6,7 +6,7 @@
 //! required.
 
 use macroquad::prelude::{
-    draw_rectangle_lines, draw_texture_ex, DrawTextureParams, FilterMode, Texture2D, Vec2, WHITE,
+    draw_texture_ex, DrawTextureParams, FilterMode, Texture2D, Vec2, WHITE,
 };
 
 use crate::config;
@@ -141,7 +141,7 @@ impl GameView {
         );
 
         // `008b240c:369-377`: white rectangle (16,56)-(624,464).
-        draw_rectangle_lines(
+        crate::ui::draw_frame(
             config::PLAYFIELD_X,
             config::PLAYFIELD_Y,
             config::PLAYFIELD_DRAW_WIDTH,
