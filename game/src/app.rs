@@ -483,17 +483,14 @@ impl App {
             self.warning = None;
         }
 
-        // Escape during a match is destructive (it drops the whole match), so
-        // require a second press. The first press pauses and shows an overlay;
-        // any other input cancels it. The original aborts immediately, but the
-        // user explicitly asked for this safety deviation.
+        // Escape during a match only pauses (people hit it by accident). The
+        // match is dropped solely by clicking ABORT on the pause overlay. Any
+        // other input resumes. The original aborts on Escape immediately, but
+        // the user explicitly asked for this safety deviation.
         if self.screen == Screen::Match && self.snap.key_pressed(27) {
-            if self.abort_confirm {
-                self.abort_match();
-            } else {
-                self.abort_confirm = true;
-                self.sound("menuclick.mp3");
-            }
+            // A second Escape resumes; only the ABORT button (mouse) aborts.
+            self.abort_confirm = !self.abort_confirm;
+            self.sound("menuclick.mp3");
             return;
         }
         if self.abort_confirm {
@@ -501,7 +498,20 @@ impl App {
                 self.abort_confirm = false;
             } else {
                 // The pause never times out on its own: it ends only on a
-                // click, another key, or a second Escape (abort).
+                // click or key (a click on ABORT drops the match).
+                if self.clicked
+                    && hit_rect(
+                        PAUSE_ABORT.0,
+                        PAUSE_ABORT.1,
+                        PAUSE_ABORT.2,
+                        PAUSE_ABORT.3,
+                        self.mouse_x,
+                        self.mouse_y,
+                    )
+                {
+                    self.abort_match();
+                    return;
+                }
                 if self.snap.key_pressed(113)
                     || (self.clicked
                         && hit_rect(
@@ -1625,8 +1635,8 @@ impl App {
             config::FRAME_HEIGHT as f32,
         );
         draw_rectangle(frame.x, frame.y, frame.w, frame.h, Color::new(0.0, 0.0, 0.0, 0.65));
-        let line1 = "PRESS ESC AGAIN TO ABORT THE MATCH";
-        let line2 = "ANY OTHER KEY OR CLICK CONTINUES";
+        let line1 = "PAUSED";
+        let line2 = "ESC, ANY KEY OR CLICK CONTINUES";
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
         let w2 = self.font.measure_text_dyn(line2, scale);
@@ -1648,6 +1658,10 @@ impl App {
         let hovered = hit_rect(bx, by, bw, bh, self.mouse_x, self.mouse_y);
         let color = if hovered { ui::YELLOW } else { WHITE };
         draw_button(&self.font, (bx, by, bw, bh), "SETUP (F2)", scale, color);
+        let (ax, ay, aw, ah) = PAUSE_ABORT;
+        let hovered = hit_rect(ax, ay, aw, ah, self.mouse_x, self.mouse_y);
+        let color = if hovered { ui::YELLOW } else { WHITE };
+        draw_button(&self.font, (ax, ay, aw, ah), "ABORT MATCH", scale, color);
     }
 
     fn draw_hud(&self) {
@@ -2253,6 +2267,7 @@ impl App {
 const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
 /// Setup button on the Esc pause overlay.
 const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
+const PAUSE_ABORT: (f32, f32, f32, f32) = (220.0, 298.0, 200.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 22.0;
 const JOIN_SKIP_W: f32 = 62.0;

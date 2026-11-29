@@ -40,5 +40,5 @@ Four worms on a walled field (walls kill, so the Warper can be tested by holding
 player 1's keys). All eleven bonuses sit on the field and respawn a second
 after pickup. Hotkeys: `Tab` next worm, `Q`/`E` previous/next job of the
 controlled worm, `M` infinite mana on/off, `F` let the other worms move,
-`R` wipe the field and respawn, `Esc` twice to leave. Dead worms respawn and
+`R` wipe the field and respawn, `Esc` pauses (click ABORT MATCH to leave). Dead worms respawn and
 the round never ends (no win condition).
