@@ -254,6 +254,11 @@ pub fn key_name(vk: u8, keys: &[crate::dat::KeyBinding]) -> String {
             220 => "lomnitkoopacne".to_string(),
             222 => "apostrof".to_string(),
             189 => "minus".to_string(),
+            16 => "shift".to_string(),
+            17 => "ctrl".to_string(),
+            18 => "alt".to_string(),
+            9 => "tab".to_string(),
+            20 => "caps".to_string(),
             // The original keys.dat has no backquote entry and uses code 96
             // for Numpad0, so use a distinct OEM code and name.
             192 => "grave".to_string(),
@@ -287,5 +292,6 @@ mod tests {
         assert_eq!(key_name(192, &[]), "grave");
         assert_eq!(key_name(188, &[]), "ciarka");
         assert_eq!(key_name(186, &[]), "bodkociarka");
+        assert_eq!(key_name(16, &[]), "shift");
     }
 }

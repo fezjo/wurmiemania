@@ -146,7 +146,7 @@ impl App {
     /// Screenshot hook: the join screen with two ready rows and one pending.
     pub fn debug_open_join(&mut self) {
         let mut session = crate::join::JoinSession::new();
-        for (id, keys) in [(1u32, [65u8, 83, 68]), (1, [105, 102, 99]), (2, [37, 32, 39])] {
+        for (id, keys) in [(1u32, [65u8, 83, 68]), (1, [105, 102, 99]), (2, [40, 38, 16])] {
             for _ in 0..3 {
                 for key in keys {
                     session.record(id, "Acme USB Keyboard", DeviceKind::Keyboard, key);
@@ -154,6 +154,7 @@ impl App {
             }
         }
         session.record(3, "Other Keyboard", DeviceKind::Keyboard, 74);
+        session.toggle_skip(3);
         self.join = Some(session);
         self.screen = Screen::Join;
     }
@@ -568,6 +569,7 @@ impl App {
             self.screen = Screen::Setup;
             return;
         };
+        session.set_time(macroquad::prelude::get_time());
         for edge in self.keyboards.captured_edges() {
             let name = self
                 .keyboards
@@ -586,25 +588,33 @@ impl App {
             return;
         }
         let (mx, my) = (self.mouse_x, self.mouse_y);
-        for row in 0..session.rows().len() {
-            let y = JOIN_ROW_Y + JOIN_ROW_H * row as f32;
+        for slot in 0..MAX_PLAYERS {
+            let y = JOIN_ROW_Y + JOIN_ROW_H * slot as f32;
+            if session.row_at(slot).is_none() {
+                if hit_rect(JOIN_UP_X, y, JOIN_SKIP_W, 18.0, mx, my) {
+                    session.toggle_skip(slot);
+                    self.sound("menuclick.mp3");
+                    return;
+                }
+                continue;
+            }
             if hit_rect(JOIN_UP_X, y, 20.0, 18.0, mx, my) {
-                session.move_up(row);
+                session.move_up(slot);
                 self.sound("menuclick.mp3");
                 return;
             }
             if hit_rect(JOIN_DOWN_X, y, 20.0, 18.0, mx, my) {
-                session.move_down(row);
+                session.move_down(slot);
                 self.sound("menuclick.mp3");
                 return;
             }
             if hit_rect(JOIN_FLIP_X, y, 20.0, 18.0, mx, my) {
-                session.flip(row);
+                session.flip(slot);
                 self.sound("menuclick.mp3");
                 return;
             }
             if hit_rect(JOIN_REMOVE_X, y, 20.0, 18.0, mx, my) {
-                session.remove(row);
+                session.remove(slot);
                 self.sound("menuclick.mp3");
                 return;
             }
@@ -618,22 +628,27 @@ impl App {
         }
     }
 
-    /// Turn the join rows into players, in row order: row 1 is player 1.
-    /// Slots after the last row that were humans are switched off; CPU
+    /// Turn the join slots into players: slot 1 is player 1 (green), and so
+    /// on. Free and skipped slots that held a human are switched off; CPU
     /// players, teams and jobs stay as they are.
     fn apply_join(&mut self) {
         let Some(session) = self.join.take() else {
             return;
         };
-        let ready: Vec<_> = session.rows().to_vec();
-        if ready.is_empty() {
+        if session.rows().is_empty() {
             self.join = Some(session);
             self.sound("off.mp3");
             return;
         }
-        for (slot, row) in ready.iter().enumerate() {
-            let (left, right, fire) = row.controls();
+        for slot in 0..MAX_PLAYERS {
             let player = &mut self.settings.players[slot];
+            let Some(row) = session.row_at(slot) else {
+                if player.kind == PlayerKind::Human {
+                    player.kind = PlayerKind::Off;
+                }
+                continue;
+            };
+            let (left, right, fire) = row.controls();
             player.kind = PlayerKind::Human;
             player.key_left = left;
             player.key_right = right;
@@ -641,11 +656,6 @@ impl App {
             player.set_input_is_gamepad(row.kind == DeviceKind::Gamepad);
             player.set_keyboard_id(row.device);
             player.set_device_name_tag(crate::keyboard::name_tag(&row.name));
-        }
-        for player in self.settings.players.iter_mut().skip(ready.len()) {
-            if player.kind == PlayerKind::Human {
-                player.kind = PlayerKind::Off;
-            }
         }
         self.settings.per_keyboard = true;
         self.save_settings();
@@ -1799,17 +1809,30 @@ impl App {
             grey,
         );
         font.draw_text_dyn("left  fire  right", 290.0, 42.0, 0.45, grey);
-        for (row, trace) in session.rows().iter().enumerate() {
-            let y = JOIN_ROW_Y + JOIN_ROW_H * row as f32;
-            let rgb = crate::sim::grid::tcolor_rgb(crate::sim::grid::WORM_COLORS[row]);
+        for slot in 0..MAX_PLAYERS {
+            let y = JOIN_ROW_Y + JOIN_ROW_H * slot as f32;
+            let rgb = crate::sim::grid::tcolor_rgb(crate::sim::grid::WORM_COLORS[slot]);
             let color = Color::new(
                 rgb[0] as f32 / 255.0,
                 rgb[1] as f32 / 255.0,
                 rgb[2] as f32 / 255.0,
                 1.0,
             );
+            let skipped = session.is_skipped(slot);
             draw_rectangle(20.0, y + 2.0, 16.0, 14.0, color);
-            font.draw_text_dyn(&(row + 1).to_string(), 44.0, y, 0.7, white);
+            font.draw_text_dyn(&(slot + 1).to_string(), 44.0, y, 0.7, white);
+            let Some(trace) = session.row_at(slot) else {
+                let text = if skipped { "skipped" } else { "free" };
+                font.draw_text_dyn(text, 76.0, y + 2.0, 0.5, grey);
+                draw_button(
+                    font,
+                    (JOIN_UP_X, y, JOIN_SKIP_W, 18.0),
+                    if skipped { "use" } else { "skip" },
+                    0.6,
+                    white,
+                );
+                continue;
+            };
             let mut name = trace.name.clone();
             if name.chars().count() > 22 {
                 name = name.chars().take(21).collect::<String>() + "…";
@@ -1832,7 +1855,7 @@ impl App {
                 draw_button(font, (x, y, 20.0, 18.0), label, 0.6, white);
             }
         }
-        let mut y = JOIN_ROW_Y + JOIN_ROW_H * session.rows().len() as f32 + 6.0;
+        let mut y = JOIN_ROW_Y + JOIN_ROW_H * MAX_PLAYERS as f32 + 4.0;
         for trace in session.pending() {
             font.draw_text_dyn(
                 &format!("{}: keep pressing… {}/3 keys", trace.name, trace.progress()),
@@ -1841,7 +1864,7 @@ impl App {
                 0.5,
                 grey,
             );
-            y += 18.0;
+            y += 14.0;
         }
         let ready = session.ready_count();
         for (rect, label, enabled) in [
@@ -1852,7 +1875,7 @@ impl App {
             draw_button(font, rect, &label, 0.7, c);
         }
         font.draw_text_dyn(
-            "^ v move (row 1 = player 1, green)   <> swap left/right   x drop a row   Esc cancels",
+            "Colours go to players in the order they started pressing.  skip: leave a colour unused  ^ v move  <> swap left/right  x drop",
             20.0,
             412.0,
             0.5,
@@ -2231,7 +2254,8 @@ const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
 /// Setup button on the Esc pause overlay.
 const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
-const JOIN_ROW_H: f32 = 24.0;
+const JOIN_ROW_H: f32 = 22.0;
+const JOIN_SKIP_W: f32 = 62.0;
 const JOIN_UP_X: f32 = 516.0;
 const JOIN_DOWN_X: f32 = 542.0;
 const JOIN_FLIP_X: f32 = 572.0;

@@ -208,24 +208,39 @@ pub fn assign_roles(keys: [u8; 3], trans: [[u32; 3]; 3]) -> (u8, u8, u8) {
     (keys[left], keys[right], keys[fire])
 }
 
+/// Credit per press that went from one key of a group to another one: keys
+/// pressed one after the other belong together. Small, so geometry dominates
+/// unless it is a toss-up (a 3x3 block is rows or columns).
+const TOGETHER_BONUS: f32 = 0.05;
+/// At most this many such presses count per group.
+const TOGETHER_CAP: u32 = 12;
+
+/// Cost of one candidate group: its chain length minus the credit for presses
+/// that moved between its keys. `pairs` holds those counts for `keys`.
+fn group_cost(keys: &[u8], pairs: &[u32], i: usize, j: usize, k: usize) -> f32 {
+    let n = keys.len();
+    let together = (pairs[i * n + j] + pairs[i * n + k] + pairs[j * n + k]).min(TOGETHER_CAP);
+    chain(best_points([keys[i], keys[j], keys[k]])) - TOGETHER_BONUS * together as f32
+}
+
 /// Split distinct keys (a multiple of three, in any order) into groups of
-/// three with the least total chain length.
-fn partition(keys: &[u8]) -> Vec<[u8; 3]> {
-    let keys: Vec<u8> = keys.to_vec();
+/// three with the least total cost. `pairs[a * n + b]` counts the presses that
+/// went directly between keys `a` and `b`, in either direction.
+fn partition(keys: &[u8], pairs: &[u32]) -> Vec<[u8; 3]> {
     let n = keys.len() / 3 * 3;
     let keys = &keys[..n];
     if n < 3 {
         return Vec::new();
     }
     if n > EXACT_KEYS {
-        return partition_greedy(keys);
+        return partition_greedy(keys, pairs);
     }
     let idx = |i: usize, j: usize, k: usize| (i * n + j) * n + k;
     let mut cost = vec![0.0f32; n * n * n];
     for i in 0..n {
         for j in i + 1..n {
             for k in j + 1..n {
-                cost[idx(i, j, k)] = chain(best_points([keys[i], keys[j], keys[k]]));
+                cost[idx(i, j, k)] = group_cost(keys, pairs, i, j, k);
             }
         }
     }
@@ -269,13 +284,13 @@ fn partition(keys: &[u8]) -> Vec<[u8; 3]> {
 
 /// Partition for many keys: take the tightest triples first, then keep
 /// swapping single keys between two groups while that shortens the total.
-fn partition_greedy(keys: &[u8]) -> Vec<[u8; 3]> {
+fn partition_greedy(keys: &[u8], pairs: &[u32]) -> Vec<[u8; 3]> {
     let n = keys.len();
     let mut triples: Vec<(f32, [usize; 3])> = Vec::new();
     for i in 0..n {
         for j in i + 1..n {
             for k in j + 1..n {
-                triples.push((chain(best_points([keys[i], keys[j], keys[k]])), [i, j, k]));
+                triples.push((group_cost(keys, pairs, i, j, k), [i, j, k]));
             }
         }
     }
@@ -288,7 +303,7 @@ fn partition_greedy(keys: &[u8]) -> Vec<[u8; 3]> {
             groups.push(*t);
         }
     }
-    let cost = |g: &[usize; 3]| chain(best_points([keys[g[0]], keys[g[1]], keys[g[2]]]));
+    let cost = |g: &[usize; 3]| group_cost(keys, pairs, g[0], g[1], g[2]);
     loop {
         let mut improved = false;
         for x in 0..groups.len() {
@@ -325,11 +340,24 @@ pub struct Trace {
     pub kind: DeviceKind,
     /// `(code, presses)` in first-press order.
     counts: Vec<(u8, u32)>,
-    /// The most recent presses, oldest first.
-    seq: Vec<u8>,
+    /// When each key was first pressed.
+    first_times: Vec<(u8, f64)>,
+    /// The most recent presses, oldest first. The flag marks the first press
+    /// of a burst, i.e. one after a pause.
+    seq: Vec<(u8, bool)>,
+    /// Time of the last press.
+    last_t: f64,
     /// Groups found for a set of solid keys (sorted), reused until it changes.
     cache: Option<(Vec<u8>, Vec<[u8; 3]>)>,
 }
+
+/// A player found on a device: sorted keys, `(left, right, fire)`, and when
+/// the first of the keys was pressed.
+type FoundPlayer = ([u8; 3], (u8, u8, u8), f64);
+
+/// A pause longer than this (seconds) between two presses on a device ends a
+/// burst: keys on either side of it were not pressed "together".
+const BURST_GAP: f64 = 1.0;
 
 /// How many presses a device remembers for the press-order evidence.
 const SEQ_LEN: usize = 1200;
@@ -341,7 +369,9 @@ impl Trace {
             name: name.to_string(),
             kind,
             counts: Vec::new(),
+            first_times: Vec::new(),
             seq: Vec::new(),
+            last_t: f64::NEG_INFINITY,
             cache: None,
         }
     }
@@ -351,22 +381,28 @@ impl Trace {
     fn forget(&mut self, keys: [u8; 3]) {
         if self.kind == DeviceKind::Gamepad {
             self.counts.clear();
+            self.first_times.clear();
             self.seq.clear();
         } else {
             self.counts.retain(|(c, _)| !keys.contains(c));
-            self.seq.retain(|c| !keys.contains(c));
+            self.first_times.retain(|(c, _)| !keys.contains(c));
+            self.seq.retain(|(c, _)| !keys.contains(c));
         }
         self.cache = None;
     }
 
-    fn record(&mut self, code: u8) {
+    fn record(&mut self, code: u8, now: f64) {
         if self.seq.len() >= SEQ_LEN {
             self.seq.drain(..SEQ_LEN / 2);
         }
-        self.seq.push(code);
+        self.seq.push((code, now - self.last_t > BURST_GAP));
+        self.last_t = now;
         match self.counts.iter_mut().find(|(c, _)| *c == code) {
             Some((_, n)) => *n += 1,
-            None => self.counts.push((code, 1)),
+            None => {
+                self.counts.push((code, 1));
+                self.first_times.push((code, now));
+            }
         }
     }
 
@@ -387,7 +423,7 @@ impl Trace {
         let decay = 0.5f32.powf(1.0 / half_life);
         let mut weights = vec![0.0f32; 256];
         let mut w = 1.0f32;
-        for &code in self.seq.iter().rev() {
+        for &(code, _) in self.seq.iter().rev() {
             weights[code as usize] += w;
             w *= decay;
         }
@@ -401,11 +437,41 @@ impl Trace {
         keys.into_iter().map(|(c, _)| c).collect()
     }
 
+    /// How often a press of one of `keys` was directly followed by a press of
+    /// another one of them: `result[a * n + b]`, both directions summed.
+    fn pair_counts(&self, keys: &[u8]) -> Vec<u32> {
+        let n = keys.len();
+        let mut at = [usize::MAX; 256];
+        for (i, &k) in keys.iter().enumerate() {
+            at[k as usize] = i;
+        }
+        let mut pairs = vec![0u32; n * n];
+        let mut previous = usize::MAX;
+        for &(code, burst_start) in &self.seq {
+            if burst_start {
+                previous = usize::MAX;
+            }
+            let i = at[code as usize];
+            if i == usize::MAX {
+                continue;
+            }
+            if previous != usize::MAX && previous != i {
+                pairs[previous * n + i] += 1;
+                pairs[i * n + previous] += 1;
+            }
+            previous = i;
+        }
+        pairs
+    }
+
     /// Press-after-press counts among the three keys of a group.
     fn transitions(&self, keys: [u8; 3]) -> [[u32; 3]; 3] {
         let mut t = [[0u32; 3]; 3];
         let mut previous: Option<usize> = None;
-        for &code in &self.seq {
+        for &(code, burst_start) in &self.seq {
+            if burst_start {
+                previous = None;
+            }
             let Some(at) = keys.iter().position(|&k| k == code) else {
                 continue;
             };
@@ -419,13 +485,22 @@ impl Trace {
         t
     }
 
+    /// When the first key of a group was pressed: who started pressing first.
+    fn first_press(&self, keys: [u8; 3]) -> f64 {
+        self.first_times
+            .iter()
+            .filter(|(c, _)| self.kind == DeviceKind::Gamepad || keys.contains(c))
+            .map(|&(_, t)| t)
+            .fold(f64::INFINITY, f64::min)
+    }
+
     /// Players on this device: `(sorted keys, (left, right, fire))`.
-    fn players(&mut self) -> Vec<([u8; 3], (u8, u8, u8))> {
+    fn players(&mut self) -> Vec<FoundPlayer> {
         match self.kind {
             DeviceKind::Gamepad => {
                 let presses: u32 = self.counts.iter().map(|&(_, n)| n).sum();
                 if presses >= MIN_PRESSES {
-                    vec![([0; 3], default_gamepad_controls())]
+                    vec![([0; 3], default_gamepad_controls(), self.first_press([0; 3]))]
                 } else {
                     Vec::new()
                 }
@@ -434,12 +509,15 @@ impl Trace {
                 // The least relevant keys beyond a multiple of three are strays.
                 let mut kept = self.solid_keys();
                 kept.truncate(kept.len() / 3 * 3);
+                // The pairing evidence grows with every press, so the cache is
+                // renewed every few presses, and at once when the keys change.
                 let mut set = kept.clone();
                 set.sort_unstable();
+                set.push((self.seq.len() / 6) as u8);
                 let groups = match &self.cache {
                     Some((cached, groups)) if *cached == set => groups.clone(),
                     _ => {
-                        let groups = partition(&kept);
+                        let groups = partition(&kept, &self.pair_counts(&kept));
                         self.cache = Some((set, groups.clone()));
                         groups
                     }
@@ -448,7 +526,7 @@ impl Trace {
                     .into_iter()
                     .map(|mut group| {
                         group.sort_unstable();
-                        (group, assign_roles(group, self.transitions(group)))
+                        (group, assign_roles(group, self.transitions(group)), self.first_press(group))
                     })
                     .collect()
             }
@@ -470,9 +548,13 @@ pub struct JoinRow {
     pub device: u32,
     pub name: String,
     pub kind: DeviceKind,
+    /// Colour slot (player number minus one) this player takes.
+    pub slot: usize,
     /// Sorted keys: the identity of the row while it is being rearranged.
     keys: [u8; 3],
     inferred: (u8, u8, u8),
+    /// When the first of its keys was pressed.
+    first_t: f64,
     /// The user swapped left and right.
     pub flipped: bool,
 }
@@ -489,11 +571,19 @@ impl JoinRow {
     }
 }
 
-/// The whole join screen state.
+/// The whole join screen state: one slot per player colour. Players found by
+/// pressing keys take the free slots in the order they started pressing;
+/// a free slot can be skipped so that colour stays unused.
 #[derive(Debug, Default)]
 pub struct JoinSession {
+    /// Current time in seconds, set by the caller before recording presses.
+    now: f64,
     traces: Vec<Trace>,
+    /// Sorted by slot.
     rows: Vec<JoinRow>,
+    skipped: [bool; MAX_PLAYERS],
+    /// The user moved a row: stop re-assigning slots by who pressed first.
+    manual_order: bool,
 }
 
 impl JoinSession {
@@ -501,15 +591,20 @@ impl JoinSession {
         Self::default()
     }
 
+    /// Tell the session the time (any monotonic clock, in seconds).
+    pub fn set_time(&mut self, now: f64) {
+        self.now = now;
+    }
+
     pub fn record(&mut self, id: u32, name: &str, kind: DeviceKind, code: u8) {
         if kind == DeviceKind::Keyboard && ignored(code) {
             return;
         }
         if let Some(trace) = self.traces.iter_mut().find(|t| t.id == id) {
-            trace.record(code);
+            trace.record(code, self.now);
         } else if self.traces.len() < MAX_PLAYERS {
             let mut trace = Trace::new(id, name, kind);
-            trace.record(code);
+            trace.record(code, self.now);
             self.traces.push(trace);
         } else {
             return;
@@ -518,37 +613,71 @@ impl JoinSession {
     }
 
     /// Recompute the rows from the evidence. Rows that still exist keep their
-    /// place and their flip; new ones go to the end.
+    /// slot and their flip; new ones take free slots, earliest starter first.
     fn refresh(&mut self) {
         let mut fresh: Vec<JoinRow> = Vec::new();
         for trace in &mut self.traces {
-            for (keys, inferred) in trace.players() {
+            for (keys, inferred, first_t) in trace.players() {
                 fresh.push(JoinRow {
+                    first_t,
                     device: trace.id,
                     name: trace.name.clone(),
                     kind: trace.kind,
+                    slot: usize::MAX,
                     keys,
                     inferred,
                     flipped: false,
                 });
             }
         }
-        let mut rows = Vec::new();
+        let mut rows: Vec<JoinRow> = Vec::new();
         for old in &self.rows {
             if let Some(at) = fresh.iter().position(|r| r.device == old.device && r.keys == old.keys) {
                 let mut row = fresh.remove(at);
                 row.flipped = old.flipped;
+                row.slot = old.slot;
                 rows.push(row);
             }
         }
+        fresh.sort_by(|a, b| a.first_t.total_cmp(&b.first_t));
         rows.extend(fresh);
-        rows.truncate(MAX_PLAYERS);
+        if self.manual_order {
+            // Placed by hand: keep the slots, give new rows the free ones.
+            let mut taken = [false; MAX_PLAYERS];
+            for row in rows.iter().filter(|r| r.slot < MAX_PLAYERS) {
+                taken[row.slot] = true;
+            }
+            for row in rows.iter_mut().filter(|r| r.slot == usize::MAX) {
+                if let Some(free) = (0..MAX_PLAYERS).find(|&i| !taken[i] && !self.skipped[i]) {
+                    taken[free] = true;
+                    row.slot = free;
+                }
+            }
+        } else {
+            // Whoever started pressing first is the earlier player: hand the
+            // unskipped slots out in that order.
+            rows.sort_by(|a, b| a.first_t.total_cmp(&b.first_t));
+            let mut free = (0..MAX_PLAYERS).filter(|&i| !self.skipped[i]);
+            for row in rows.iter_mut() {
+                row.slot = free.next().unwrap_or(usize::MAX);
+            }
+        }
+        rows.retain(|r| r.slot < MAX_PLAYERS);
+        rows.sort_by_key(|r| r.slot);
         self.rows = rows;
     }
 
-    /// Rows in player order.
+    /// Rows in slot order.
     pub fn rows(&self) -> &[JoinRow] {
         &self.rows
+    }
+
+    pub fn row_at(&self, slot: usize) -> Option<&JoinRow> {
+        self.rows.iter().find(|r| r.slot == slot)
+    }
+
+    pub fn is_skipped(&self, slot: usize) -> bool {
+        self.skipped.get(slot).copied().unwrap_or(false)
     }
 
     /// Devices that were used but do not have a full group of keys yet.
@@ -560,31 +689,59 @@ impl JoinSession {
             .collect()
     }
 
-    pub fn move_up(&mut self, row: usize) {
-        if row > 0 && row < self.rows.len() {
-            self.rows.swap(row - 1, row);
+    /// Swap what is in `slot` with its neighbour above (a player or a gap).
+    pub fn move_up(&mut self, slot: usize) {
+        if slot > 0 && slot < MAX_PLAYERS {
+            self.swap_slots(slot - 1, slot);
         }
     }
 
-    pub fn move_down(&mut self, row: usize) {
-        if row + 1 < self.rows.len() {
-            self.rows.swap(row, row + 1);
+    pub fn move_down(&mut self, slot: usize) {
+        if slot + 1 < MAX_PLAYERS {
+            self.swap_slots(slot, slot + 1);
         }
     }
 
-    /// Swap left and right of a row (a vertical or diagonal group can be
-    /// meant either way).
-    pub fn flip(&mut self, row: usize) {
-        if let Some(row) = self.rows.get_mut(row) {
+    fn swap_slots(&mut self, a: usize, b: usize) {
+        self.manual_order = true;
+        for row in &mut self.rows {
+            if row.slot == a {
+                row.slot = b;
+            } else if row.slot == b {
+                row.slot = a;
+            }
+        }
+        // A colour that a player now sits on is in use, not skipped.
+        for slot in [a, b] {
+            if self.rows.iter().any(|r| r.slot == slot) {
+                self.skipped[slot] = false;
+            }
+        }
+        self.rows.sort_by_key(|r| r.slot);
+    }
+
+    /// Leave a free colour unused (or take it back). Only free slots can be
+    /// skipped.
+    pub fn toggle_skip(&mut self, slot: usize) {
+        if slot < MAX_PLAYERS && self.row_at(slot).is_none() {
+            self.skipped[slot] = !self.skipped[slot];
+            self.refresh();
+        }
+    }
+
+    /// Swap left and right of the player in a slot (a vertical or diagonal
+    /// group can be meant either way).
+    pub fn flip(&mut self, slot: usize) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.slot == slot) {
             row.flipped = !row.flipped;
         }
     }
 
-    /// Drop a row, e.g. a stray device that is not a player. Its keys are
+    /// Drop the player in a slot, e.g. a stray device. Their keys are
     /// forgotten, so pressing them again adds the player back.
-    pub fn remove(&mut self, row: usize) {
-        if row < self.rows.len() {
-            let gone = self.rows.remove(row);
+    pub fn remove(&mut self, slot: usize) {
+        if let Some(at) = self.rows.iter().position(|r| r.slot == slot) {
+            let gone = self.rows.remove(at);
             if let Some(trace) = self.traces.iter_mut().find(|t| t.id == gone.device) {
                 trace.forget(gone.keys);
             }
@@ -608,9 +765,15 @@ mod tests {
     fn press(session: &mut JoinSession, id: u32, keys: &[u8], times: usize) {
         for _ in 0..times {
             for &k in keys {
+                session.set_time(session.now + 0.2);
                 session.record(id, "kbd", KB, k);
             }
         }
+    }
+
+    /// A pause: whoever presses next starts a new burst.
+    fn pause(session: &mut JoinSession) {
+        session.set_time(session.now + 3.0);
     }
 
     /// Roles from the geometry alone, without any press order.
@@ -742,6 +905,97 @@ mod tests {
     }
 
     #[test]
+    fn pressing_columns_one_after_another_gives_columns_not_rows() {
+        // A 3x3 block is rows or columns by geometry alone. Q A Z, then
+        // W S X, then E D C, each a few times: columns.
+        let mut s = JoinSession::new();
+        press(&mut s, 1, &[81, 65, 90], 4);
+        pause(&mut s);
+        press(&mut s, 1, &[87, 83, 88], 4);
+        pause(&mut s);
+        press(&mut s, 1, &[69, 68, 67], 4);
+        assert_eq!(s.rows().len(), 3);
+        let mut fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
+        fires.sort_unstable();
+        assert_eq!(fires, vec![65, 68, 83]); // A, D, S
+        // The same keys pressed row by row are rows.
+        let mut s = JoinSession::new();
+        press(&mut s, 1, &[81, 87, 69], 4);
+        pause(&mut s);
+        press(&mut s, 1, &[65, 83, 68], 4);
+        pause(&mut s);
+        press(&mut s, 1, &[90, 88, 67], 4);
+        let mut fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
+        fires.sort_unstable();
+        assert_eq!(fires, vec![83, 87, 88]); // W, S, X
+    }
+
+    #[test]
+    fn pauses_separate_groups_even_with_a_single_round_each() {
+        // Q A Z once... twice, pause, W S X twice, pause, E D C twice.
+        let mut s = JoinSession::new();
+        for keys in [[81u8, 65, 90], [87, 83, 88], [69, 68, 67]] {
+            press(&mut s, 1, &keys, 2);
+            pause(&mut s);
+        }
+        let mut fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
+        fires.sort_unstable();
+        assert_eq!(fires, vec![65, 68, 83]);
+    }
+
+    #[test]
+    fn colours_follow_who_started_pressing_first() {
+        let mut s = JoinSession::new();
+        // A starts, then B starts and finishes first; A finishes later.
+        s.set_time(1.0);
+        s.record(1, "kbd", KB, 65); // A's first key
+        s.set_time(2.0);
+        press(&mut s, 2, &[37, 40, 39], 2); // B: complete at once
+        s.set_time(10.0);
+        press(&mut s, 1, &[65, 83, 68], 2); // A completes
+        let fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
+        assert_eq!(fires, vec![83, 40], "A (started first) is player 1");
+        // Once rows are moved by hand, more presses do not re-sort them.
+        s.move_down(0);
+        press(&mut s, 1, &[65, 83, 68], 1);
+        let fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
+        assert_eq!(fires, vec![40, 83]);
+    }
+
+    #[test]
+    fn skipping_a_colour_leaves_that_slot_unused() {
+        let mut s = JoinSession::new();
+        press(&mut s, 1, &[65, 83, 68], 2);
+        // Skip slot 2 (the third colour) before anyone else joins.
+        s.toggle_skip(1);
+        press(&mut s, 2, &[37, 40, 39], 2);
+        press(&mut s, 3, &[74, 75, 76], 2);
+        let slots: Vec<usize> = s.rows().iter().map(|r| r.slot).collect();
+        assert_eq!(slots, vec![0, 2, 3], "slot 1 is skipped");
+        assert!(s.is_skipped(1) && s.row_at(1).is_none());
+        // Un-skipping hands it to the next in line again.
+        s.toggle_skip(1);
+        let slots: Vec<usize> = s.rows().iter().map(|r| r.slot).collect();
+        assert_eq!(slots, vec![0, 1, 2]);
+        // A player cannot be skipped.
+        s.toggle_skip(0);
+        assert!(!s.is_skipped(0));
+    }
+
+    #[test]
+    fn moving_a_player_into_a_gap_skips_the_colour_they_left() {
+        let mut s = JoinSession::new();
+        press(&mut s, 1, &[65, 83, 68], 2);
+        press(&mut s, 2, &[37, 40, 39], 2);
+        s.move_down(1); // second player moves from slot 1 to slot 2
+        let slots: Vec<usize> = s.rows().iter().map(|r| r.slot).collect();
+        assert_eq!(slots, vec![0, 2]);
+        press(&mut s, 3, &[74, 75, 76], 2);
+        let slots: Vec<usize> = s.rows().iter().map(|r| r.slot).collect();
+        assert_eq!(slots, vec![0, 1, 2], "the next newcomer takes the gap");
+    }
+
+    #[test]
     fn stray_key_does_not_displace_a_group() {
         let mut s = JoinSession::new();
         press(&mut s, 1, &[74, 75, 76], 4);
@@ -835,6 +1089,24 @@ pub fn control_name(kind: DeviceKind, code: u8) -> String {
         39 => "Right".into(),
         40 => "Down".into(),
         96..=105 => format!("Num{}", code - 96),
+        16 => "Shift".into(),
+        17 => "Ctrl".into(),
+        18 => "Alt".into(),
+        9 => "Tab".into(),
+        20 => "Caps".into(),
+        8 => "Bksp".into(),
+        45 => "Ins".into(),
+        46 => "Del".into(),
+        36 => "Home".into(),
+        35 => "End".into(),
+        33 => "PgUp".into(),
+        34 => "PgDn".into(),
+        42 | 106 => "Num*".into(),
+        107 => "Num+".into(),
+        109 => "Num-".into(),
+        110 => "Num.".into(),
+        111 => "Num/".into(),
+        144 => "NumLk".into(),
         188 => ",".into(),
         190 => ".".into(),
         191 => "/".into(),

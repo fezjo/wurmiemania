@@ -53,8 +53,11 @@ space), up to a whole team on one keyboard. The middle key is fire. If the
 presses go round clearly (`W E Q W E Q` means `Q W E`), that decides left and
 right. Otherwise a horizontal or diagonal group is left = leftmost, and a
 vertical group turns differently on the two halves of the keyboard (`Q A Z`
-on the left, `' [ -` on the right). `<>` swaps a row. Move rows with `^` / `v` to choose player colours (row 1 is
-player 1, green), drop stray rows with `x`, then Apply.
+on the left, `' [ -` on the right). `<>` swaps left and right.
+The screen lists all player colours; players take them in the order they
+started pressing (the first to start is player 1, green). `skip` leaves a free
+colour unused, `^` / `v` move a player to another colour, `x` drops a stray
+row, then Apply.
 
 Moving a player to another keyboard: click the player's colour square in Setup
 and press any key on the new keyboard; the keys stay the same.
