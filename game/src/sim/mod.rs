@@ -179,6 +179,9 @@ pub struct Game {
     pub remaining_games: u32,
     /// Roster edits made while a round was running; applied by `start_round`.
     pending_roster: Vec<(usize, settings::PlayerSetup)>,
+    /// True for players whose class was rolled from "random" for this setup;
+    /// the HUD shows their rolled class next to the mana bar.
+    pub job_rolled: [bool; MAX_PLAYERS],
     /// Seconds since this round's state 0 (`now - DAT_00905360`). It runs
     /// through the countdown and is the "now" of every timer, the speed ramp
     /// and the HUD game time; only worm movement uses the clamped delta.
@@ -242,6 +245,7 @@ impl Game {
             team_scores: [0; MAX_TEAMS],
             remaining_games: settings.game_count(),
             pending_roster: Vec::new(),
+            job_rolled: [false; MAX_PLAYERS],
             game_time: 0.0,
             phase_timer: 0.0,
             speed: settings.constant_speed() as f64,
@@ -262,6 +266,7 @@ impl Game {
 
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
+        self.job_rolled = [false; MAX_PLAYERS];
         for (i, worm) in self.worms.iter_mut().enumerate() {
             *worm = Worm::from_setup(i, &self.settings.players[i], WORM_COLORS[i]);
         }
@@ -278,6 +283,7 @@ impl Game {
         for &(index, setup) in changed {
             if between_rounds {
                 self.settings.players[index] = setup;
+                self.job_rolled[index] = false;
                 continue;
             }
             let player = &mut self.settings.players[index];
@@ -337,6 +343,7 @@ impl Game {
     pub fn start_round(&mut self) {
         for (index, setup) in std::mem::take(&mut self.pending_roster) {
             self.settings.players[index] = setup;
+            self.job_rolled[index] = false;
         }
         self.game_time = 0.0;
         self.job_sound_gates = [jobs::SoundGate::new(); 3];
@@ -352,9 +359,10 @@ impl Game {
 
         // A random job is rolled once and written back to the setup, so it
         // stays fixed for later rounds and matches.
-        for player in &mut self.settings.players {
+        for (index, player) in self.settings.players.iter_mut().enumerate() {
             if player.job == 0xff {
                 player.job = (self.rng.range(20) + 1) as u8;
+                self.job_rolled[index] = true;
             }
         }
 

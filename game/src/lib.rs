@@ -13,6 +13,7 @@ pub mod firefx;
 pub mod font;
 pub mod keyboard;
 pub mod label_text;
+pub mod job_icons;
 pub mod join;
 pub mod keymap;
 pub mod marquee;

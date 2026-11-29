@@ -1358,15 +1358,23 @@ impl App {
                 1.0,
             );
             let len = mana_len(worm.mana);
+            let icon = self.game.job_rolled[i].then_some(worm.job);
+            let icon_color = if self.game.job_rolled[i] { bright } else { WHITE };
             match i {
                 0..=3 => {
-                    let y = 64.0 + 90.0 * i as f32;
+                    let y = 64.0 + BAR_SPACING * i as f32;
+                    if let Some(job) = icon {
+                        crate::job_icons::draw_job_icon(job, 0.0, y + 85.0, icon_color);
+                    }
                     crate::ui::draw_frame(5.0, y, 7.0, 83.0, 1.0, WHITE);
                     draw_rectangle(6.0, y + 1.0, 3.0, len, bright);
                     draw_rectangle(9.0, y + 1.0, 2.0, len, dark);
                 }
                 4..=7 => {
-                    let y = 64.0 + 90.0 * (i - 4) as f32;
+                    let y = 64.0 + BAR_SPACING * (i - 4) as f32;
+                    if let Some(job) = icon {
+                        crate::job_icons::draw_job_icon(job, 624.0, y + 85.0, icon_color);
+                    }
                     crate::ui::draw_frame(629.0, y, 7.0, 83.0, 1.0, WHITE);
                     draw_rectangle(630.0, y + 1.0, 3.0, len, bright);
                     draw_rectangle(633.0, y + 1.0, 2.0, len, dark);
@@ -1375,8 +1383,11 @@ impl App {
                     let x = if six_bottom {
                         16.0 + 105.0 * (i - 8) as f32
                     } else {
-                        144.0 + 90.0 * (i - 8) as f32
+                        144.0 + BAR_SPACING * (i - 8) as f32
                     };
+                    if let Some(job) = icon {
+                        crate::job_icons::draw_job_icon(job, x + 85.0, 464.0, icon_color);
+                    }
                     crate::ui::draw_frame(x, 469.0, 83.0, 7.0, 1.0, WHITE);
                     draw_rectangle(x + 1.0, 470.0, len, 3.0, bright);
                     draw_rectangle(x + 1.0, 473.0, len, 2.0, dark);
@@ -2267,6 +2278,9 @@ impl App {
 const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
 /// Setup button on the Esc pause overlay.
 const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
+/// Distance between neighbouring mana bars (the original 90 px plus room for
+/// the 16 px class icon of random players).
+const BAR_SPACING: f32 = 102.0;
 const PAUSE_ABORT: (f32, f32, f32, f32) = (220.0, 298.0, 200.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 22.0;
