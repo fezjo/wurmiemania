@@ -276,8 +276,14 @@ pub fn run_worm(game: &mut Game, i: usize, dt: f64, global_dt: f64, events: &mut
     }
     if game.worms[i].job == Job::Shooter {
         let (now, speed) = (game.game_time, game.speed);
+        let before = game.entities.bullets.len();
         game.entities
             .release_volley_shot(&game.worms[i], now, speed);
+        if game.entities.bullets.len() > before {
+            let w = &game.worms[i];
+            let (x, y, heading) = (w.x, w.y, w.heading);
+            crate::sim::entities::carve_muzzle(&mut game.grid, x, y, heading);
+        }
     }
 }
 
@@ -619,6 +625,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                     (w.x, w.y, w.heading, paid)
                 };
                 if paid {
+                    crate::sim::entities::carve_laser_muzzle(&mut game.grid, x, y, heading);
                     game.entities.spawn_laser(worm_index, x, y);
                     events.push(JobEvent::Laser {
                         worm: worm_index,
@@ -854,6 +861,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 };
                 if paid {
                     let a = heading.to_radians();
+                    crate::sim::entities::carve_muzzle(&mut game.grid, x, y, heading);
                     game.entities.spawn_shooter_volley(
                         worm_index,
                         x,

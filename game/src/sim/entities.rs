@@ -1756,13 +1756,28 @@ fn kill_worm(worm: &mut Worm, rips: &mut Vec<Rip>, sounds: &mut Vec<SoundEvent>)
 /// Clear the `(2*half+1)` square around the entity position. The bounds are
 /// rounded separately, as the original does (it differs from rounding the
 /// centre at x.5).
-/// Clear the ground in front of a freshly fired killer fireball at once. The
-/// fireball itself only carves on its next update, by which time the worm has
-/// already moved into the wall it fired at point blank.
+/// Clear the ground in front of a freshly fired projectile (killer fireball,
+/// shooter bullet) at once. The projectile itself only carves around its
+/// spawn point `7` px ahead after its first step, which leaves the 2-4 px
+/// directly in front of the worm uncovered, so a worm firing at point blank
+/// ran into the wall. Only the area ahead is cleared, never the trail behind.
 pub fn carve_muzzle(grid: &mut Grid, x: f64, y: f64, angle: f64) {
     let a = angle.to_radians();
-    for d in [0.0, 3.5, 7.0] {
+    for d in [5.0, 7.0] {
         carve_square(grid, x + d * a.cos(), y + d * a.sin(), ENTITY_CARVE_HALF);
+    }
+}
+
+/// Same for the laser: the four beams start 9 px out on the axes and carve
+/// 5 px along their axis, leaving 0-4 px uncovered. Clear that gap for the
+/// beam that points closest to the heading.
+pub fn carve_laser_muzzle(grid: &mut Grid, x: f64, y: f64, heading: f64) {
+    let a = heading.to_radians();
+    let (c, s) = (a.cos(), a.sin());
+    if c.abs() >= s.abs() {
+        carve_rect(grid, x + 5.0 * c.signum(), y, 5, 2);
+    } else {
+        carve_rect(grid, x, y + 5.0 * s.signum(), 2, 5);
     }
 }
 
@@ -2365,5 +2380,21 @@ mod tests {
         carve_square(&mut grid, 2.5, 5.0, 5);
         assert_eq!(grid.get(8, 5), EMPTY);
         assert_eq!(grid.get(9, 5), 3);
+    }
+
+    #[test]
+    fn muzzle_carve_clears_the_wall_right_in_front_but_not_behind() {
+        let mut grid = Grid::new();
+        for y in 90..110 {
+            grid.set(104, y, 3); // wall 4 px ahead
+            grid.set(96, y, 3); // trail 4 px behind
+        }
+        carve_muzzle(&mut grid, 100.0, 100.0, 0.0);
+        assert_eq!(grid.get(104, 100), EMPTY);
+        assert_eq!(grid.get(96, 100), 3);
+        carve_laser_muzzle(&mut grid, 200.0, 100.0, 0.0);
+        grid.set(204, 100, 3);
+        carve_laser_muzzle(&mut grid, 200.0, 100.0, 0.0);
+        assert_eq!(grid.get(204, 100), EMPTY);
     }
 }
