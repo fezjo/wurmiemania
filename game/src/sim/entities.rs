@@ -1756,6 +1756,16 @@ fn kill_worm(worm: &mut Worm, rips: &mut Vec<Rip>, sounds: &mut Vec<SoundEvent>)
 /// Clear the `(2*half+1)` square around the entity position. The bounds are
 /// rounded separately, as the original does (it differs from rounding the
 /// centre at x.5).
+/// Clear the ground in front of a freshly fired killer fireball at once. The
+/// fireball itself only carves on its next update, by which time the worm has
+/// already moved into the wall it fired at point blank.
+pub fn carve_muzzle(grid: &mut Grid, x: f64, y: f64, angle: f64) {
+    let a = angle.to_radians();
+    for d in [0.0, 3.5, 7.0] {
+        carve_square(grid, x + d * a.cos(), y + d * a.sin(), ENTITY_CARVE_HALF);
+    }
+}
+
 fn carve_square(grid: &mut Grid, cx: f64, cy: f64, half: i32) {
     carve_rect(grid, cx, cy, half, half);
 }

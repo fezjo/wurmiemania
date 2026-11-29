@@ -588,6 +588,7 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                     let a = heading.to_radians();
                     let sx = x + 7.0 * a.cos();
                     let sy = y + 7.0 * a.sin();
+                    crate::sim::entities::carve_muzzle(&mut game.grid, x, y, heading);
                     game.entities.spawn_fireball(worm_index, sx, sy, heading);
                     events.push(JobEvent::Fireball {
                         worm: worm_index,
