@@ -12,7 +12,10 @@ crate="$(cd "$here/.." && pwd)"
 dist="$here/dist"
 
 cd "$crate"
-cargo build --release --target wasm32-unknown-unknown --bin wurmiemania
+# The wm_* functions (audio, storage) are provided by wurmiemania.js at load time. Newer
+# rustc versions no longer let wasm32-unknown-unknown leave symbols undefined, so say so.
+RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=--import-undefined" \
+    cargo build --release --target wasm32-unknown-unknown --bin wurmiemania
 
 mkdir -p "$dist"
 find "$dist" -mindepth 1 -delete
