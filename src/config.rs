@@ -4,7 +4,9 @@
 //! inset by (16, 40). These values are kept in one place so the renderer,
 //! input layer, and asset browser all agree.
 
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Logical frame width, matching the original GLScene viewport.
 pub const FRAME_WIDTH: u32 = 640;
@@ -45,11 +47,13 @@ pub const DEFAULT_WINDOW_HEIGHT: i32 = FRAME_HEIGHT as i32 * DEFAULT_WINDOW_SCAL
 pub const WINDOW_TITLE: &str = "WurmieMania";
 
 /// Directory of the running executable, if it can be determined.
+#[cfg(not(target_arch = "wasm32"))]
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
 /// First candidate that contains `manifest.ron`, else the dev-checkout path.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn pick_assets_root(env: Option<PathBuf>, exe: Option<PathBuf>, cwd: PathBuf, dev: PathBuf) -> PathBuf {
     if let Some(value) = env {
         return value;
@@ -63,9 +67,18 @@ fn pick_assets_root(env: Option<PathBuf>, exe: Option<PathBuf>, cwd: PathBuf, de
     dev
 }
 
-/// Path to the prepared assets (`manifest.ron`, PNGs). Order:
+/// Path to the runtime data: prepared PNGs, `manifest.ron`, DAT files, sound
+/// effects, music and the default cfg. Order:
 /// `WURMIEMANIA_ASSETS`, `<exe dir>/assets`, `./assets`, then the dev
 /// checkout's `game/assets`.
+#[cfg(target_arch = "wasm32")]
+pub fn assets_root() -> PathBuf {
+    // The browser serves assets next to index.html; `source` maps this prefix
+    // to the downloaded bundle.
+    PathBuf::from("assets")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn assets_root() -> PathBuf {
     pick_assets_root(
         std::env::var_os("WURMIEMANIA_ASSETS").map(PathBuf::from),
@@ -75,26 +88,9 @@ pub fn assets_root() -> PathBuf {
     )
 }
 
-/// Path to the original game data (DAT files, MP3s, music). Order:
-/// `WURMIEMANIA_ORIGINAL`, `<assets_root>/original` (release layout), then
-/// the dev checkout's `../assets/original`.
-pub fn original_root() -> PathBuf {
-    if let Ok(value) = std::env::var("WURMIEMANIA_ORIGINAL") {
-        return PathBuf::from(value);
-    }
-    let packaged = assets_root().join("original");
-    if packaged.is_dir() {
-        return packaged;
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("assets")
-        .join("original")
-}
-
 /// Returns `true` when the asset manifest exists at the expected location.
 pub fn assets_prepared() -> bool {
-    assets_root().join("manifest.ron").is_file()
+    crate::source::is_file(&assets_root().join("manifest.ron"))
 }
 
 #[cfg(test)]

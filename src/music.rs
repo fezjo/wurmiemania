@@ -1,17 +1,17 @@
 //! Music playback through rodio.
 //!
 //! The original soundtrack is `.xm`/`.mod`. Those are pre-rendered once with
-//! libopenmpt (`src/bin/render_music.rs`, dev only) into `.ogg` files that sit
-//! next to the originals; the game decodes the `.ogg`. `music.dat` still names
-//! the tracker files, so [`ogg_path`] maps the extension.
+//! libopenmpt (`src/bin/render_music.rs`, dev only) into `.mp3` files that sit
+//! next to the originals; the game decodes the `.mp3`. `music.dat` still names
+//! the tracker files, so [`mp3_path`] maps the extension.
 //!
 //! Without the `music` feature this module is a silent no-op.
 
 use std::path::Path;
 
-/// `music.dat` names tracker files; the shipped renders are `.ogg`.
-pub fn ogg_path(path: &Path) -> std::path::PathBuf {
-    path.with_extension("ogg")
+/// `music.dat` names tracker files; the shipped renders are `.mp3`.
+pub fn mp3_path(path: &Path) -> std::path::PathBuf {
+    path.with_extension("mp3")
 }
 
 /// Original music volume (BASS 0..100) relative to sound effects at 100
@@ -196,7 +196,62 @@ impl MusicSequencer {
     }
 }
 
-#[cfg(feature = "music")]
+/// Browser backend: an `<audio>` element driven by the JS plugin (`src/web.rs`).
+/// The browser streams and decodes the MP3 itself.
+#[cfg(all(feature = "music", target_arch = "wasm32"))]
+mod backend {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    use crate::web;
+
+    pub struct Backend {
+        volume: f32,
+        level: f32,
+        status: String,
+    }
+
+    impl Backend {
+        pub fn try_new() -> Result<Self> {
+            Ok(Self { volume: 0.45, level: 1.0, status: "ready (browser)".to_string() })
+        }
+
+        pub fn play(&mut self, path: &Path) -> Result<()> {
+            web::music_play(path, self.volume * self.level);
+            self.status = format!("playing {}", path.display());
+            Ok(())
+        }
+
+        /// Nothing to poll: the browser loads the track in the background.
+        pub fn poll(&mut self) {}
+
+        pub fn is_playing(&self) -> bool {
+            web::music_playing()
+        }
+
+        pub fn set_volume(&mut self, volume: f32) {
+            self.volume = volume.clamp(0.0, 1.0);
+            web::music_volume(self.volume * self.level);
+        }
+
+        pub fn set_level(&mut self, level: f32) {
+            self.level = level.clamp(0.0, 1.0);
+            web::music_volume(self.volume * self.level);
+        }
+
+        pub fn stop(&mut self) {
+            web::music_stop();
+            self.status = "stopped".to_string();
+        }
+
+        pub fn status(&self) -> &str {
+            &self.status
+        }
+    }
+}
+
+#[cfg(all(feature = "music", not(target_arch = "wasm32")))]
 mod backend {
     use std::fs;
     use std::path::Path;
@@ -214,7 +269,7 @@ mod backend {
         path: std::path::PathBuf,
     }
 
-    /// Decode an Ogg Vorbis file to interleaved stereo float PCM.
+    /// Decode an MP3 file to interleaved stereo float PCM.
     fn render_module(path: &Path) -> Result<Vec<f32>, String> {
         use rodio::{Decoder, Source};
         let bytes = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
@@ -356,8 +411,8 @@ mod backend {
         /// module and report a clean error for a missing one.
         #[test]
         fn render_module_works_off_thread() {
-            let dir = crate::config::original_root().join("music");
-            let path = dir.join("antipa38.ogg");
+            let dir = crate::config::assets_root().join("music");
+            let path = dir.join("antipa38.mp3");
             if !path.exists() {
                 eprintln!("no music at {}; skipping", path.display());
                 return;
@@ -369,8 +424,8 @@ mod backend {
             assert!(pcm.len() > RATE as usize * 2 * 5, "suspiciously short");
             assert!(pcm.iter().any(|s| s.abs() > 0.01), "rendered silence");
 
-            let err = render_module(&dir.join("nope.ogg")).unwrap_err();
-            assert!(err.contains("nope.ogg"));
+            let err = render_module(&dir.join("nope.mp3")).unwrap_err();
+            assert!(err.contains("nope.mp3"));
         }
     }
 }
@@ -447,7 +502,7 @@ impl MusicEngine {
     pub fn play(&mut self, path: &Path) -> bool {
         #[cfg(feature = "music")]
         {
-            let path = ogg_path(path);
+            let path = mp3_path(path);
             let path = path.as_path();
             let Some(backend) = &mut self.backend else {
                 return false;

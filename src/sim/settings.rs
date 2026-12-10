@@ -1,8 +1,11 @@
-//! Original 164-byte `wurmiemania.cfg` settings format.
+//! Player/game settings.
 //!
-//! The format has no header or checksum: 12 player records of 12 bytes each,
-//! followed by global settings. Every field is raw and the original game saves
-//! the whole 164-byte image after each setup change.
+//! The port stores them as human-readable TOML (`wurmiemania.toml`, see
+//! `settings_toml.rs`). The original game's 164-byte binary `wurmiemania.cfg`
+//! (12 player records of 12 bytes, then 20 global bytes, no header or checksum)
+//! is still understood as a one-way legacy import: [`Settings::decode`] reads
+//! it (and the port's earlier 188-byte 14-player variant), and the next save
+//! writes TOML. The legacy file is never modified.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -273,6 +276,7 @@ impl PlayerSetup {
         }
     }
 
+    #[cfg(test)]
     fn encode(self, out: &mut [u8]) {
         out[0] = self.kind as u8;
         out[1] = self.job;
@@ -304,19 +308,16 @@ pub struct Settings {
     pub speech: bool,
     pub music: bool,
     pub stereo_swap: bool,
-    /// Master output level, 0..=100. This reuses the original cfg's first
-    /// padding byte (`g[17]`, shipped value `0x20` = 32%), so the 164-byte
-    /// format is unchanged. 0 means silent.
+    /// Master output level, 0..=100; 0 means silent. In a legacy cfg it lives
+    /// in the first padding byte (`g[17]`, shipped value `0x20` = 32%).
     pub volume: u8,
-    /// Per-physical-keyboard input (Linux evdev). Stored in padding byte
-    /// `g[18]`; a value other than `1` keeps the legacy merged input.
+    /// Per-physical-keyboard input (Linux evdev). In a legacy cfg it is
+    /// padding byte `g[18]`; a value other than `1` keeps the merged input.
     pub per_keyboard: bool,
-    /// Remaining original padding byte (`g[19]`).
-    pub padding_tail: u8,
 }
 
 impl Default for Settings {
-    /// The exact shipped `wurmiemania.cfg`.
+    /// The shipped defaults (`assets/wurmiemania.toml` must equal this).
     fn default() -> Self {
         let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 37, 39, 40, 2); MAX_PLAYERS];
         players[0] = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 40, 1);
@@ -355,12 +356,12 @@ impl Default for Settings {
             stereo_swap: false,
             volume: 0x20,
             per_keyboard: false,
-            padding_tail: 0x20,
         }
     }
 }
 
 impl Settings {
+    /// Import the original binary `wurmiemania.cfg` (legacy, read-only).
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         // Accept both the original 164-byte 12-player file and the port's
         // 188-byte 14-player extension. The global block always follows the
@@ -407,10 +408,11 @@ impl Settings {
             // The shipped file has arbitrary padding (0x20) here. Only the
             // explicit value 1 enables the port-only per-keyboard mode.
             per_keyboard: g[18] == 1,
-            padding_tail: g[19],
         })
     }
 
+    /// Test-only legacy writer, used to build binary fixtures.
+    #[cfg(test)]
     pub fn encode(&self) -> [u8; CFG_SIZE] {
         let mut out = [0u8; CFG_SIZE];
         for (index, player) in self.players.iter().enumerate() {
@@ -437,24 +439,35 @@ impl Settings {
         g[16] = self.stereo_swap as u8;
         g[17] = self.volume.min(100);
         g[18] = self.per_keyboard as u8;
-        g[19] = self.padding_tail;
+        g[19] = 0x20;
         out
     }
 
+    /// Read a settings file. The format is chosen by content, not extension:
+    /// a legacy cfg is a 164/188-byte binary blob, anything else is TOML.
     pub fn load(path: &Path) -> Result<Self> {
-        let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::decode(&bytes)
+        let bytes = crate::source::read(path).with_context(|| format!("reading {}", path.display()))?;
+        Self::parse(&bytes).with_context(|| format!("loading {}", path.display()))
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if is_legacy_cfg(bytes) {
+            return Self::decode(bytes);
+        }
+        let text = std::str::from_utf8(bytes).context("settings file is not UTF-8 text")?;
+        Self::from_toml(text)
     }
 
     pub fn load_or_default(path: &Path) -> Self {
         Self::load(path).unwrap_or_default()
     }
 
+    /// Always writes TOML.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).ok();
         }
-        fs::write(path, self.encode()).with_context(|| format!("writing {}", path.display()))
+        crate::source::write(path, self.to_toml().as_bytes()).with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn active_count(&self) -> usize {
@@ -494,24 +507,27 @@ impl Settings {
     }
 }
 
+/// A legacy cfg is exactly 164 or 188 bytes and is not plain text (it has NUL
+/// or non-UTF-8 bytes); a TOML file of that size is still TOML.
+fn is_legacy_cfg(bytes: &[u8]) -> bool {
+    matches!(bytes.len(), LEGACY_CFG_SIZE | CFG_SIZE)
+        && (bytes.contains(&0) || std::str::from_utf8(bytes).is_err())
+}
+
 /// Default writable config location for the port. This is deliberately in the
 /// user's config directory, never next to the game assets or the original
-/// distribution, so running the port cannot overwrite a shipped/reference
-/// `wurmiemania.cfg`.
+/// distribution. `WURMIEMANIA_CFG` overrides it (TOML or a legacy cfg).
 pub fn user_config_path() -> PathBuf {
+    const NAME: &str = "wurmiemania.toml";
     if let Some(value) = std::env::var_os("WURMIEMANIA_CFG") {
         return PathBuf::from(value);
     }
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-        return PathBuf::from(xdg)
-            .join("wurmiemania")
-            .join("wurmiemania.cfg");
+        return PathBuf::from(xdg).join("wurmiemania").join(NAME);
     }
     #[cfg(windows)]
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata)
-            .join("wurmiemania")
-            .join("wurmiemania.cfg");
+        return PathBuf::from(appdata).join("wurmiemania").join(NAME);
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
@@ -519,36 +535,58 @@ pub fn user_config_path() -> PathBuf {
             .join("Library")
             .join("Application Support")
             .join("wurmiemania")
-            .join("wurmiemania.cfg");
+            .join(NAME);
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join(".config")
-            .join("wurmiemania")
-            .join("wurmiemania.cfg");
+        return PathBuf::from(home).join(".config").join("wurmiemania").join(NAME);
     }
-    PathBuf::from("wurmiemania.cfg")
+    PathBuf::from(NAME)
 }
 
-/// Read the user's saved config. If no user config exists yet, a legacy
-/// `./wurmiemania.cfg` is read for compatibility, but it is never written back
-/// to. Otherwise the shipped default is used.
+fn is_legacy_file(path: &Path) -> bool {
+    crate::source::read(path).map(|b| is_legacy_cfg(&b)).unwrap_or(false)
+}
+
+/// Where settings are saved for a requested config path (`--config`,
+/// `WURMIEMANIA_CFG` or the default). It is the path itself unless that file is
+/// a legacy binary cfg, which is never overwritten: then a sibling `.toml`.
+pub fn save_target(requested: Option<&Path>) -> PathBuf {
+    let base = requested.map(Path::to_path_buf).unwrap_or_else(user_config_path);
+    if !is_legacy_file(&base) {
+        return base;
+    }
+    let toml = base.with_extension("toml");
+    if toml == base {
+        base.with_extension("new.toml")
+    } else {
+        toml
+    }
+}
+
+/// Read the user's saved settings. Order: the TOML file at `explicit` (or the
+/// default user path); a legacy binary cfg at that path or next to it as
+/// `wurmiemania.cfg`/`<name>.cfg`, or the old `./wurmiemania.cfg` (imported,
+/// never written back); finally the shipped default.
 pub fn load_user_or_shipped_with(explicit: Option<&Path>) -> Settings {
-    let user = explicit
-        .map(Path::to_path_buf)
-        .unwrap_or_else(user_config_path);
-    if user.is_file() {
-        if let Ok(settings) = Settings::load(&user) {
-            return settings;
+    let requested = explicit.map(Path::to_path_buf).unwrap_or_else(user_config_path);
+    let target = save_target(Some(&requested));
+    let mut candidates = vec![target.clone()];
+    if requested != target {
+        candidates.push(requested.clone());
+    }
+    candidates.push(target.with_extension("cfg"));
+    if let Some(dir) = target.parent() {
+        candidates.push(dir.join("wurmiemania.cfg"));
+    }
+    candidates.push(PathBuf::from("wurmiemania.cfg"));
+    for path in candidates {
+        if crate::source::is_file(&path) {
+            if let Ok(settings) = Settings::load(&path) {
+                return settings;
+            }
         }
     }
-    let legacy = PathBuf::from("wurmiemania.cfg");
-    if legacy.is_file() && legacy != user {
-        if let Ok(settings) = Settings::load(&legacy) {
-            return settings;
-        }
-    }
-    Settings::load(&crate::config::original_root().join("wurmiemania.cfg"))
+    Settings::load(&crate::config::assets_root().join("wurmiemania.toml"))
         .unwrap_or_default()
 }
 
@@ -560,44 +598,94 @@ pub fn load_user_or_shipped() -> Settings {
 mod tests {
     use super::*;
 
-    #[test]
-    fn shipped_cfg_round_trips() {
-        let path = crate::config::original_root().join("wurmiemania.cfg");
-        if !path.is_file() {
-            eprintln!("shipped cfg missing at {}; skipping", path.display());
-            return;
-        }
-        let settings = Settings::load(&path).unwrap();
-        assert_eq!(settings.players[0].kind, PlayerKind::Human);
-        assert_eq!(settings.players[0].team, 1);
-        assert_eq!(settings.players[1].key_left, 65);
-        assert_eq!(settings.players[1].key_right, 68);
-        assert_eq!(settings.players[1].key_fire, 83);
-        assert_eq!(settings.players[2].job, 0xff);
-        assert!(settings.background_effect);
-        assert!(settings.music);
-        assert!(!settings.stereo_swap);
-        assert_eq!(settings.game_count(), 50);
-        assert_eq!(settings.constant_speed(), 50);
-        assert_eq!(settings.from_speed(), 70);
-        assert_eq!(settings.to_speed(), 50);
-        // The shipped file is the legacy 164-byte 12-player format; loading
-        // it and re-encoding as the 14-player format must preserve every
-        // shared field.
-        assert_eq!(Settings::decode(&settings.encode()).unwrap(), settings);
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wm_settings_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
-    fn default_matches_the_shipped_cfg() {
-        let path = crate::config::original_root().join("wurmiemania.cfg");
-        let Ok(shipped) = fs::read(&path) else {
-            return;
+    fn shipped_toml_equals_default() {
+        let path = crate::config::assets_root().join("wurmiemania.toml");
+        let shipped = Settings::load(&path).unwrap();
+        assert_eq!(shipped, Settings::default());
+        assert_eq!(shipped.players[0].kind, PlayerKind::Human);
+        assert_eq!(shipped.players[1].key_left, 65);
+        assert_eq!(shipped.players[2].job, 0xff);
+        assert_eq!(shipped.game_count(), 50);
+        assert_eq!(shipped.constant_speed(), 50);
+        assert_eq!(shipped.from_speed(), 70);
+        assert_eq!(shipped.to_speed(), 50);
+    }
+
+    #[test]
+    fn legacy_imports_match_the_toml_result() {
+        let mut want = Settings::default();
+        want.volume = 55;
+        want.per_keyboard = true;
+        want.players[0].set_keyboard_id(0x1234_5678);
+        want.players[3].set_input_is_gamepad(true);
+        let full = want.encode();
+        assert_eq!(Settings::decode(&full).unwrap(), want);
+        assert_eq!(Settings::parse(&full).unwrap(), want);
+        assert_eq!(Settings::from_toml(&want.to_toml()).unwrap(), want);
+
+        // The original 12-player 164-byte layout: records then 20 globals.
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&full[..12 * PLAYER_RECORD_SIZE]);
+        legacy.extend_from_slice(&full[GLOBAL_OFFSET..]);
+        assert_eq!(legacy.len(), LEGACY_CFG_SIZE);
+        let imported = Settings::parse(&legacy).unwrap();
+        let mut expect = want;
+        expect.players[12] = Settings::default().players[12];
+        expect.players[13] = Settings::default().players[13];
+        assert_eq!(imported, expect);
+        assert_eq!(Settings::from_toml(&imported.to_toml()).unwrap(), imported);
+    }
+
+    #[test]
+    fn original_shipped_cfg_imports_as_default() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../original/game-1.6/wurmiemania.cfg");
+        let Ok(bytes) = fs::read(&path) else {
+            return; // the archive is not part of the public tree
         };
-        let encoded = Settings::default().encode();
-        let records = 12 * PLAYER_RECORD_SIZE;
-        assert_eq!(encoded[..records], shipped[..records]);
-        // Globals up to the port's per-keyboard flag; the shipped padding is 0x20.
-        assert_eq!(encoded[GLOBAL_OFFSET..GLOBAL_OFFSET + 18], shipped[records..records + 18]);
+        assert_eq!(Settings::parse(&bytes).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn toml_of_legacy_size_is_still_toml() {
+        let text = format!("[sound]\nvolume = 12\n{}", "#".repeat(LEGACY_CFG_SIZE));
+        let text = &text[..LEGACY_CFG_SIZE - 1];
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(b'\n');
+        assert_eq!(bytes.len(), LEGACY_CFG_SIZE);
+        assert_eq!(Settings::parse(&bytes).unwrap().volume, 12);
+    }
+
+    #[test]
+    fn legacy_file_is_imported_and_never_overwritten() {
+        let dir = temp_dir("migrate");
+        let mut old = Settings::default();
+        old.volume = 70;
+        let cfg = dir.join("wurmiemania.cfg");
+        fs::write(&cfg, old.encode()).unwrap();
+        let toml = dir.join("wurmiemania.toml");
+
+        let loaded = load_user_or_shipped_with(Some(&toml));
+        assert_eq!(loaded.volume, 70);
+        loaded.save(&save_target(Some(&toml))).unwrap();
+        assert!(Settings::from_toml(&fs::read_to_string(&toml).unwrap()).is_ok());
+        assert_eq!(fs::read(&cfg).unwrap(), old.encode(), "legacy file untouched");
+        // Once the TOML exists it wins.
+        fs::write(&toml, "[sound]\nvolume = 9\n").unwrap();
+        assert_eq!(load_user_or_shipped_with(Some(&toml)).volume, 9);
+
+        // Pointing --config at the binary file saves next to it as TOML.
+        let target = save_target(Some(&cfg));
+        assert_eq!(target, toml);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -618,33 +706,23 @@ mod tests {
 
         let encoded = settings.encode();
         assert_eq!(encoded[GLOBAL_OFFSET + 18], 1);
-        assert_eq!(
-            &encoded[2..6],
-            &0xdead_beef_u32.to_le_bytes(),
-            "device id lives in the player record's reserved bytes"
-        );
+        assert_eq!(&encoded[2..6], &0xdead_beef_u32.to_le_bytes());
         let decoded = Settings::decode(&encoded).unwrap();
         assert_eq!(decoded, settings);
         assert_eq!(decoded.players[0].keyboard_id(), 0xdead_beef);
-        assert_eq!(decoded.players[1].keyboard_id(), 0x0000_1234);
         assert!(decoded.players[0].input_is_gamepad());
         assert!(!decoded.players[1].input_is_gamepad());
+        assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap(), settings);
     }
 
     #[test]
-    fn volume_is_stored_in_the_first_padding_byte_and_cycles() {
+    fn volume_cycles() {
         let mut settings = Settings::default();
-        // The shipped cfg has 0x20 in g[17]; it decodes as 32 % without
-        // changing the 164-byte on-disk format.
         assert_eq!(settings.volume, 0x20);
         settings.cycle_volume();
         assert_eq!(settings.volume, 40);
         settings.cycle_volume();
         assert_eq!(settings.volume, 50);
-
-        let encoded = settings.encode();
-        assert_eq!(encoded[GLOBAL_OFFSET + 17], 50);
-        let decoded = Settings::decode(&encoded).unwrap();
-        assert_eq!(decoded.volume, 50);
+        assert_eq!(Settings::decode(&settings.encode()).unwrap().volume, 50);
     }
 }

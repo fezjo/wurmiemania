@@ -225,6 +225,11 @@ pub fn label(
     if font.label_present(name) {
         return font.draw_label(name, x, y, scale, color);
     }
+    // No image for this label: render it from its text with the dynamic
+    // font even when the toggle is off.
+    if font.draw_named_dynamic_any(name, x, y, scale, color) {
+        return true;
+    }
     // Key names and a few legacy strings have no _sa texture; compose them
     // from the single-character glyphs as a fallback. Use the same scale as
     // pre-rendered labels, horizontally condensed to the pre-rendered font:

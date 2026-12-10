@@ -1,12 +1,12 @@
 (
   format_version: 1,
   generated_by: "prepare_assets (WurmieMania Rust port)",
-  source: "/home/fezjo/Games/wurmiemania-rust/assets/original",
+  source: "original/game-1.6",
   frame: (
     width: 640,
     height: 480,
     playfield_x: 16.0,
-    playfield_y: 40.0,
+    playfield_y: 56.0,
     playfield_width: 608,
     playfield_height: 408,
   ),
@@ -48,7 +48,8 @@
     (
       name: "atomic001",
       category: "gfx",
-      png: "gfx/atomic001.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic001.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -60,7 +61,8 @@
     (
       name: "atomic003",
       category: "gfx",
-      png: "gfx/atomic003.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic003.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -72,7 +74,8 @@
     (
       name: "atomic005",
       category: "gfx",
-      png: "gfx/atomic005.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic005.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -84,7 +87,8 @@
     (
       name: "atomic007",
       category: "gfx",
-      png: "gfx/atomic007.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic007.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -96,7 +100,8 @@
     (
       name: "atomic009",
       category: "gfx",
-      png: "gfx/atomic009.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic009.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -108,7 +113,8 @@
     (
       name: "atomic011",
       category: "gfx",
-      png: "gfx/atomic011.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic011.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -120,7 +126,8 @@
     (
       name: "atomic013",
       category: "gfx",
-      png: "gfx/atomic013.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic013.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -132,7 +139,8 @@
     (
       name: "atomic015",
       category: "gfx",
-      png: "gfx/atomic015.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic015.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -144,7 +152,8 @@
     (
       name: "atomic017",
       category: "gfx",
-      png: "gfx/atomic017.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic017.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -156,7 +165,8 @@
     (
       name: "atomic019",
       category: "gfx",
-      png: "gfx/atomic019.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic019.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -168,7 +178,8 @@
     (
       name: "atomic021",
       category: "gfx",
-      png: "gfx/atomic021.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic021.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -180,7 +191,8 @@
     (
       name: "atomic023",
       category: "gfx",
-      png: "gfx/atomic023.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic023.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -192,7 +204,8 @@
     (
       name: "atomic025",
       category: "gfx",
-      png: "gfx/atomic025.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic025.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -204,7 +217,8 @@
     (
       name: "atomic027",
       category: "gfx",
-      png: "gfx/atomic027.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic027.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -216,7 +230,8 @@
     (
       name: "atomic029",
       category: "gfx",
-      png: "gfx/atomic029.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic029.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -228,7 +243,8 @@
     (
       name: "atomic031",
       category: "gfx",
-      png: "gfx/atomic031.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic031.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -240,7 +256,8 @@
     (
       name: "atomic033",
       category: "gfx",
-      png: "gfx/atomic033.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic033.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -252,7 +269,8 @@
     (
       name: "atomic035",
       category: "gfx",
-      png: "gfx/atomic035.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic035.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -264,7 +282,8 @@
     (
       name: "atomic037",
       category: "gfx",
-      png: "gfx/atomic037.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic037.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -276,7 +295,8 @@
     (
       name: "atomic039",
       category: "gfx",
-      png: "gfx/atomic039.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic039.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -288,7 +308,8 @@
     (
       name: "atomic041",
       category: "gfx",
-      png: "gfx/atomic041.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic041.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -300,7 +321,8 @@
     (
       name: "atomic043",
       category: "gfx",
-      png: "gfx/atomic043.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic043.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -312,7 +334,8 @@
     (
       name: "atomic045",
       category: "gfx",
-      png: "gfx/atomic045.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic045.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -324,7 +347,8 @@
     (
       name: "atomic047",
       category: "gfx",
-      png: "gfx/atomic047.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic047.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -336,7 +360,8 @@
     (
       name: "atomic049",
       category: "gfx",
-      png: "gfx/atomic049.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic049.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -348,7 +373,8 @@
     (
       name: "atomic051",
       category: "gfx",
-      png: "gfx/atomic051.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic051.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -360,7 +386,8 @@
     (
       name: "atomic053",
       category: "gfx",
-      png: "gfx/atomic053.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic053.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -372,7 +399,8 @@
     (
       name: "atomic055",
       category: "gfx",
-      png: "gfx/atomic055.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic055.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -384,7 +412,8 @@
     (
       name: "atomic057",
       category: "gfx",
-      png: "gfx/atomic057.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic057.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -396,7 +425,8 @@
     (
       name: "atomic059",
       category: "gfx",
-      png: "gfx/atomic059.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic059.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -408,7 +438,8 @@
     (
       name: "atomic061",
       category: "gfx",
-      png: "gfx/atomic061.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic061.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -420,7 +451,8 @@
     (
       name: "atomic063",
       category: "gfx",
-      png: "gfx/atomic063.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic063.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -432,7 +464,8 @@
     (
       name: "atomic065",
       category: "gfx",
-      png: "gfx/atomic065.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic065.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -444,7 +477,8 @@
     (
       name: "atomic067",
       category: "gfx",
-      png: "gfx/atomic067.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic067.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -456,7 +490,8 @@
     (
       name: "atomic069",
       category: "gfx",
-      png: "gfx/atomic069.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic069.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -468,7 +503,8 @@
     (
       name: "atomic071",
       category: "gfx",
-      png: "gfx/atomic071.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic071.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -480,7 +516,8 @@
     (
       name: "atomic073",
       category: "gfx",
-      png: "gfx/atomic073.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic073.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -492,7 +529,8 @@
     (
       name: "atomic075",
       category: "gfx",
-      png: "gfx/atomic075.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic075.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -504,7 +542,8 @@
     (
       name: "atomic077",
       category: "gfx",
-      png: "gfx/atomic077.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic077.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -516,7 +555,8 @@
     (
       name: "atomic079",
       category: "gfx",
-      png: "gfx/atomic079.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic079.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -528,7 +568,8 @@
     (
       name: "atomic081",
       category: "gfx",
-      png: "gfx/atomic081.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic081.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -540,7 +581,8 @@
     (
       name: "atomic083",
       category: "gfx",
-      png: "gfx/atomic083.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic083.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -552,7 +594,8 @@
     (
       name: "atomic085",
       category: "gfx",
-      png: "gfx/atomic085.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic085.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -564,7 +607,8 @@
     (
       name: "atomic087",
       category: "gfx",
-      png: "gfx/atomic087.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic087.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -576,7 +620,8 @@
     (
       name: "atomic089",
       category: "gfx",
-      png: "gfx/atomic089.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic089.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -588,7 +633,8 @@
     (
       name: "atomic091",
       category: "gfx",
-      png: "gfx/atomic091.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic091.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -600,7 +646,8 @@
     (
       name: "atomic093",
       category: "gfx",
-      png: "gfx/atomic093.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic093.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -612,7 +659,8 @@
     (
       name: "atomic095",
       category: "gfx",
-      png: "gfx/atomic095.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic095.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -624,7 +672,8 @@
     (
       name: "atomic097",
       category: "gfx",
-      png: "gfx/atomic097.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic097.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -636,7 +685,8 @@
     (
       name: "atomic099",
       category: "gfx",
-      png: "gfx/atomic099.png",
+      group: Some("atomic"),
+      png: "sprites/atomic/atomic099.png",
       width: 64,
       height: 96,
       source_bpp: 24,
@@ -648,7 +698,8 @@
     (
       name: "b_digger_1",
       category: "gfx",
-      png: "gfx/b_digger_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_digger_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -660,7 +711,8 @@
     (
       name: "b_digger_2",
       category: "gfx",
-      png: "gfx/b_digger_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_digger_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -672,7 +724,8 @@
     (
       name: "b_digger_3",
       category: "gfx",
-      png: "gfx/b_digger_3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_digger_3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -684,7 +737,8 @@
     (
       name: "b_down_1",
       category: "gfx",
-      png: "gfx/b_down_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_down_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -696,7 +750,8 @@
     (
       name: "b_down_2",
       category: "gfx",
-      png: "gfx/b_down_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_down_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -708,7 +763,8 @@
     (
       name: "b_no_rocket_1",
       category: "gfx",
-      png: "gfx/b_no_rocket_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_rocket_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -720,7 +776,8 @@
     (
       name: "b_no_rocket_2",
       category: "gfx",
-      png: "gfx/b_no_rocket_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_rocket_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -732,7 +789,8 @@
     (
       name: "b_no_rocket_3",
       category: "gfx",
-      png: "gfx/b_no_rocket_3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_rocket_3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -744,7 +802,8 @@
     (
       name: "b_no_virus_1",
       category: "gfx",
-      png: "gfx/b_no_virus_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_virus_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -756,7 +815,8 @@
     (
       name: "b_no_virus_2",
       category: "gfx",
-      png: "gfx/b_no_virus_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_virus_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -768,7 +828,8 @@
     (
       name: "b_no_virus_3",
       category: "gfx",
-      png: "gfx/b_no_virus_3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_no_virus_3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -780,7 +841,8 @@
     (
       name: "b_up_1",
       category: "gfx",
-      png: "gfx/b_up_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_up_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -792,7 +854,8 @@
     (
       name: "b_up_2",
       category: "gfx",
-      png: "gfx/b_up_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_up_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -804,7 +867,8 @@
     (
       name: "b_xonix_1",
       category: "gfx",
-      png: "gfx/b_xonix_1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_xonix_1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -816,7 +880,8 @@
     (
       name: "b_xonix_2",
       category: "gfx",
-      png: "gfx/b_xonix_2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_xonix_2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -828,7 +893,8 @@
     (
       name: "b_xonix_3",
       category: "gfx",
-      png: "gfx/b_xonix_3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_xonix_3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -840,7 +906,8 @@
     (
       name: "b_xonix_4",
       category: "gfx",
-      png: "gfx/b_xonix_4.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/b_xonix_4.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -852,7 +919,8 @@
     (
       name: "bomb1",
       category: "gfx",
-      png: "gfx/bomb1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/bomb1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -864,7 +932,8 @@
     (
       name: "bomb2",
       category: "gfx",
-      png: "gfx/bomb2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/bomb2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -876,7 +945,8 @@
     (
       name: "bomb3",
       category: "gfx",
-      png: "gfx/bomb3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/bomb3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -888,7 +958,8 @@
     (
       name: "cherry1",
       category: "gfx",
-      png: "gfx/cherry1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/cherry1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -900,7 +971,8 @@
     (
       name: "cherry2",
       category: "gfx",
-      png: "gfx/cherry2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/cherry2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -912,7 +984,8 @@
     (
       name: "digger1",
       category: "gfx",
-      png: "gfx/digger1.png",
+      group: Some("entities"),
+      png: "sprites/entities/digger1.png",
       width: 40,
       height: 40,
       source_bpp: 24,
@@ -924,7 +997,8 @@
     (
       name: "digger2",
       category: "gfx",
-      png: "gfx/digger2.png",
+      group: Some("entities"),
+      png: "sprites/entities/digger2.png",
       width: 40,
       height: 40,
       source_bpp: 24,
@@ -936,7 +1010,8 @@
     (
       name: "digger3",
       category: "gfx",
-      png: "gfx/digger3.png",
+      group: Some("entities"),
+      png: "sprites/entities/digger3.png",
       width: 40,
       height: 40,
       source_bpp: 24,
@@ -948,7 +1023,8 @@
     (
       name: "e0001_000",
       category: "gfx",
-      png: "gfx/e0001_000.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_000.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -960,7 +1036,8 @@
     (
       name: "e0001_001",
       category: "gfx",
-      png: "gfx/e0001_001.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_001.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -972,7 +1049,8 @@
     (
       name: "e0001_002",
       category: "gfx",
-      png: "gfx/e0001_002.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_002.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -984,7 +1062,8 @@
     (
       name: "e0001_003",
       category: "gfx",
-      png: "gfx/e0001_003.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_003.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -996,7 +1075,8 @@
     (
       name: "e0001_004",
       category: "gfx",
-      png: "gfx/e0001_004.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_004.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1008,7 +1088,8 @@
     (
       name: "e0001_005",
       category: "gfx",
-      png: "gfx/e0001_005.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_005.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1020,7 +1101,8 @@
     (
       name: "e0001_006",
       category: "gfx",
-      png: "gfx/e0001_006.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_006.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1032,7 +1114,8 @@
     (
       name: "e0001_007",
       category: "gfx",
-      png: "gfx/e0001_007.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_007.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1044,7 +1127,8 @@
     (
       name: "e0001_008",
       category: "gfx",
-      png: "gfx/e0001_008.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_008.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1056,7 +1140,8 @@
     (
       name: "e0001_009",
       category: "gfx",
-      png: "gfx/e0001_009.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_009.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1068,7 +1153,8 @@
     (
       name: "e0001_010",
       category: "gfx",
-      png: "gfx/e0001_010.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_010.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1080,7 +1166,8 @@
     (
       name: "e0001_011",
       category: "gfx",
-      png: "gfx/e0001_011.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_011.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1092,7 +1179,8 @@
     (
       name: "e0001_012",
       category: "gfx",
-      png: "gfx/e0001_012.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_012.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1104,7 +1192,8 @@
     (
       name: "e0001_013",
       category: "gfx",
-      png: "gfx/e0001_013.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_013.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1116,7 +1205,8 @@
     (
       name: "e0001_014",
       category: "gfx",
-      png: "gfx/e0001_014.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_014.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1128,7 +1218,8 @@
     (
       name: "e0001_015",
       category: "gfx",
-      png: "gfx/e0001_015.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_015.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1140,7 +1231,8 @@
     (
       name: "e0001_016",
       category: "gfx",
-      png: "gfx/e0001_016.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_016.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1152,7 +1244,8 @@
     (
       name: "e0001_017",
       category: "gfx",
-      png: "gfx/e0001_017.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_017.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1164,7 +1257,8 @@
     (
       name: "e0001_018",
       category: "gfx",
-      png: "gfx/e0001_018.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_018.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1176,7 +1270,8 @@
     (
       name: "e0001_019",
       category: "gfx",
-      png: "gfx/e0001_019.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_019.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1188,7 +1283,8 @@
     (
       name: "e0001_020",
       category: "gfx",
-      png: "gfx/e0001_020.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_020.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1200,7 +1296,8 @@
     (
       name: "e0001_021",
       category: "gfx",
-      png: "gfx/e0001_021.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_021.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1212,7 +1309,8 @@
     (
       name: "e0001_022",
       category: "gfx",
-      png: "gfx/e0001_022.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_022.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1224,7 +1322,8 @@
     (
       name: "e0001_023",
       category: "gfx",
-      png: "gfx/e0001_023.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_023.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1236,7 +1335,8 @@
     (
       name: "e0001_024",
       category: "gfx",
-      png: "gfx/e0001_024.png",
+      group: Some("explosion"),
+      png: "sprites/explosion/e0001_024.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -1248,7 +1348,8 @@
     (
       name: "fire1",
       category: "gfx",
-      png: "gfx/fire1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/fire1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1260,7 +1361,8 @@
     (
       name: "fire2",
       category: "gfx",
-      png: "gfx/fire2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/fire2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1272,7 +1374,8 @@
     (
       name: "fire3",
       category: "gfx",
-      png: "gfx/fire3.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/fire3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1284,7 +1387,8 @@
     (
       name: "fire_ball",
       category: "gfx",
-      png: "gfx/fire_ball.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/fire_ball.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1296,7 +1400,8 @@
     (
       name: "heart1",
       category: "gfx",
-      png: "gfx/heart1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/heart1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1308,7 +1413,8 @@
     (
       name: "heart2",
       category: "gfx",
-      png: "gfx/heart2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/heart2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1320,7 +1426,8 @@
     (
       name: "laserh",
       category: "gfx",
-      png: "gfx/laserh.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/laserh.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1332,7 +1439,8 @@
     (
       name: "laserv",
       category: "gfx",
-      png: "gfx/laserv.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/laserv.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1344,7 +1452,8 @@
     (
       name: "logo",
       category: "gfx",
-      png: "gfx/logo.png",
+      group: Some("logos"),
+      png: "logos/logo.png",
       width: 128,
       height: 128,
       source_bpp: 24,
@@ -1356,7 +1465,8 @@
     (
       name: "myst00",
       category: "gfx",
-      png: "gfx/myst00.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst00.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1368,7 +1478,8 @@
     (
       name: "myst01",
       category: "gfx",
-      png: "gfx/myst01.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst01.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1380,7 +1491,8 @@
     (
       name: "myst02",
       category: "gfx",
-      png: "gfx/myst02.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst02.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1392,7 +1504,8 @@
     (
       name: "myst03",
       category: "gfx",
-      png: "gfx/myst03.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst03.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1404,7 +1517,8 @@
     (
       name: "myst04",
       category: "gfx",
-      png: "gfx/myst04.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst04.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1416,7 +1530,8 @@
     (
       name: "myst05",
       category: "gfx",
-      png: "gfx/myst05.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst05.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1428,7 +1543,8 @@
     (
       name: "myst06",
       category: "gfx",
-      png: "gfx/myst06.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst06.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1440,7 +1556,8 @@
     (
       name: "myst07",
       category: "gfx",
-      png: "gfx/myst07.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst07.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1452,7 +1569,8 @@
     (
       name: "myst08",
       category: "gfx",
-      png: "gfx/myst08.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst08.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1464,7 +1582,8 @@
     (
       name: "myst09",
       category: "gfx",
-      png: "gfx/myst09.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst09.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1476,7 +1595,8 @@
     (
       name: "myst10",
       category: "gfx",
-      png: "gfx/myst10.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst10.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1488,7 +1608,8 @@
     (
       name: "myst11",
       category: "gfx",
-      png: "gfx/myst11.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst11.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1500,7 +1621,8 @@
     (
       name: "myst12",
       category: "gfx",
-      png: "gfx/myst12.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst12.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1512,7 +1634,8 @@
     (
       name: "myst13",
       category: "gfx",
-      png: "gfx/myst13.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst13.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1524,7 +1647,8 @@
     (
       name: "myst14",
       category: "gfx",
-      png: "gfx/myst14.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst14.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1536,7 +1660,8 @@
     (
       name: "myst15",
       category: "gfx",
-      png: "gfx/myst15.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst15.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1548,7 +1673,8 @@
     (
       name: "myst16",
       category: "gfx",
-      png: "gfx/myst16.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst16.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1560,7 +1686,8 @@
     (
       name: "myst17",
       category: "gfx",
-      png: "gfx/myst17.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst17.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1572,7 +1699,8 @@
     (
       name: "myst18",
       category: "gfx",
-      png: "gfx/myst18.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst18.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1584,7 +1712,8 @@
     (
       name: "myst19",
       category: "gfx",
-      png: "gfx/myst19.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst19.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1596,7 +1725,8 @@
     (
       name: "myst20",
       category: "gfx",
-      png: "gfx/myst20.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst20.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1608,7 +1738,8 @@
     (
       name: "myst21",
       category: "gfx",
-      png: "gfx/myst21.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst21.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1620,7 +1751,8 @@
     (
       name: "myst22",
       category: "gfx",
-      png: "gfx/myst22.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst22.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1632,7 +1764,8 @@
     (
       name: "myst23",
       category: "gfx",
-      png: "gfx/myst23.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst23.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1644,7 +1777,8 @@
     (
       name: "myst24",
       category: "gfx",
-      png: "gfx/myst24.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst24.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1656,7 +1790,8 @@
     (
       name: "myst25",
       category: "gfx",
-      png: "gfx/myst25.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst25.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1668,7 +1803,8 @@
     (
       name: "myst26",
       category: "gfx",
-      png: "gfx/myst26.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst26.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1680,7 +1816,8 @@
     (
       name: "myst27",
       category: "gfx",
-      png: "gfx/myst27.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst27.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1692,7 +1829,8 @@
     (
       name: "myst28",
       category: "gfx",
-      png: "gfx/myst28.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst28.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1704,7 +1842,8 @@
     (
       name: "myst29",
       category: "gfx",
-      png: "gfx/myst29.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst29.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1716,7 +1855,8 @@
     (
       name: "myst30",
       category: "gfx",
-      png: "gfx/myst30.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst30.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1728,7 +1868,8 @@
     (
       name: "myst31",
       category: "gfx",
-      png: "gfx/myst31.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst31.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1740,7 +1881,8 @@
     (
       name: "myst32",
       category: "gfx",
-      png: "gfx/myst32.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst32.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1752,7 +1894,8 @@
     (
       name: "myst33",
       category: "gfx",
-      png: "gfx/myst33.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst33.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1764,7 +1907,8 @@
     (
       name: "myst34",
       category: "gfx",
-      png: "gfx/myst34.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst34.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1776,7 +1920,8 @@
     (
       name: "myst35",
       category: "gfx",
-      png: "gfx/myst35.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst35.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1788,7 +1933,8 @@
     (
       name: "myst36",
       category: "gfx",
-      png: "gfx/myst36.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst36.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1800,7 +1946,8 @@
     (
       name: "myst37",
       category: "gfx",
-      png: "gfx/myst37.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst37.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1812,7 +1959,8 @@
     (
       name: "myst38",
       category: "gfx",
-      png: "gfx/myst38.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst38.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1824,7 +1972,8 @@
     (
       name: "myst39",
       category: "gfx",
-      png: "gfx/myst39.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst39.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1836,7 +1985,8 @@
     (
       name: "myst40",
       category: "gfx",
-      png: "gfx/myst40.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst40.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1848,7 +1998,8 @@
     (
       name: "myst41",
       category: "gfx",
-      png: "gfx/myst41.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst41.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1860,7 +2011,8 @@
     (
       name: "myst42",
       category: "gfx",
-      png: "gfx/myst42.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst42.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1872,7 +2024,8 @@
     (
       name: "myst43",
       category: "gfx",
-      png: "gfx/myst43.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst43.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1884,7 +2037,8 @@
     (
       name: "myst44",
       category: "gfx",
-      png: "gfx/myst44.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst44.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1896,7 +2050,8 @@
     (
       name: "myst45",
       category: "gfx",
-      png: "gfx/myst45.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst45.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1908,7 +2063,8 @@
     (
       name: "myst46",
       category: "gfx",
-      png: "gfx/myst46.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst46.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1920,7 +2076,8 @@
     (
       name: "myst47",
       category: "gfx",
-      png: "gfx/myst47.png",
+      group: Some("beam"),
+      png: "sprites/beam/myst47.png",
       width: 48,
       height: 96,
       source_bpp: 24,
@@ -1932,7 +2089,8 @@
     (
       name: "poison1",
       category: "gfx",
-      png: "gfx/poison1.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/poison1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1944,7 +2102,8 @@
     (
       name: "poison2",
       category: "gfx",
-      png: "gfx/poison2.png",
+      group: Some("bonuses"),
+      png: "sprites/bonuses/poison2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1956,7 +2115,8 @@
     (
       name: "rip",
       category: "gfx",
-      png: "gfx/rip.png",
+      group: Some("entities"),
+      png: "sprites/entities/rip.png",
       width: 24,
       height: 24,
       source_bpp: 24,
@@ -1968,7 +2128,8 @@
     (
       name: "rip2",
       category: "gfx",
-      png: "gfx/rip2.png",
+      group: Some("entities"),
+      png: "sprites/entities/rip2.png",
       width: 24,
       height: 24,
       source_bpp: 24,
@@ -1980,7 +2141,8 @@
     (
       name: "rocket1",
       category: "gfx",
-      png: "gfx/rocket1.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/rocket1.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -1992,7 +2154,8 @@
     (
       name: "rocket2",
       category: "gfx",
-      png: "gfx/rocket2.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/rocket2.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2004,7 +2167,8 @@
     (
       name: "rocket3",
       category: "gfx",
-      png: "gfx/rocket3.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/rocket3.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2016,7 +2180,8 @@
     (
       name: "s_bomb_1",
       category: "gfx",
-      png: "gfx/s_bomb_1.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/s_bomb_1.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -2028,7 +2193,8 @@
     (
       name: "s_bomb_2",
       category: "gfx",
-      png: "gfx/s_bomb_2.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/s_bomb_2.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -2040,7 +2206,8 @@
     (
       name: "s_bomb_3",
       category: "gfx",
-      png: "gfx/s_bomb_3.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/s_bomb_3.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -2052,7 +2219,8 @@
     (
       name: "shot",
       category: "gfx",
-      png: "gfx/shot.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/shot.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2064,7 +2232,8 @@
     (
       name: "target",
       category: "gfx",
-      png: "gfx/target.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/target.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -2076,7 +2245,8 @@
     (
       name: "tele00",
       category: "gfx",
-      png: "gfx/tele00.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele00.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2088,7 +2258,8 @@
     (
       name: "tele01",
       category: "gfx",
-      png: "gfx/tele01.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele01.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2100,7 +2271,8 @@
     (
       name: "tele02",
       category: "gfx",
-      png: "gfx/tele02.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele02.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2112,7 +2284,8 @@
     (
       name: "tele03",
       category: "gfx",
-      png: "gfx/tele03.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele03.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2124,7 +2297,8 @@
     (
       name: "tele04",
       category: "gfx",
-      png: "gfx/tele04.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele04.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2136,7 +2310,8 @@
     (
       name: "tele05",
       category: "gfx",
-      png: "gfx/tele05.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele05.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2148,7 +2323,8 @@
     (
       name: "tele06",
       category: "gfx",
-      png: "gfx/tele06.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele06.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2160,7 +2336,8 @@
     (
       name: "tele07",
       category: "gfx",
-      png: "gfx/tele07.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele07.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2172,7 +2349,8 @@
     (
       name: "tele08",
       category: "gfx",
-      png: "gfx/tele08.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele08.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2184,7 +2362,8 @@
     (
       name: "tele09",
       category: "gfx",
-      png: "gfx/tele09.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele09.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2196,7 +2375,8 @@
     (
       name: "tele10",
       category: "gfx",
-      png: "gfx/tele10.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele10.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2208,7 +2388,8 @@
     (
       name: "tele11",
       category: "gfx",
-      png: "gfx/tele11.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele11.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2220,7 +2401,8 @@
     (
       name: "tele12",
       category: "gfx",
-      png: "gfx/tele12.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele12.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2232,7 +2414,8 @@
     (
       name: "tele13",
       category: "gfx",
-      png: "gfx/tele13.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele13.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2244,7 +2427,8 @@
     (
       name: "tele14",
       category: "gfx",
-      png: "gfx/tele14.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele14.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2256,7 +2440,8 @@
     (
       name: "tele15",
       category: "gfx",
-      png: "gfx/tele15.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele15.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2268,7 +2453,8 @@
     (
       name: "tele16",
       category: "gfx",
-      png: "gfx/tele16.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele16.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2280,7 +2466,8 @@
     (
       name: "tele17",
       category: "gfx",
-      png: "gfx/tele17.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele17.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2292,7 +2479,8 @@
     (
       name: "tele18",
       category: "gfx",
-      png: "gfx/tele18.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele18.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2304,7 +2492,8 @@
     (
       name: "tele19",
       category: "gfx",
-      png: "gfx/tele19.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele19.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2316,7 +2505,8 @@
     (
       name: "tele20",
       category: "gfx",
-      png: "gfx/tele20.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele20.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2328,7 +2518,8 @@
     (
       name: "tele21",
       category: "gfx",
-      png: "gfx/tele21.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele21.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2340,7 +2531,8 @@
     (
       name: "tele22",
       category: "gfx",
-      png: "gfx/tele22.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele22.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2352,7 +2544,8 @@
     (
       name: "tele23",
       category: "gfx",
-      png: "gfx/tele23.png",
+      group: Some("teleport"),
+      png: "sprites/teleport/tele23.png",
       width: 24,
       height: 48,
       source_bpp: 24,
@@ -2364,7 +2557,8 @@
     (
       name: "tripple",
       category: "gfx",
-      png: "gfx/tripple.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/tripple.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2376,7 +2570,8 @@
     (
       name: "virus1a",
       category: "gfx",
-      png: "gfx/virus1a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2388,7 +2583,8 @@
     (
       name: "virus1b",
       category: "gfx",
-      png: "gfx/virus1b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2400,7 +2596,8 @@
     (
       name: "virus1c",
       category: "gfx",
-      png: "gfx/virus1c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2412,7 +2609,8 @@
     (
       name: "virus1d",
       category: "gfx",
-      png: "gfx/virus1d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2424,7 +2622,8 @@
     (
       name: "virus1e",
       category: "gfx",
-      png: "gfx/virus1e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2436,7 +2635,8 @@
     (
       name: "virus1f",
       category: "gfx",
-      png: "gfx/virus1f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2448,7 +2648,8 @@
     (
       name: "virus1g",
       category: "gfx",
-      png: "gfx/virus1g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2460,7 +2661,8 @@
     (
       name: "virus1h",
       category: "gfx",
-      png: "gfx/virus1h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2472,7 +2674,8 @@
     (
       name: "virus1i",
       category: "gfx",
-      png: "gfx/virus1i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2484,7 +2687,8 @@
     (
       name: "virus1j",
       category: "gfx",
-      png: "gfx/virus1j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2496,7 +2700,8 @@
     (
       name: "virus1k",
       category: "gfx",
-      png: "gfx/virus1k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2508,7 +2713,8 @@
     (
       name: "virus1l",
       category: "gfx",
-      png: "gfx/virus1l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus1l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2520,7 +2726,8 @@
     (
       name: "virus2a",
       category: "gfx",
-      png: "gfx/virus2a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2532,7 +2739,8 @@
     (
       name: "virus2b",
       category: "gfx",
-      png: "gfx/virus2b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2544,7 +2752,8 @@
     (
       name: "virus2c",
       category: "gfx",
-      png: "gfx/virus2c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2556,7 +2765,8 @@
     (
       name: "virus2d",
       category: "gfx",
-      png: "gfx/virus2d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2568,7 +2778,8 @@
     (
       name: "virus2e",
       category: "gfx",
-      png: "gfx/virus2e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2580,7 +2791,8 @@
     (
       name: "virus2f",
       category: "gfx",
-      png: "gfx/virus2f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2592,7 +2804,8 @@
     (
       name: "virus2g",
       category: "gfx",
-      png: "gfx/virus2g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2604,7 +2817,8 @@
     (
       name: "virus2h",
       category: "gfx",
-      png: "gfx/virus2h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2616,7 +2830,8 @@
     (
       name: "virus2i",
       category: "gfx",
-      png: "gfx/virus2i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2628,7 +2843,8 @@
     (
       name: "virus2j",
       category: "gfx",
-      png: "gfx/virus2j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2640,7 +2856,8 @@
     (
       name: "virus2k",
       category: "gfx",
-      png: "gfx/virus2k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2652,7 +2869,8 @@
     (
       name: "virus2l",
       category: "gfx",
-      png: "gfx/virus2l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus2l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2664,7 +2882,8 @@
     (
       name: "virus3a",
       category: "gfx",
-      png: "gfx/virus3a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2676,7 +2895,8 @@
     (
       name: "virus3b",
       category: "gfx",
-      png: "gfx/virus3b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2688,7 +2908,8 @@
     (
       name: "virus3c",
       category: "gfx",
-      png: "gfx/virus3c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2700,7 +2921,8 @@
     (
       name: "virus3d",
       category: "gfx",
-      png: "gfx/virus3d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2712,7 +2934,8 @@
     (
       name: "virus3e",
       category: "gfx",
-      png: "gfx/virus3e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2724,7 +2947,8 @@
     (
       name: "virus3f",
       category: "gfx",
-      png: "gfx/virus3f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2736,7 +2960,8 @@
     (
       name: "virus3g",
       category: "gfx",
-      png: "gfx/virus3g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2748,7 +2973,8 @@
     (
       name: "virus3h",
       category: "gfx",
-      png: "gfx/virus3h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2760,7 +2986,8 @@
     (
       name: "virus3i",
       category: "gfx",
-      png: "gfx/virus3i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2772,7 +2999,8 @@
     (
       name: "virus3j",
       category: "gfx",
-      png: "gfx/virus3j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2784,7 +3012,8 @@
     (
       name: "virus3k",
       category: "gfx",
-      png: "gfx/virus3k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2796,7 +3025,8 @@
     (
       name: "virus3l",
       category: "gfx",
-      png: "gfx/virus3l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus3l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2808,7 +3038,8 @@
     (
       name: "virus4a",
       category: "gfx",
-      png: "gfx/virus4a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2820,7 +3051,8 @@
     (
       name: "virus4b",
       category: "gfx",
-      png: "gfx/virus4b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2832,7 +3064,8 @@
     (
       name: "virus4c",
       category: "gfx",
-      png: "gfx/virus4c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2844,7 +3077,8 @@
     (
       name: "virus4d",
       category: "gfx",
-      png: "gfx/virus4d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2856,7 +3090,8 @@
     (
       name: "virus4e",
       category: "gfx",
-      png: "gfx/virus4e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2868,7 +3103,8 @@
     (
       name: "virus4f",
       category: "gfx",
-      png: "gfx/virus4f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2880,7 +3116,8 @@
     (
       name: "virus4g",
       category: "gfx",
-      png: "gfx/virus4g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2892,7 +3129,8 @@
     (
       name: "virus4h",
       category: "gfx",
-      png: "gfx/virus4h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2904,7 +3142,8 @@
     (
       name: "virus4i",
       category: "gfx",
-      png: "gfx/virus4i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2916,7 +3155,8 @@
     (
       name: "virus4j",
       category: "gfx",
-      png: "gfx/virus4j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2928,7 +3168,8 @@
     (
       name: "virus4k",
       category: "gfx",
-      png: "gfx/virus4k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2940,7 +3181,8 @@
     (
       name: "virus4l",
       category: "gfx",
-      png: "gfx/virus4l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus4l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2952,7 +3194,8 @@
     (
       name: "virus5a",
       category: "gfx",
-      png: "gfx/virus5a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2964,7 +3207,8 @@
     (
       name: "virus5b",
       category: "gfx",
-      png: "gfx/virus5b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2976,7 +3220,8 @@
     (
       name: "virus5c",
       category: "gfx",
-      png: "gfx/virus5c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -2988,7 +3233,8 @@
     (
       name: "virus5d",
       category: "gfx",
-      png: "gfx/virus5d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3000,7 +3246,8 @@
     (
       name: "virus5e",
       category: "gfx",
-      png: "gfx/virus5e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3012,7 +3259,8 @@
     (
       name: "virus5f",
       category: "gfx",
-      png: "gfx/virus5f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3024,7 +3272,8 @@
     (
       name: "virus5g",
       category: "gfx",
-      png: "gfx/virus5g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3036,7 +3285,8 @@
     (
       name: "virus5h",
       category: "gfx",
-      png: "gfx/virus5h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3048,7 +3298,8 @@
     (
       name: "virus5i",
       category: "gfx",
-      png: "gfx/virus5i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3060,7 +3311,8 @@
     (
       name: "virus5j",
       category: "gfx",
-      png: "gfx/virus5j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3072,7 +3324,8 @@
     (
       name: "virus5k",
       category: "gfx",
-      png: "gfx/virus5k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3084,7 +3337,8 @@
     (
       name: "virus5l",
       category: "gfx",
-      png: "gfx/virus5l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus5l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3096,7 +3350,8 @@
     (
       name: "virus6a",
       category: "gfx",
-      png: "gfx/virus6a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3108,7 +3363,8 @@
     (
       name: "virus6b",
       category: "gfx",
-      png: "gfx/virus6b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3120,7 +3376,8 @@
     (
       name: "virus6c",
       category: "gfx",
-      png: "gfx/virus6c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3132,7 +3389,8 @@
     (
       name: "virus6d",
       category: "gfx",
-      png: "gfx/virus6d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3144,7 +3402,8 @@
     (
       name: "virus6e",
       category: "gfx",
-      png: "gfx/virus6e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3156,7 +3415,8 @@
     (
       name: "virus6f",
       category: "gfx",
-      png: "gfx/virus6f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3168,7 +3428,8 @@
     (
       name: "virus6g",
       category: "gfx",
-      png: "gfx/virus6g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3180,7 +3441,8 @@
     (
       name: "virus6h",
       category: "gfx",
-      png: "gfx/virus6h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3192,7 +3454,8 @@
     (
       name: "virus6i",
       category: "gfx",
-      png: "gfx/virus6i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3204,7 +3467,8 @@
     (
       name: "virus6j",
       category: "gfx",
-      png: "gfx/virus6j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3216,7 +3480,8 @@
     (
       name: "virus6k",
       category: "gfx",
-      png: "gfx/virus6k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3228,7 +3493,8 @@
     (
       name: "virus6l",
       category: "gfx",
-      png: "gfx/virus6l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus6l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3240,7 +3506,8 @@
     (
       name: "virus7a",
       category: "gfx",
-      png: "gfx/virus7a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3252,7 +3519,8 @@
     (
       name: "virus7b",
       category: "gfx",
-      png: "gfx/virus7b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3264,7 +3532,8 @@
     (
       name: "virus7c",
       category: "gfx",
-      png: "gfx/virus7c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3276,7 +3545,8 @@
     (
       name: "virus7d",
       category: "gfx",
-      png: "gfx/virus7d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3288,7 +3558,8 @@
     (
       name: "virus7e",
       category: "gfx",
-      png: "gfx/virus7e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3300,7 +3571,8 @@
     (
       name: "virus7f",
       category: "gfx",
-      png: "gfx/virus7f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3312,7 +3584,8 @@
     (
       name: "virus7g",
       category: "gfx",
-      png: "gfx/virus7g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3324,7 +3597,8 @@
     (
       name: "virus7h",
       category: "gfx",
-      png: "gfx/virus7h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3336,7 +3610,8 @@
     (
       name: "virus7i",
       category: "gfx",
-      png: "gfx/virus7i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3348,7 +3623,8 @@
     (
       name: "virus7j",
       category: "gfx",
-      png: "gfx/virus7j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3360,7 +3636,8 @@
     (
       name: "virus7k",
       category: "gfx",
-      png: "gfx/virus7k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3372,7 +3649,8 @@
     (
       name: "virus7l",
       category: "gfx",
-      png: "gfx/virus7l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus7l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3384,7 +3662,8 @@
     (
       name: "virus8a",
       category: "gfx",
-      png: "gfx/virus8a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3396,7 +3675,8 @@
     (
       name: "virus8b",
       category: "gfx",
-      png: "gfx/virus8b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3408,7 +3688,8 @@
     (
       name: "virus8c",
       category: "gfx",
-      png: "gfx/virus8c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3420,7 +3701,8 @@
     (
       name: "virus8d",
       category: "gfx",
-      png: "gfx/virus8d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3432,7 +3714,8 @@
     (
       name: "virus8e",
       category: "gfx",
-      png: "gfx/virus8e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3444,7 +3727,8 @@
     (
       name: "virus8f",
       category: "gfx",
-      png: "gfx/virus8f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3456,7 +3740,8 @@
     (
       name: "virus8g",
       category: "gfx",
-      png: "gfx/virus8g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3468,7 +3753,8 @@
     (
       name: "virus8h",
       category: "gfx",
-      png: "gfx/virus8h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3480,7 +3766,8 @@
     (
       name: "virus8i",
       category: "gfx",
-      png: "gfx/virus8i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3492,7 +3779,8 @@
     (
       name: "virus8j",
       category: "gfx",
-      png: "gfx/virus8j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3504,7 +3792,8 @@
     (
       name: "virus8k",
       category: "gfx",
-      png: "gfx/virus8k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3516,7 +3805,8 @@
     (
       name: "virus8l",
       category: "gfx",
-      png: "gfx/virus8l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus8l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3528,7 +3818,8 @@
     (
       name: "virus9a",
       category: "gfx",
-      png: "gfx/virus9a.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9a.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3540,7 +3831,8 @@
     (
       name: "virus9b",
       category: "gfx",
-      png: "gfx/virus9b.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9b.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3552,7 +3844,8 @@
     (
       name: "virus9c",
       category: "gfx",
-      png: "gfx/virus9c.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9c.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3564,7 +3857,8 @@
     (
       name: "virus9d",
       category: "gfx",
-      png: "gfx/virus9d.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9d.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3576,7 +3870,8 @@
     (
       name: "virus9e",
       category: "gfx",
-      png: "gfx/virus9e.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9e.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3588,7 +3883,8 @@
     (
       name: "virus9f",
       category: "gfx",
-      png: "gfx/virus9f.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9f.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3600,7 +3896,8 @@
     (
       name: "virus9g",
       category: "gfx",
-      png: "gfx/virus9g.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9g.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3612,7 +3909,8 @@
     (
       name: "virus9h",
       category: "gfx",
-      png: "gfx/virus9h.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9h.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3624,7 +3922,8 @@
     (
       name: "virus9i",
       category: "gfx",
-      png: "gfx/virus9i.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9i.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3636,7 +3935,8 @@
     (
       name: "virus9j",
       category: "gfx",
-      png: "gfx/virus9j.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9j.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3648,7 +3948,8 @@
     (
       name: "virus9k",
       category: "gfx",
-      png: "gfx/virus9k.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9k.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3660,7 +3961,8 @@
     (
       name: "virus9l",
       category: "gfx",
-      png: "gfx/virus9l.png",
+      group: Some("viruses"),
+      png: "sprites/viruses/virus9l.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -3672,7 +3974,8 @@
     (
       name: "wurmiemania",
       category: "gfx",
-      png: "gfx/wurmiemania.png",
+      group: Some("logos"),
+      png: "logos/wurmiemania.png",
       width: 128,
       height: 128,
       source_bpp: 24,
@@ -3684,7 +3987,8 @@
     (
       name: "x_bomb_1",
       category: "gfx",
-      png: "gfx/x_bomb_1.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/x_bomb_1.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -3696,7 +4000,8 @@
     (
       name: "x_bomb_2",
       category: "gfx",
-      png: "gfx/x_bomb_2.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/x_bomb_2.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -3708,7 +4013,8 @@
     (
       name: "x_bomb_3",
       category: "gfx",
-      png: "gfx/x_bomb_3.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/x_bomb_3.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -3720,7 +4026,8 @@
     (
       name: "x_bomb_4",
       category: "gfx",
-      png: "gfx/x_bomb_4.png",
+      group: Some("weapons"),
+      png: "sprites/weapons/x_bomb_4.png",
       width: 48,
       height: 48,
       source_bpp: 24,
@@ -3732,7 +4039,8 @@
     (
       name: "0_sa",
       category: "items",
-      png: "items/0_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/0_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3752,7 +4060,8 @@
     (
       name: "0c_sa",
       category: "items",
-      png: "items/0c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/0c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -3764,7 +4073,8 @@
     (
       name: "1000b_sa",
       category: "items",
-      png: "items/1000b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/1000b_sa.png",
       width: 48,
       height: 16,
       source_bpp: 32,
@@ -3776,7 +4086,8 @@
     (
       name: "100b_sa",
       category: "items",
-      png: "items/100b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/100b_sa.png",
       width: 48,
       height: 16,
       source_bpp: 32,
@@ -3788,7 +4099,8 @@
     (
       name: "10_sa",
       category: "items",
-      png: "items/10_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/10_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3800,7 +4112,8 @@
     (
       name: "10b_sa",
       category: "items",
-      png: "items/10b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/10b_sa.png",
       width: 32,
       height: 16,
       source_bpp: 32,
@@ -3812,7 +4125,8 @@
     (
       name: "11_sa",
       category: "items",
-      png: "items/11_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/11_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3824,7 +4138,8 @@
     (
       name: "120b_sa",
       category: "items",
-      png: "items/120b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/120b_sa.png",
       width: 48,
       height: 16,
       source_bpp: 32,
@@ -3836,7 +4151,8 @@
     (
       name: "12_sa",
       category: "items",
-      png: "items/12_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/12_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3848,7 +4164,8 @@
     (
       name: "150b_sa",
       category: "items",
-      png: "items/150b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/150b_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -3860,7 +4177,8 @@
     (
       name: "1_sa",
       category: "items",
-      png: "items/1_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/1_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3880,7 +4198,8 @@
     (
       name: "1c_sa",
       category: "items",
-      png: "items/1c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/1c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -3892,7 +4211,8 @@
     (
       name: "21b_sa",
       category: "items",
-      png: "items/21b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/21b_sa.png",
       width: 32,
       height: 16,
       source_bpp: 32,
@@ -3904,7 +4224,8 @@
     (
       name: "2_sa",
       category: "items",
-      png: "items/2_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/2_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3924,7 +4245,8 @@
     (
       name: "2c_sa",
       category: "items",
-      png: "items/2c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/2c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -3936,7 +4258,8 @@
     (
       name: "30b_sa",
       category: "items",
-      png: "items/30b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/30b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3948,7 +4271,8 @@
     (
       name: "3_sa",
       category: "items",
-      png: "items/3_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/3_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -3968,7 +4292,8 @@
     (
       name: "3b_sa",
       category: "items",
-      png: "items/3b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/3b_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -3980,7 +4305,8 @@
     (
       name: "3c_sa",
       category: "items",
-      png: "items/3c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/3c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -3992,7 +4318,8 @@
     (
       name: "40b_sa",
       category: "items",
-      png: "items/40b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/40b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4004,7 +4331,8 @@
     (
       name: "4_sa",
       category: "items",
-      png: "items/4_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/4_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4024,7 +4352,8 @@
     (
       name: "4c_sa",
       category: "items",
-      png: "items/4c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/4c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4036,7 +4365,8 @@
     (
       name: "50b_sa",
       category: "items",
-      png: "items/50b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/50b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4048,7 +4378,8 @@
     (
       name: "5_sa",
       category: "items",
-      png: "items/5_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/5_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4068,7 +4399,8 @@
     (
       name: "5c_sa",
       category: "items",
-      png: "items/5c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/5c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4080,7 +4412,8 @@
     (
       name: "60b_sa",
       category: "items",
-      png: "items/60b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/60b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4092,7 +4425,8 @@
     (
       name: "6_sa",
       category: "items",
-      png: "items/6_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/6_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4112,7 +4446,8 @@
     (
       name: "6c_sa",
       category: "items",
-      png: "items/6c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/6c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4124,7 +4459,8 @@
     (
       name: "70b_sa",
       category: "items",
-      png: "items/70b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/70b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4136,7 +4472,8 @@
     (
       name: "7_sa",
       category: "items",
-      png: "items/7_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/7_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4156,7 +4493,8 @@
     (
       name: "7c_sa",
       category: "items",
-      png: "items/7c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/7c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4168,7 +4506,8 @@
     (
       name: "80b_sa",
       category: "items",
-      png: "items/80b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/80b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4180,7 +4519,8 @@
     (
       name: "8_sa",
       category: "items",
-      png: "items/8_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/8_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4200,7 +4540,8 @@
     (
       name: "8c_sa",
       category: "items",
-      png: "items/8c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/8c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4212,7 +4553,8 @@
     (
       name: "90b_sa",
       category: "items",
-      png: "items/90b_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/90b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4224,7 +4566,8 @@
     (
       name: "9_sa",
       category: "items",
-      png: "items/9_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/9_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4244,7 +4587,8 @@
     (
       name: "9c_sa",
       category: "items",
-      png: "items/9c_sa.png",
+      group: Some("numbers"),
+      png: "labels/numbers/9c_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4256,7 +4600,8 @@
     (
       name: "a_sa",
       category: "items",
-      png: "items/a_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/a_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4276,7 +4621,8 @@
     (
       name: "about_pic_sa",
       category: "items",
-      png: "items/about_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/about_pic_sa.png",
       width: 512,
       height: 336,
       source_bpp: 24,
@@ -4288,7 +4634,8 @@
     (
       name: "about_sa",
       category: "items",
-      png: "items/about_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/about_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4300,7 +4647,8 @@
     (
       name: "accelerating_sa",
       category: "items",
-      png: "items/accelerating_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/accelerating_sa.png",
       width: 128,
       height: 32,
       source_bpp: 32,
@@ -4312,7 +4660,8 @@
     (
       name: "active_sa",
       category: "items",
-      png: "items/active_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/active_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4324,7 +4673,8 @@
     (
       name: "alt_sa",
       category: "items",
-      png: "items/alt_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/alt_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -4336,7 +4686,8 @@
     (
       name: "apostrof_sa",
       category: "items",
-      png: "items/apostrof_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/apostrof_sa.png",
       width: 16,
       height: 16,
       source_bpp: 32,
@@ -4356,7 +4707,8 @@
     (
       name: "atomic_bomber_sa",
       category: "items",
-      png: "items/atomic_bomber_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/atomic_bomber_sa.png",
       width: 160,
       height: 32,
       source_bpp: 32,
@@ -4368,7 +4720,8 @@
     (
       name: "away_from_the_middle_pic_sa",
       category: "items",
-      png: "items/away_from_the_middle_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/away_from_the_middle_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -4380,7 +4733,8 @@
     (
       name: "away_from_the_middle_sa",
       category: "items",
-      png: "items/away_from_the_middle_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/away_from_the_middle_sa.png",
       width: 208,
       height: 32,
       source_bpp: 32,
@@ -4392,7 +4746,8 @@
     (
       name: "b_sa",
       category: "items",
-      png: "items/b_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/b_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4412,7 +4767,8 @@
     (
       name: "back_sa",
       category: "items",
-      png: "items/back_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/back_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -4424,7 +4780,8 @@
     (
       name: "background_effect_sa",
       category: "items",
-      png: "items/background_effect_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/background_effect_sa.png",
       width: 192,
       height: 32,
       source_bpp: 32,
@@ -4436,7 +4793,8 @@
     (
       name: "bodka_sa",
       category: "items",
-      png: "items/bodka_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/bodka_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4456,7 +4814,8 @@
     (
       name: "bodkociarka_sa",
       category: "items",
-      png: "items/bodkociarka_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/bodkociarka_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4476,7 +4835,8 @@
     (
       name: "bonus_sa",
       category: "items",
-      png: "items/bonus_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/bonus_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4488,7 +4848,8 @@
     (
       name: "c0000ff_sa",
       category: "items",
-      png: "items/c0000ff_sa.png",
+      group: Some("colors"),
+      png: "swatches/c0000ff_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4500,7 +4861,8 @@
     (
       name: "c0080ff_sa",
       category: "items",
-      png: "items/c0080ff_sa.png",
+      group: Some("colors"),
+      png: "swatches/c0080ff_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4512,7 +4874,8 @@
     (
       name: "c00ff00_sa",
       category: "items",
-      png: "items/c00ff00_sa.png",
+      group: Some("colors"),
+      png: "swatches/c00ff00_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4524,7 +4887,8 @@
     (
       name: "c00ff80_sa",
       category: "items",
-      png: "items/c00ff80_sa.png",
+      group: Some("colors"),
+      png: "swatches/c00ff80_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4536,7 +4900,8 @@
     (
       name: "c00ffff_sa",
       category: "items",
-      png: "items/c00ffff_sa.png",
+      group: Some("colors"),
+      png: "swatches/c00ffff_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4548,7 +4913,8 @@
     (
       name: "c8000ff_sa",
       category: "items",
-      png: "items/c8000ff_sa.png",
+      group: Some("colors"),
+      png: "swatches/c8000ff_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4560,7 +4926,8 @@
     (
       name: "c808080_sa",
       category: "items",
-      png: "items/c808080_sa.png",
+      group: Some("colors"),
+      png: "swatches/c808080_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4572,7 +4939,8 @@
     (
       name: "c_sa",
       category: "items",
-      png: "items/c_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/c_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4592,7 +4960,8 @@
     (
       name: "caps_sa",
       category: "items",
-      png: "items/caps_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/caps_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -4604,7 +4973,8 @@
     (
       name: "cff0000_sa",
       category: "items",
-      png: "items/cff0000_sa.png",
+      group: Some("colors"),
+      png: "swatches/cff0000_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4616,7 +4986,8 @@
     (
       name: "cff0080_sa",
       category: "items",
-      png: "items/cff0080_sa.png",
+      group: Some("colors"),
+      png: "swatches/cff0080_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4628,7 +4999,8 @@
     (
       name: "cff00ff_sa",
       category: "items",
-      png: "items/cff00ff_sa.png",
+      group: Some("colors"),
+      png: "swatches/cff00ff_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4640,7 +5012,8 @@
     (
       name: "cff8000_sa",
       category: "items",
-      png: "items/cff8000_sa.png",
+      group: Some("colors"),
+      png: "swatches/cff8000_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4652,7 +5025,8 @@
     (
       name: "cffff00_sa",
       category: "items",
-      png: "items/cffff00_sa.png",
+      group: Some("colors"),
+      png: "swatches/cffff00_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4664,7 +5038,8 @@
     (
       name: "ciarka_sa",
       category: "items",
-      png: "items/ciarka_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/ciarka_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -4684,7 +5059,8 @@
     (
       name: "circle_pic_sa",
       category: "items",
-      png: "items/circle_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/circle_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -4696,7 +5072,8 @@
     (
       name: "circle_sa",
       category: "items",
-      png: "items/circle_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/circle_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -4708,7 +5085,8 @@
     (
       name: "color_sa",
       category: "items",
-      png: "items/color_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/color_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -4720,7 +5098,8 @@
     (
       name: "congratulations_sa",
       category: "items",
-      png: "items/congratulations_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/congratulations_sa.png",
       width: 160,
       height: 32,
       source_bpp: 32,
@@ -4732,7 +5111,8 @@
     (
       name: "constant_sa",
       category: "items",
-      png: "items/constant_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/constant_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -4744,7 +5124,8 @@
     (
       name: "copyright_sa",
       category: "items",
-      png: "items/copyright_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/copyright_sa.png",
       width: 256,
       height: 32,
       source_bpp: 32,
@@ -4756,7 +5137,8 @@
     (
       name: "cpuiq0_sa",
       category: "items",
-      png: "items/cpuiq0_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/cpuiq0_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -4768,7 +5150,8 @@
     (
       name: "cpuiq10_sa",
       category: "items",
-      png: "items/cpuiq10_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/cpuiq10_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -4780,7 +5163,8 @@
     (
       name: "create_sa",
       category: "items",
-      png: "items/create_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/create_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4792,7 +5176,8 @@
     (
       name: "ctrl_sa",
       category: "items",
-      png: "items/ctrl_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/ctrl_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -4804,7 +5189,8 @@
     (
       name: "d_sa",
       category: "items",
-      png: "items/d_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/d_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4824,7 +5210,8 @@
     (
       name: "deathmatch_sa",
       category: "items",
-      png: "items/deathmatch_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/deathmatch_sa.png",
       width: 128,
       height: 32,
       source_bpp: 32,
@@ -4836,7 +5223,8 @@
     (
       name: "del_sa",
       category: "items",
-      png: "items/del_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/del_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -4848,7 +5236,8 @@
     (
       name: "down_sa",
       category: "items",
-      png: "items/down_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/down_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4860,7 +5249,8 @@
     (
       name: "draw_game_sa",
       category: "items",
-      png: "items/draw_game_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/draw_game_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -4872,7 +5262,8 @@
     (
       name: "dvojbodka_sa",
       category: "items",
-      png: "items/dvojbodka_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/dvojbodka_sa.png",
       width: 16,
       height: 16,
       source_bpp: 32,
@@ -4892,7 +5283,8 @@
     (
       name: "e_sa",
       category: "items",
-      png: "items/e_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/e_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -4912,7 +5304,8 @@
     (
       name: "empty_sa",
       category: "items",
-      png: "items/empty_sa.png",
+      group: Some("colors"),
+      png: "swatches/empty_sa.png",
       width: 16,
       height: 16,
       source_bpp: 24,
@@ -4924,7 +5317,8 @@
     (
       name: "end_sa",
       category: "items",
-      png: "items/end_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/end_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -4936,7 +5330,8 @@
     (
       name: "enter_sa",
       category: "items",
-      png: "items/enter_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/enter_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4948,7 +5343,8 @@
     (
       name: "erector_sa",
       category: "items",
-      png: "items/erector_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/erector_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -4960,7 +5356,8 @@
     (
       name: "esc_sa",
       category: "items",
-      png: "items/esc_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/esc_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -4972,7 +5369,8 @@
     (
       name: "exit_program_sa",
       category: "items",
-      png: "items/exit_program_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/exit_program_sa.png",
       width: 128,
       height: 32,
       source_bpp: 32,
@@ -4984,7 +5382,8 @@
     (
       name: "f10_sa",
       category: "items",
-      png: "items/f10_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f10_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -4996,7 +5395,8 @@
     (
       name: "f11_sa",
       category: "items",
-      png: "items/f11_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f11_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5008,7 +5408,8 @@
     (
       name: "f12_sa",
       category: "items",
-      png: "items/f12_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f12_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5020,7 +5421,8 @@
     (
       name: "f1_sa",
       category: "items",
-      png: "items/f1_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f1_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5032,7 +5434,8 @@
     (
       name: "f2_sa",
       category: "items",
-      png: "items/f2_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f2_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5044,7 +5447,8 @@
     (
       name: "f3_sa",
       category: "items",
-      png: "items/f3_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f3_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5056,7 +5460,8 @@
     (
       name: "f4_sa",
       category: "items",
-      png: "items/f4_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f4_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5068,7 +5473,8 @@
     (
       name: "f5_sa",
       category: "items",
-      png: "items/f5_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f5_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5080,7 +5486,8 @@
     (
       name: "f6_sa",
       category: "items",
-      png: "items/f6_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f6_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5092,7 +5499,8 @@
     (
       name: "f7_sa",
       category: "items",
-      png: "items/f7_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f7_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5104,7 +5512,8 @@
     (
       name: "f8_sa",
       category: "items",
-      png: "items/f8_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f8_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5116,7 +5525,8 @@
     (
       name: "f9_sa",
       category: "items",
-      png: "items/f9_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/f9_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5128,7 +5538,8 @@
     (
       name: "f_sa",
       category: "items",
-      png: "items/f_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/f_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5148,7 +5559,8 @@
     (
       name: "fire_sa",
       category: "items",
-      png: "items/fire_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/fire_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5160,7 +5572,8 @@
     (
       name: "from_sa",
       category: "items",
-      png: "items/from_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/from_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5172,7 +5585,8 @@
     (
       name: "g_sa",
       category: "items",
-      png: "items/g_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/g_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5192,7 +5606,8 @@
     (
       name: "game_number_sa",
       category: "items",
-      png: "items/game_number_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/game_number_sa.png",
       width: 144,
       height: 32,
       source_bpp: 32,
@@ -5204,7 +5619,8 @@
     (
       name: "game_time_sa",
       category: "items",
-      png: "items/game_time_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/game_time_sa.png",
       width: 128,
       height: 32,
       source_bpp: 32,
@@ -5216,7 +5632,8 @@
     (
       name: "get_ready_sa",
       category: "items",
-      png: "items/get_ready_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/get_ready_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -5228,7 +5645,8 @@
     (
       name: "glscene_sa",
       category: "items",
-      png: "items/glscene_sa.png",
+      group: Some("logos"),
+      png: "logos/glscene_sa.png",
       width: 102,
       height: 48,
       source_bpp: 24,
@@ -5240,7 +5658,8 @@
     (
       name: "go_sa",
       category: "items",
-      png: "items/go_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/go_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5252,7 +5671,8 @@
     (
       name: "h_sa",
       category: "items",
-      png: "items/h_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/h_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5272,7 +5692,8 @@
     (
       name: "hide_sa",
       category: "items",
-      png: "items/hide_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/hide_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5284,7 +5705,8 @@
     (
       name: "hit_the_fire_button_sa",
       category: "items",
-      png: "items/hit_the_fire_button_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/hit_the_fire_button_sa.png",
       width: 176,
       height: 32,
       source_bpp: 32,
@@ -5296,7 +5718,8 @@
     (
       name: "home_sa",
       category: "items",
-      png: "items/home_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/home_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5308,7 +5731,8 @@
     (
       name: "human_sa",
       category: "items",
-      png: "items/human_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/human_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -5320,7 +5744,8 @@
     (
       name: "i_sa",
       category: "items",
-      png: "items/i_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/i_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -5340,7 +5765,8 @@
     (
       name: "ins_sa",
       category: "items",
-      png: "items/ins_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/ins_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5352,7 +5778,8 @@
     (
       name: "into_the_middle_pic_sa",
       category: "items",
-      png: "items/into_the_middle_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/into_the_middle_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -5364,7 +5791,8 @@
     (
       name: "into_the_middle_sa",
       category: "items",
-      png: "items/into_the_middle_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/into_the_middle_sa.png",
       width: 160,
       height: 32,
       source_bpp: 32,
@@ -5376,7 +5804,8 @@
     (
       name: "j_sa",
       category: "items",
-      png: "items/j_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/j_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -5396,7 +5825,8 @@
     (
       name: "job_sa",
       category: "items",
-      png: "items/job_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/job_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5408,7 +5838,8 @@
     (
       name: "join_sa",
       category: "items",
-      png: "items/join_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/join_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5420,7 +5851,8 @@
     (
       name: "k_sa",
       category: "items",
-      png: "items/k_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/k_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5440,7 +5872,8 @@
     (
       name: "kback_sa",
       category: "items",
-      png: "items/kback_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/kback_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5452,7 +5885,8 @@
     (
       name: "killer_sa",
       category: "items",
-      png: "items/killer_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/killer_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5464,7 +5898,8 @@
     (
       name: "kleft_sa",
       category: "items",
-      png: "items/kleft_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/kleft_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5476,7 +5911,8 @@
     (
       name: "kright_sa",
       category: "items",
-      png: "items/kright_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/kright_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -5488,7 +5924,8 @@
     (
       name: "l_sa",
       category: "items",
-      png: "items/l_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/l_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5508,7 +5945,8 @@
     (
       name: "laser_shooter_sa",
       category: "items",
-      png: "items/laser_shooter_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/laser_shooter_sa.png",
       width: 144,
       height: 32,
       source_bpp: 32,
@@ -5520,7 +5958,8 @@
     (
       name: "left_sa",
       category: "items",
-      png: "items/left_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/left_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5532,7 +5971,8 @@
     (
       name: "leftright_sa",
       category: "items",
-      png: "items/leftright_sa.png",
+      group: Some("icons"),
+      png: "icons/leftright_sa.png",
       width: 56,
       height: 32,
       source_bpp: 24,
@@ -5544,7 +5984,8 @@
     (
       name: "loading_sa",
       category: "items",
-      png: "items/loading_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/loading_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -5556,7 +5997,8 @@
     (
       name: "lomnitko_sa",
       category: "items",
-      png: "items/lomnitko_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/lomnitko_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -5576,7 +6018,8 @@
     (
       name: "lomnitkoopacne_sa",
       category: "items",
-      png: "items/lomnitkoopacne_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/lomnitkoopacne_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -5596,7 +6039,8 @@
     (
       name: "m_sa",
       category: "items",
-      png: "items/m_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/m_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5616,7 +6060,8 @@
     (
       name: "main_menu_sa",
       category: "items",
-      png: "items/main_menu_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/main_menu_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -5628,7 +6073,8 @@
     (
       name: "multiplier_sa",
       category: "items",
-      png: "items/multiplier_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/multiplier_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -5640,7 +6086,8 @@
     (
       name: "music_sa",
       category: "items",
-      png: "items/music_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/music_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5652,7 +6099,8 @@
     (
       name: "n_sa",
       category: "items",
-      png: "items/n_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/n_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5672,7 +6120,8 @@
     (
       name: "network_deathmatch_sa",
       category: "items",
-      png: "items/network_deathmatch_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/network_deathmatch_sa.png",
       width: 208,
       height: 32,
       source_bpp: 32,
@@ -5684,7 +6133,8 @@
     (
       name: "network_game_sa",
       category: "items",
-      png: "items/network_game_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/network_game_sa.png",
       width: 160,
       height: 32,
       source_bpp: 32,
@@ -5696,7 +6146,8 @@
     (
       name: "network_team_deathmatch_sa",
       category: "items",
-      png: "items/network_team_deathmatch_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/network_team_deathmatch_sa.png",
       width: 272,
       height: 32,
       source_bpp: 32,
@@ -5708,7 +6159,8 @@
     (
       name: "num0_sa",
       category: "items",
-      png: "items/num0_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num0_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5720,7 +6172,8 @@
     (
       name: "num1_sa",
       category: "items",
-      png: "items/num1_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num1_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5732,7 +6185,8 @@
     (
       name: "num2_sa",
       category: "items",
-      png: "items/num2_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num2_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5744,7 +6198,8 @@
     (
       name: "num3_sa",
       category: "items",
-      png: "items/num3_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num3_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5756,7 +6211,8 @@
     (
       name: "num4_sa",
       category: "items",
-      png: "items/num4_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num4_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5768,7 +6224,8 @@
     (
       name: "num5_sa",
       category: "items",
-      png: "items/num5_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num5_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5780,7 +6237,8 @@
     (
       name: "num6_sa",
       category: "items",
-      png: "items/num6_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num6_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5792,7 +6250,8 @@
     (
       name: "num7_sa",
       category: "items",
-      png: "items/num7_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num7_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5804,7 +6263,8 @@
     (
       name: "num8_sa",
       category: "items",
-      png: "items/num8_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num8_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5816,7 +6276,8 @@
     (
       name: "num9_sa",
       category: "items",
-      png: "items/num9_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num9_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5828,7 +6289,8 @@
     (
       name: "num_sa",
       category: "items",
-      png: "items/num_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/num_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5840,7 +6302,8 @@
     (
       name: "numbodka_sa",
       category: "items",
-      png: "items/numbodka_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/numbodka_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5852,7 +6315,8 @@
     (
       name: "numhv_sa",
       category: "items",
-      png: "items/numhv_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/numhv_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5864,7 +6328,8 @@
     (
       name: "numlomnitko_sa",
       category: "items",
-      png: "items/numlomnitko_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/numlomnitko_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5876,7 +6341,8 @@
     (
       name: "numminus_sa",
       category: "items",
-      png: "items/numminus_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/numminus_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5888,7 +6354,8 @@
     (
       name: "numplus_sa",
       category: "items",
-      png: "items/numplus_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/numplus_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5900,7 +6367,8 @@
     (
       name: "o_sa",
       category: "items",
-      png: "items/o_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/o_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5920,7 +6388,8 @@
     (
       name: "off_sa",
       category: "items",
-      png: "items/off_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/off_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5932,7 +6401,8 @@
     (
       name: "on_sa",
       category: "items",
-      png: "items/on_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/on_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -5944,7 +6414,8 @@
     (
       name: "p_sa",
       category: "items",
-      png: "items/p_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/p_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -5964,7 +6435,8 @@
     (
       name: "pauser_sa",
       category: "items",
-      png: "items/pauser_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/pauser_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -5976,7 +6448,8 @@
     (
       name: "pgdn_sa",
       category: "items",
-      png: "items/pgdn_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/pgdn_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -5988,7 +6461,8 @@
     (
       name: "pgup_sa",
       category: "items",
-      png: "items/pgup_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/pgup_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6000,7 +6474,8 @@
     (
       name: "player_sa",
       category: "items",
-      png: "items/player_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/player_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6012,7 +6487,8 @@
     (
       name: "please_wait_sa",
       category: "items",
-      png: "items/please_wait_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/please_wait_sa.png",
       width: 144,
       height: 32,
       source_bpp: 32,
@@ -6024,7 +6500,8 @@
     (
       name: "positions_sa",
       category: "items",
-      png: "items/positions_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/positions_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6036,7 +6513,8 @@
     (
       name: "press_a_key_sa",
       category: "items",
-      png: "items/press_a_key_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/press_a_key_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -6048,7 +6526,8 @@
     (
       name: "proportional_random_pic_sa",
       category: "items",
-      png: "items/proportional_random_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/proportional_random_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -6060,7 +6539,8 @@
     (
       name: "proportional_random_sa",
       category: "items",
-      png: "items/proportional_random_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/proportional_random_sa.png",
       width: 208,
       height: 32,
       source_bpp: 32,
@@ -6072,7 +6552,8 @@
     (
       name: "q_sa",
       category: "items",
-      png: "items/q_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/q_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6092,7 +6573,8 @@
     (
       name: "quit_sa",
       category: "items",
-      png: "items/quit_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/quit_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6104,7 +6586,8 @@
     (
       name: "r_sa",
       category: "items",
-      png: "items/r_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/r_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6124,7 +6607,8 @@
     (
       name: "race_pic_sa",
       category: "items",
-      png: "items/race_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/race_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -6136,7 +6620,8 @@
     (
       name: "race_sa",
       category: "items",
-      png: "items/race_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/race_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6148,7 +6633,8 @@
     (
       name: "random_pic_sa",
       category: "items",
-      png: "items/random_pic_sa.png",
+      group: Some("pictures"),
+      png: "pictures/random_pic_sa.png",
       width: 64,
       height: 64,
       source_bpp: 24,
@@ -6160,7 +6646,8 @@
     (
       name: "random_sa",
       category: "items",
-      png: "items/random_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/random_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6172,7 +6659,8 @@
     (
       name: "ready_sa",
       category: "items",
-      png: "items/ready_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/ready_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6184,7 +6672,8 @@
     (
       name: "real_time_sa",
       category: "items",
-      png: "items/real_time_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/real_time_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -6196,7 +6685,8 @@
     (
       name: "repeller_sa",
       category: "items",
-      png: "items/repeller_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/repeller_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6208,7 +6698,8 @@
     (
       name: "replay_sa",
       category: "items",
-      png: "items/replay_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/replay_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6220,7 +6711,8 @@
     (
       name: "reproducer_sa",
       category: "items",
-      png: "items/reproducer_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/reproducer_sa.png",
       width: 128,
       height: 32,
       source_bpp: 32,
@@ -6232,7 +6724,8 @@
     (
       name: "reverser_sa",
       category: "items",
-      png: "items/reverser_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/reverser_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6244,7 +6737,8 @@
     (
       name: "right_sa",
       category: "items",
-      png: "items/right_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/right_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6256,7 +6750,8 @@
     (
       name: "rightleft_sa",
       category: "items",
-      png: "items/rightleft_sa.png",
+      group: Some("icons"),
+      png: "icons/rightleft_sa.png",
       width: 56,
       height: 32,
       source_bpp: 24,
@@ -6268,7 +6763,8 @@
     (
       name: "rocket_launcher_sa",
       category: "items",
-      png: "items/rocket_launcher_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/rocket_launcher_sa.png",
       width: 176,
       height: 32,
       source_bpp: 32,
@@ -6280,7 +6776,8 @@
     (
       name: "rovnasa_sa",
       category: "items",
-      png: "items/rovnasa_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/rovnasa_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -6300,7 +6797,8 @@
     (
       name: "s_sa",
       category: "items",
-      png: "items/s_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/s_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6320,7 +6818,8 @@
     (
       name: "score_limit_sa",
       category: "items",
-      png: "items/score_limit_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/score_limit_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6332,7 +6831,8 @@
     (
       name: "score_sa",
       category: "items",
-      png: "items/score_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/score_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6344,7 +6844,8 @@
     (
       name: "scrl_sa",
       category: "items",
-      png: "items/scrl_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/scrl_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6356,7 +6857,8 @@
     (
       name: "select_more_players_sa",
       category: "items",
-      png: "items/select_more_players_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/select_more_players_sa.png",
       width: 192,
       height: 32,
       source_bpp: 32,
@@ -6368,7 +6870,8 @@
     (
       name: "select_more_teams_sa",
       category: "items",
-      png: "items/select_more_teams_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/select_more_teams_sa.png",
       width: 176,
       height: 32,
       source_bpp: 32,
@@ -6380,7 +6883,8 @@
     (
       name: "set_up_sa",
       category: "items",
-      png: "items/set_up_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/set_up_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6392,7 +6896,8 @@
     (
       name: "shift_sa",
       category: "items",
-      png: "items/shift_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/shift_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6404,7 +6909,8 @@
     (
       name: "shooter_sa",
       category: "items",
-      png: "items/shooter_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/shooter_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6416,7 +6922,8 @@
     (
       name: "show_sa",
       category: "items",
-      png: "items/show_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/show_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6428,7 +6935,8 @@
     (
       name: "sounds_sa",
       category: "items",
-      png: "items/sounds_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/sounds_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6440,7 +6948,8 @@
     (
       name: "space_sa",
       category: "items",
-      png: "items/space_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/space_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6452,7 +6961,8 @@
     (
       name: "speech_sa",
       category: "items",
-      png: "items/speech_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/speech_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6464,7 +6974,8 @@
     (
       name: "speed_sa",
       category: "items",
-      png: "items/speed_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/speed_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6476,7 +6987,8 @@
     (
       name: "speeder_sa",
       category: "items",
-      png: "items/speeder_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/speeder_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6488,7 +7000,8 @@
     (
       name: "start_sa",
       category: "items",
-      png: "items/start_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/start_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6500,7 +7013,8 @@
     (
       name: "starting_position_sa",
       category: "items",
-      png: "items/starting_position_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/starting_position_sa.png",
       width: 176,
       height: 32,
       source_bpp: 32,
@@ -6512,7 +7026,8 @@
     (
       name: "stopper_sa",
       category: "items",
-      png: "items/stopper_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/stopper_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6524,7 +7039,8 @@
     (
       name: "surprise_sa",
       category: "items",
-      png: "items/surprise_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/surprise_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6536,7 +7052,8 @@
     (
       name: "t_sa",
       category: "items",
-      png: "items/t_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/t_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6556,7 +7073,8 @@
     (
       name: "tab_sa",
       category: "items",
-      png: "items/tab_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/tab_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -6568,7 +7086,8 @@
     (
       name: "team_deathmatch_sa",
       category: "items",
-      png: "items/team_deathmatch_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/team_deathmatch_sa.png",
       width: 176,
       height: 32,
       source_bpp: 32,
@@ -6580,7 +7099,8 @@
     (
       name: "team_sa",
       category: "items",
-      png: "items/team_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/team_sa.png",
       width: 64,
       height: 32,
       source_bpp: 32,
@@ -6592,7 +7112,8 @@
     (
       name: "teleporter_sa",
       category: "items",
-      png: "items/teleporter_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/teleporter_sa.png",
       width: 112,
       height: 32,
       source_bpp: 32,
@@ -6604,7 +7125,8 @@
     (
       name: "to_sa",
       category: "items",
-      png: "items/to_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/to_sa.png",
       width: 48,
       height: 32,
       source_bpp: 32,
@@ -6616,7 +7138,8 @@
     (
       name: "traveller_sa",
       category: "items",
-      png: "items/traveller_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/traveller_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6628,7 +7151,8 @@
     (
       name: "u_sa",
       category: "items",
-      png: "items/u_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/u_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6648,7 +7172,8 @@
     (
       name: "ultimately_sa",
       category: "items",
-      png: "items/ultimately_sa.png",
+      group: Some("logos"),
+      png: "logos/ultimately_sa.png",
       width: 176,
       height: 48,
       source_bpp: 24,
@@ -6660,7 +7185,8 @@
     (
       name: "up_sa",
       category: "items",
-      png: "items/up_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/up_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6672,7 +7198,8 @@
     (
       name: "v_sa",
       category: "items",
-      png: "items/v_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/v_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6692,7 +7219,8 @@
     (
       name: "virus_controller_sa",
       category: "items",
-      png: "items/virus_controller_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/virus_controller_sa.png",
       width: 160,
       height: 32,
       source_bpp: 32,
@@ -6704,7 +7232,8 @@
     (
       name: "virus_infester_sa",
       category: "items",
-      png: "items/virus_infester_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/virus_infester_sa.png",
       width: 144,
       height: 32,
       source_bpp: 32,
@@ -6716,7 +7245,8 @@
     (
       name: "w_infernal_sa",
       category: "items",
-      png: "items/w_infernal_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/w_infernal_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6728,7 +7258,8 @@
     (
       name: "w_random_sa",
       category: "items",
-      png: "items/w_random_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/w_random_sa.png",
       width: 96,
       height: 32,
       source_bpp: 32,
@@ -6740,7 +7271,8 @@
     (
       name: "w_sa",
       category: "items",
-      png: "items/w_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/w_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6760,7 +7292,8 @@
     (
       name: "w_thicker_sa",
       category: "items",
-      png: "items/w_thicker_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/w_thicker_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6772,7 +7305,8 @@
     (
       name: "waiting_sa",
       category: "items",
-      png: "items/waiting_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/waiting_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6784,7 +7318,8 @@
     (
       name: "warper_sa",
       category: "items",
-      png: "items/warper_sa.png",
+      group: Some("jobs"),
+      png: "labels/jobs/warper_sa.png",
       width: 80,
       height: 32,
       source_bpp: 32,
@@ -6796,7 +7331,8 @@
     (
       name: "won_this_round_sa",
       category: "items",
-      png: "items/won_this_round_sa.png",
+      group: Some("menu"),
+      png: "labels/menu/won_this_round_sa.png",
       width: 144,
       height: 32,
       source_bpp: 32,
@@ -6808,7 +7344,8 @@
     (
       name: "x_sa",
       category: "items",
-      png: "items/x_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/x_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6828,7 +7365,8 @@
     (
       name: "y_sa",
       category: "items",
-      png: "items/y_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/y_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6848,7 +7386,8 @@
     (
       name: "z_sa",
       category: "items",
-      png: "items/z_sa.png",
+      group: Some("letters"),
+      png: "labels/letters/z_sa.png",
       width: 32,
       height: 32,
       source_bpp: 32,
@@ -6868,7 +7407,8 @@
     (
       name: "zatvorkaleft_sa",
       category: "items",
-      png: "items/zatvorkaleft_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/zatvorkaleft_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,
@@ -6888,7 +7428,8 @@
     (
       name: "zatvorkaright_sa",
       category: "items",
-      png: "items/zatvorkaright_sa.png",
+      group: Some("keys"),
+      png: "labels/keys/zatvorkaright_sa.png",
       width: 16,
       height: 32,
       source_bpp: 32,

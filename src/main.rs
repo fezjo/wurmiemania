@@ -92,6 +92,9 @@ async fn main() -> anyhow::Result<()> {
         i += 1;
     }
 
+    #[cfg(target_arch = "wasm32")]
+    load_web_assets().await;
+
     let mut app = App::new(config_path)?;
     if sandbox {
         app.start_sandbox();
@@ -123,21 +126,21 @@ async fn main() -> anyhow::Result<()> {
     let frame_period = frame_cap_setting()
         .filter(|fps| *fps > 0.0)
         .map(|fps| std::time::Duration::from_secs_f64(1.0 / fps));
-    let mut next_frame_at = std::time::Instant::now();
+    let mut next_frame_at = wurmiemania::clock::Instant::now();
 
     loop {
-        let t0 = std::time::Instant::now();
+        let t0 = wurmiemania::clock::Instant::now();
         app.tick();
         if app.should_quit() {
             break;
         }
-        let t1 = std::time::Instant::now();
+        let t1 = wurmiemania::clock::Instant::now();
 
         // --- Logical 640x480 frame -------------------------------------
         set_camera(&camera);
         clear_frame();
         app.draw();
-        let t2 = std::time::Instant::now();
+        let t2 = wurmiemania::clock::Instant::now();
 
         // --- Letterboxed presentation ----------------------------------
         set_default_camera();
@@ -173,11 +176,11 @@ async fn main() -> anyhow::Result<()> {
             }
         }
 
-        let t3 = std::time::Instant::now();
+        let t3 = wurmiemania::clock::Instant::now();
         next_frame().await;
         if let Some(period) = frame_period {
             next_frame_at += period;
-            let now = std::time::Instant::now();
+            let now = wurmiemania::clock::Instant::now();
             if next_frame_at > now {
                 std::thread::sleep(next_frame_at - now);
             } else if now.duration_since(next_frame_at) > period {
@@ -203,7 +206,7 @@ async fn main() -> anyhow::Result<()> {
 /// average/max for `tick`, `draw` (incl. letterbox), and the present wait.
 #[derive(Default)]
 struct FrameStats {
-    since: Option<std::time::Instant>,
+    since: Option<wurmiemania::clock::Instant>,
     frames: u32,
     sum: [f64; 4],
     max: [f64; 4],
@@ -211,7 +214,7 @@ struct FrameStats {
 
 impl FrameStats {
     fn add(&mut self, tick: f64, draw: f64, blit: f64, present: f64) {
-        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        let since = *self.since.get_or_insert_with(wurmiemania::clock::Instant::now);
         self.frames += 1;
         for (i, v) in [tick, draw, blit, present].into_iter().enumerate() {
             self.sum[i] += v;
@@ -226,6 +229,29 @@ impl FrameStats {
                 self.frames, t.0, t.1, d.0, d.1, b.0, b.1, p.0, p.1
             );
             *self = Self::default();
+        }
+    }
+}
+
+/// Browser only: show a loading screen while the asset bundle downloads, and
+/// an error message (forever) if it cannot be fetched.
+#[cfg(target_arch = "wasm32")]
+async fn load_web_assets() {
+    use macroquad::prelude::{draw_text, next_frame};
+    let message = |text: &str| {
+        clear_background(BLACK);
+        let size = 32.0;
+        let w = macroquad::text::measure_text(text, None, size as u16, 1.0).width;
+        draw_text(text, (screen_width() - w) * 0.5, screen_height() * 0.5, size, WHITE);
+    };
+    message("Loading WurmieMania...");
+    // Present one frame first: the fetch below only resolves between frames.
+    next_frame().await;
+    message("Loading WurmieMania...");
+    if let Err(err) = wurmiemania::source::init().await {
+        loop {
+            message(&format!("Could not load the game: {err:#}"));
+            next_frame().await;
         }
     }
 }

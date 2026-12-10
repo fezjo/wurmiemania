@@ -136,6 +136,11 @@ const VK_4: u8 = b'4';
 const VK_5: u8 = b'5';
 const VK_6: u8 = b'6';
 
+/// The SourceForge/GLScene credit image at the bottom right of the main menu
+/// (also visible on the About screen). Clicking it opens the sandbox test
+/// level: x, y, w, h in logical pixels (`menu_items.dat`: 116x48).
+const SANDBOX_LOGO: (f32, f32, f32, f32) = (480.0, 420.0, 116.0, 48.0);
+
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
     /// `main.rs`; see `WURMIEMANIA_SCREENSHOT`).
@@ -174,7 +179,8 @@ impl App {
         self.screen = Screen::Match;
     }
 
-    /// Enter the debug sandbox (`--sandbox`, or F9 on the main menu).
+    /// Enter the sandbox test level (`--sandbox`, F9 on the main menu, or a
+    /// click on the SourceForge image on the main menu / About screen).
     pub fn start_sandbox(&mut self) {
         self.game.set_settings(self.settings);
         self.game.start_sandbox();
@@ -373,12 +379,14 @@ impl App {
 
         let assets = Assets::load().context("loading asset manifest")?;
         let font = Font::load(assets.manifest()).context("loading bitmap font")?;
-        let data = DatBundle::load(&config::original_root().join("dat"))
+        let data = DatBundle::load(&config::assets_root().join("dat"))
             .context("loading DAT files")?;
         let sizes = LabelSizes::from_dat(&data);
 
-        let config_path = config_path.unwrap_or_else(settings::user_config_path);
-        let settings = settings::load_user_or_shipped_with(Some(&config_path));
+        let requested = config_path.unwrap_or_else(settings::user_config_path);
+        let settings = settings::load_user_or_shipped_with(Some(&requested));
+        // Saving always writes TOML and never overwrites a legacy binary cfg.
+        let config_path = settings::save_target(Some(&requested));
         let game = Game::new(settings);
         let view = GameView::new();
         let previews = PreviewAssets::load().context("loading ability previews")?;
@@ -393,7 +401,7 @@ impl App {
             .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
             .unwrap_or(true);
         let mut audio = AudioEngine::try_new(audio_requested);
-        let preloaded = audio.preload(&config::original_root().join("snd"));
+        let preloaded = audio.preload(&config::assets_root().join("snd"));
         let music = MusicEngine::try_new(audio_requested);
         eprintln!("audio: {} ({preloaded} effects preloaded)", audio.status());
         eprintln!("music: {}", music.status());
@@ -562,6 +570,19 @@ impl App {
                 if self.snap.key_pressed(113) {
                     self.open_setup_from_menu();
                     self.play_music("dlz-i1rm.xm");
+                } else if self.clicked
+                    && hit_rect(
+                        SANDBOX_LOGO.0,
+                        SANDBOX_LOGO.1,
+                        SANDBOX_LOGO.2,
+                        SANDBOX_LOGO.3,
+                        self.mouse_x,
+                        self.mouse_y,
+                    )
+                {
+                    // The SourceForge image opens the ability test level.
+                    self.sound("menuclick.mp3");
+                    self.start_sandbox();
                 } else if self.clicked || self.snap.key_pressed(27) {
                     self.screen = Screen::MainMenu;
                     self.sound("menuclick.mp3");
@@ -822,6 +843,18 @@ impl App {
         }
 
         if !self.clicked {
+            return;
+        }
+        if hit_rect(
+            SANDBOX_LOGO.0,
+            SANDBOX_LOGO.1,
+            SANDBOX_LOGO.2,
+            SANDBOX_LOGO.3,
+            self.mouse_x,
+            self.mouse_y,
+        ) {
+            self.sound("menuclick.mp3");
+            self.start_sandbox();
             return;
         }
         match self.menu.click() {
@@ -2229,7 +2262,7 @@ impl App {
         match cmd {
             MusicCmd::Load(file) => {
                 self.music.set_level(0.0);
-                let path = config::original_root().join("music").join(file);
+                let path = config::assets_root().join("music").join(file);
                 self.music.play(&path);
             }
             MusicCmd::Gain(g) => self.music.set_level(g),
@@ -2240,7 +2273,6 @@ impl App {
     /// Pick one of the random-rotation tracks (`play_game_music`): every
     /// track except the menu and between-rounds ones.
     fn random_music_file(&self) -> Option<String> {
-        use rand::seq::SliceRandom;
         let pool: Vec<&str> = self
             .data
             .music
@@ -2248,7 +2280,11 @@ impl App {
             .map(|m| m.file.as_str())
             .filter(|f| is_random_rotation_track(f))
             .collect();
-        pool.choose(&mut rand::thread_rng()).map(|f| f.to_string())
+        if pool.is_empty() {
+            return None;
+        }
+        let i = crate::sim::rng::DelphiRng::from_time().range(pool.len() as u32) as usize;
+        Some(pool[i].to_string())
     }
 
     fn start_match_music(&mut self) {
@@ -2293,14 +2329,14 @@ impl App {
         if self.settings.sounds {
             let pan = x.map_or(0, |x| audio::pan_from_x(x, self.settings.stereo_swap));
             self.audio
-                .play_sound(&config::original_root().join("snd"), file, pan);
+                .play_sound(&config::assets_root().join("snd"), file, pan);
         }
     }
 
     fn speech(&mut self, file: &str) {
         if self.settings.speech {
             self.audio
-                .play_sound(&config::original_root().join("snd"), file, 0);
+                .play_sound(&config::assets_root().join("snd"), file, 0);
         }
     }
 
@@ -2396,7 +2432,12 @@ fn time_of_day() -> (u32, u32) {
         }
         (tm.tm_hour as u32, tm.tm_min as u32)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        let minutes = crate::web::local_minutes();
+        ((minutes / 60) as u32, (minutes % 60) as u32)
+    }
+    #[cfg(all(not(unix), not(target_arch = "wasm32")))]
     {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

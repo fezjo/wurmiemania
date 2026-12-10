@@ -10,7 +10,8 @@ the original sprites, sounds and music.
 ## Download and play
 
 Get the zip for your system from the
-[Releases](../../releases) page, unpack it and run `wurmiemania`.
+[Releases](../../releases) page, unpack it and run `wurmiemania`, or
+[play in the browser](https://fezjo.github.io/wurmiemania/).
 
 - **Windows:** if SmartScreen warns, choose *More info → Run anyway*.
 - **macOS:** the app is unsigned. Run `xattr -dr com.apple.quarantine <folder>` once, then start it.

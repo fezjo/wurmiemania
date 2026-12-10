@@ -70,7 +70,7 @@ impl CooperRenderer {
 
     /// Load `<assets_root>/fonts/COOPBL.ttf` if it exists and parses.
     pub fn load(assets_root: &Path) -> Option<Self> {
-        let bytes = std::fs::read(assets_root.join(Self::DEFAULT_PATH)).ok()?;
+        let bytes = crate::source::read(&assets_root.join(Self::DEFAULT_PATH)).ok()?;
         Self::from_bytes(bytes).ok()
     }
 
@@ -266,7 +266,9 @@ mod tests {
 
     /// Reference alpha channel of a shipped label, plus its ink bbox.
     fn reference(stem: &str) -> (Vec<f32>, usize, usize) {
-        let path = config::assets_root().join("items").join(format!("{stem}_sa.png"));
+        let manifest = crate::assets::AssetManifest::load_from(&config::assets_root()).unwrap();
+        let entry = manifest.find("items", &format!("{stem}_sa")).unwrap();
+        let path = entry.png_path(&config::assets_root());
         let img = image::open(path).unwrap().to_rgba8();
         let (w, h) = (img.width() as usize, img.height() as usize);
         let a = img.pixels().map(|p| p.0[3] as f32 / 255.0).collect();

@@ -21,7 +21,8 @@
 //! or logical gamepad control codes; the assigned device kind decides which.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use crate::clock::Instant;
+use std::time::Duration;
 
 use crate::sim::settings::Settings;
 use crate::sim::{InputSnapshot, PadState, MAX_PLAYERS};

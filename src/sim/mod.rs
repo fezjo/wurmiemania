@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod rng;
 pub mod sandbox;
 pub mod settings;
+mod settings_toml;
 pub mod worm;
 
 use crate::sim::bonus::{BonusEvent, BonusSystem, SPAWN_SOUND};

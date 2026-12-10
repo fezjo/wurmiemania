@@ -1,0 +1,155 @@
+# WurmieMania settings. Safe to edit by hand; missing or invalid
+# values fall back to the defaults.
+
+[game]
+bonuses = true
+constant_speed = true
+start_position = 3   # 0..5
+games = 50   # one of 3, 10, 21, 50, 100, 1000
+speed = 50   # constant speed: 30 40 50 60 70 80 90 100 120 150
+speed_from = 70   # varying speed, first value
+speed_to = 50   # varying speed, last value
+show = ["game_number", "game_time", "real_time", "score", "positions"]   # info shown on the playfield
+
+[sound]
+sounds = true
+speech = true
+music = true
+background_effect = true
+stereo_swap = false
+volume = 32   # 0..100
+
+[input]
+per_keyboard = false   # one player set per physical keyboard
+
+# One [[player]] entry per slot, in slot order.
+# kind: off | human | cpu_iq0 | cpu_iq10
+# job: a job name or "random"; input: keyboard | gamepad
+# Keys are names (A-Z, 0-9, Left, Space, F1, Num0, ...) or raw VK numbers;
+# gamepad controls are numbers.
+
+[[player]]
+kind = "human"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Left"
+right = "Right"
+fire = "Down"
+
+[[player]]
+kind = "human"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "A"
+right = "D"
+fire = "S"
+
+[[player]]
+kind = "off"
+job = "random"
+team = 2
+input = "keyboard"
+left = "Left"
+right = "Right"
+fire = "Down"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "Q"
+right = "E"
+fire = "W"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "PageUp"
+right = "Home"
+fire = "End"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "7"
+right = "Home"
+fire = "Num0"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "A"
+right = "B"
+fire = "C"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "Esc"
+right = 47
+fire = "Down"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "D"
+right = "L"
+fire = "Down"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "PageUp"
+right = "Home"
+fire = "End"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "Q"
+right = "Z"
+fire = "A"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 2
+input = "keyboard"
+left = "Space"
+right = "3"
+fire = "Down"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 3
+input = "keyboard"
+left = "J"
+right = "L"
+fire = "K"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 4
+input = "keyboard"
+left = "I"
+right = "O"
+fire = "P"

@@ -139,7 +139,7 @@ impl Font {
         // Port-only title-case label, embedded so it survives asset
         // regeneration. `VOLUME` had no original texture; the rendered PNG
         // matches the pre-rendered serif labels better than composed capitals.
-        let volume = texture_from_png_bytes(include_bytes!("../assets/custom/volume_sa.png"))
+        let volume = texture_from_png_bytes(include_bytes!("../assets/labels/menu/volume_sa.png"))
             .context("loading embedded volume label")?;
         volume.set_filter(FilterMode::Linear);
         labels.insert("volume".to_string(), volume);
@@ -182,6 +182,13 @@ impl Font {
         if !self.dynamic_all {
             return false;
         }
+        self.draw_named_dynamic_any(name, x, y, scale, color)
+    }
+
+    /// Like [`Font::draw_named_dynamic`] but ignores the dynamic-font toggle:
+    /// the last resort for a label whose image is missing. Still needs the
+    /// font file and a text entry for the label.
+    pub fn draw_named_dynamic_any(&self, name: &str, x: f32, y: f32, scale: f32, color: Color) -> bool {
         let Some((text, ink)) = self.label_text.get(name) else {
             return false;
         };
@@ -189,7 +196,7 @@ impl Font {
         // `Nc` (cyan team digits) sit on the normal baseline; other digit
         // labels (white `1`..`12`, `50b`...) are raised.
         let raise = text.chars().all(|c| c.is_ascii_digit()) && !name.ends_with('c');
-        self.draw_dynamic_opts(text, x, y, scale, tint, raise).is_some()
+        self.draw_dynamic_forced(text, x, y, scale, tint, raise).is_some()
     }
 
     /// Composed-text replacement used by the `draw_text*` family when the
@@ -247,7 +254,23 @@ impl Font {
         color: Color,
         raise_digits: bool,
     ) -> Option<f32> {
-        let renderer = self.dynamic.as_ref().filter(|_| self.dynamic_all)?;
+        if !self.dynamic_all {
+            return None;
+        }
+        self.draw_dynamic_forced(text, x, y, scale, color, raise_digits)
+    }
+
+    /// [`Font::draw_dynamic_opts`] without the toggle check.
+    fn draw_dynamic_forced(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+        raise_digits: bool,
+    ) -> Option<f32> {
+        let renderer = self.dynamic.as_ref()?;
         if text.is_empty() {
             return Some(0.0);
         }

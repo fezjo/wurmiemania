@@ -11,7 +11,6 @@
 //!
 //! The last `music.dat` record has no trailing blank line, so the parser pads it.
 
-use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -69,7 +68,7 @@ pub struct DatBundle {
 }
 
 impl DatBundle {
-    /// Load all five DAT files from a directory (normally `assets/original/dat`).
+    /// Load all five DAT files from a directory (normally `assets/dat`).
     pub fn load(dat_dir: &Path) -> Result<Self> {
         Ok(Self {
             keys: parse_keys(&read_dat(&dat_dir.join("keys.dat"))?).context("parsing keys.dat")?,
@@ -98,7 +97,7 @@ impl DatBundle {
 }
 
 fn read_dat(path: &Path) -> Result<String> {
-    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+    crate::source::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
 /// Split CRLF text into records of `fields_per_record` lines. A short final
@@ -255,7 +254,7 @@ mod tests {
 
     #[test]
     fn shipped_files_have_original_record_counts() {
-        let dir = crate::config::original_root().join("dat");
+        let dir = crate::config::assets_root().join("dat");
         if !dir.is_dir() {
             return;
         }

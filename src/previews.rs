@@ -22,63 +22,63 @@ use crate::sim::settings::Job;
 const PREVIEWS: &[(Job, &[u8])] = &[
     (
         Job::Traveller,
-        include_bytes!("../assets/custom/previews/walker.png"),
+        include_bytes!("../assets/previews/walker.png"),
     ),
     (
         Job::Killer,
-        include_bytes!("../assets/custom/previews/killer.png"),
+        include_bytes!("../assets/previews/killer.png"),
     ),
     (
         Job::LaserShooter,
-        include_bytes!("../assets/custom/previews/laser.png"),
+        include_bytes!("../assets/previews/laser.png"),
     ),
     (
         Job::Infernal,
-        include_bytes!("../assets/custom/previews/infernal.png"),
+        include_bytes!("../assets/previews/infernal.png"),
     ),
     (
         Job::RocketLauncher,
-        include_bytes!("../assets/custom/previews/rocket.png"),
+        include_bytes!("../assets/previews/rocket.png"),
     ),
     (
         Job::AtomicBomber,
-        include_bytes!("../assets/custom/previews/atomic.png"),
+        include_bytes!("../assets/previews/atomic.png"),
     ),
     (
         Job::Repeller,
-        include_bytes!("../assets/custom/previews/repeller.png"),
+        include_bytes!("../assets/previews/repeller.png"),
     ),
     (
         Job::Teleporter,
-        include_bytes!("../assets/custom/previews/teleporter.png"),
+        include_bytes!("../assets/previews/teleporter.png"),
     ),
     (
         Job::VirusInfester,
-        include_bytes!("../assets/custom/previews/virus.png"),
+        include_bytes!("../assets/previews/virus.png"),
     ),
     (
         Job::VirusController,
-        include_bytes!("../assets/custom/previews/viruses2.png"),
+        include_bytes!("../assets/previews/viruses2.png"),
     ),
     (
         Job::Multiplier,
-        include_bytes!("../assets/custom/previews/multiplier.png"),
+        include_bytes!("../assets/previews/multiplier.png"),
     ),
     (
         Job::Reproducer,
-        include_bytes!("../assets/custom/previews/reproducer.png"),
+        include_bytes!("../assets/previews/reproducer.png"),
     ),
     (
         Job::Erector,
-        include_bytes!("../assets/custom/previews/erector.png"),
+        include_bytes!("../assets/previews/erector.png"),
     ),
     (
         Job::Shooter,
-        include_bytes!("../assets/custom/previews/shooter.png"),
+        include_bytes!("../assets/previews/shooter.png"),
     ),
     (
         Job::Thicker,
-        include_bytes!("../assets/custom/previews/thicker.png"),
+        include_bytes!("../assets/previews/thicker.png"),
     ),
 ];
 

@@ -38,7 +38,42 @@ pub fn pan_gains(pan: i32) -> (f32, f32) {
     (((100.0 - p) / 100.0).min(1.0), ((100.0 + p) / 100.0).min(1.0))
 }
 
-#[cfg(feature = "audio")]
+/// Browser backend: Web Audio through the JS plugin (`src/web.rs`).
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+mod backend {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    use crate::web;
+
+    pub struct Backend;
+
+    impl Backend {
+        pub fn try_new() -> Result<Self> {
+            Ok(Self)
+        }
+
+        /// Ask the browser to fetch and decode every effect named in
+        /// `sounds.dat`. Returns how many were requested.
+        pub fn preload(&mut self, dir: &Path) -> usize {
+            let dat = crate::config::assets_root().join("dat");
+            let Ok(bundle) = crate::dat::DatBundle::load(&dat) else {
+                return 0;
+            };
+            for sound in &bundle.sounds {
+                web::sfx_load(&dir.join(&sound.file));
+            }
+            bundle.sounds.len()
+        }
+
+        pub fn play_file(&mut self, path: &Path, volume: f32, pan: i32) -> Result<bool> {
+            Ok(web::sfx_play(path, volume, pan.clamp(-100, 100) as f32 / 100.0))
+        }
+    }
+}
+
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 mod backend {
     use std::collections::HashMap;
     use std::fs::File;
@@ -214,7 +249,7 @@ mod backend {
         /// panned stereo. Skipped when the original assets are absent.
         #[test]
         fn shipped_sounds_decode_and_pan() {
-            let dir = crate::config::original_root().join("snd");
+            let dir = crate::config::assets_root().join("snd");
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 eprintln!("no snd dir at {}; skipping", dir.display());
                 return;
@@ -368,7 +403,7 @@ impl AudioEngine {
         }
     }
 
-    /// Play a sound by its file name from `assets/original/snd`.
+    /// Play a sound by its file name from `assets/snd`.
     pub fn play_sound(&mut self, sounds_root: &Path, file: &str, pan: i32) -> bool {
         if !file.to_ascii_lowercase().ends_with(".mp3") {
             // Tracker modules are listed in music.dat, not sounds.dat; this

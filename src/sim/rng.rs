@@ -21,6 +21,10 @@ impl DelphiRng {
     }
 
     pub fn from_time() -> Self {
+        // `SystemTime::now` panics on wasm32-unknown-unknown; miniquad's clock works everywhere.
+        #[cfg(target_arch = "wasm32")]
+        let now = std::time::Duration::from_secs_f64(macroquad::miniquad::date::now());
+        #[cfg(not(target_arch = "wasm32"))]
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();

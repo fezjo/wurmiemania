@@ -14,25 +14,18 @@ path = "src/main.rs"
 anyhow = "1.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 macroquad = "0.4"
-rand = "0.8"
-libc = "0.2"
 ron = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 
-# Audio is optional: the game must compile and run on machines without a
-# working audio device / ALSA at build time. Enable with `--features audio`.
-rodio = { version = "0.20", optional = true, default-features = false, features = [
-    "symphonia-mp3",
-    "vorbis",
-] }
 ab_glyph = "0.2.32"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [features]
 # Sound effects and music are on by default. Disable with
 # `--no-default-features` on systems without ALSA.
 default = ["music"]
 audio = ["dep:rodio"]
-# Ogg music (pre-rendered from the original modules).
+# MP3 music (pre-rendered from the original modules).
 music = ["audio"]
 
 [profile.dev]
@@ -52,3 +45,13 @@ lto = "thin"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = "2.21"
+
+# The browser build plays audio through Web Audio (src/web.rs); rodio and libc
+# are native only.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libc = "0.2"
+# Audio is optional: the game must compile and run on machines without a
+# working audio device / ALSA at build time. Enable with `--features audio`.
+rodio = { version = "0.20", optional = true, default-features = false, features = [
+    "symphonia-mp3",
+] }

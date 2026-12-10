@@ -10,7 +10,6 @@
 //! 24-bit RGB representation of the original art.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -73,7 +72,12 @@ pub struct AssetEntry {
     pub name: String,
     /// `"gfx"` or `"items"`.
     pub category: String,
-    /// Path relative to the assets root, always a PNG.
+    /// Group within the category (`atomic`, `viruses`, `weapons`, ... for gfx;
+    /// `letters`, `numbers`, `keys`, ... for items), a pure function of the
+    /// stem set by `prepare_assets`.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Path relative to the assets root, always a PNG (the directory comes from `asset_dir` in `prepare_assets`, e.g. `sprites/viruses/virus1a.png`).
     pub png: String,
     pub width: u32,
     pub height: u32,
@@ -113,7 +117,7 @@ impl AssetManifest {
     pub fn load_from(root: &Path) -> Result<Self> {
         let path = root.join("manifest.ron");
         let text =
-            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+            crate::source::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         let manifest: Self =
             ron::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         if manifest.format_version != 1 {
@@ -253,7 +257,7 @@ fn is_bonus_icon(name: &str) -> bool {
 /// key for opaque RGB sources.
 pub fn texture_from_entry(root: &Path, entry: &AssetEntry) -> Result<Sprite> {
     let path = entry.png_path(root);
-    let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes = crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let decoded =
         image::load_from_memory(&bytes).with_context(|| format!("decoding {}", path.display()))?;
 
@@ -346,7 +350,7 @@ fn sprite_from_rgba(rgba: image::RgbaImage) -> Sprite {
 /// produce white text from the normal texture.
 pub fn white_texture_from_entry(root: &Path, entry: &AssetEntry) -> Result<Texture2D> {
     let path = entry.png_path(root);
-    let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes = crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let decoded =
         image::load_from_memory(&bytes).with_context(|| format!("decoding {}", path.display()))?;
     let mut rgba = decoded.to_rgba8();
@@ -418,9 +422,9 @@ mod tests {
             return;
         }
         for name in ["shot", "fire_ball"] {
-            let path = crate::config::assets_root()
-                .join("gfx")
-                .join(format!("{name}.png"));
+            let root = crate::config::assets_root();
+            let manifest = AssetManifest::load_from(&root).unwrap();
+            let path = manifest.find("gfx", name).unwrap().png_path(&root);
             let mut rgba = image::open(&path)
                 .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
                 .to_rgba8();
