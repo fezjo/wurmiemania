@@ -417,6 +417,12 @@ impl KeyboardManager {
         "No input devices found; merged input is used".to_string()
     }
 
+    /// Whether this platform can separate physical keyboards at all (Linux
+    /// only). On other systems the `Devices:` row is not shown.
+    pub const fn per_device_supported() -> bool {
+        cfg!(target_os = "linux")
+    }
+
     pub fn available(&self) -> bool {
         !self.devices.is_empty()
     }

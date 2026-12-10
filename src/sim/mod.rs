@@ -1252,7 +1252,7 @@ mod tests {
         // Regression anchor: update deliberately if simulation behaviour
         // changes. `eprintln!` shows the new value under `--nocapture`.
         eprintln!("replay digest {:#018x} after {} frames", first.0, first.1);
-        assert_eq!(first, (0x7b15_1a84_3cd4_b94d, 360));
+        assert_eq!(first, (0x654b_efbd_a5af_cde3, 360));
     }
 
     #[test]

@@ -201,6 +201,7 @@ pub const LABELS: &[(&str, &str, [u8; 3])] = &[
     ("virus_infester", "Virus Infester", [0, 255, 255]),
     // Port-only label (no original texture).
     ("volume", "Volume:", [255, 255, 255]),
+    ("devices", "Devices:", [255, 255, 255]),
     ("w", "W", [0, 255, 255]),
     ("w_infernal", "Infernal", [0, 255, 255]),
     ("w_random", "Random", [0, 255, 0]),

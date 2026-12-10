@@ -319,6 +319,51 @@ pub struct Settings {
 impl Default for Settings {
     /// The shipped defaults (`assets/wurmiemania.toml` must equal this).
     fn default() -> Self {
+        let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 37, 39, 40, 1); MAX_PLAYERS];
+        players[0] = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 38, 1);
+        players[1] = PlayerSetup::new(PlayerKind::Human, 6, 90, 67, 88, 2);
+        players[2] = PlayerSetup::new(PlayerKind::Off, 6, 74, 76, 75, 1);
+        players[3] = PlayerSetup::new(PlayerKind::Off, 6, 49, 65, 81, 1);
+        players[4] = PlayerSetup::new(PlayerKind::Off, 6, 100, 102, 101, 1);
+        players[5] = PlayerSetup::new(PlayerKind::Off, 6, 82, 89, 84, 1);
+        players[6] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[7] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[8] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[9] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[10] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[11] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[12] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+        players[13] = PlayerSetup::new(PlayerKind::Off, 6, 187, 187, 187, 1);
+
+        Self {
+            players,
+            bonuses: true,
+            constant_speed: true,
+            start_position: 4,
+            show_game_number: true,
+            show_game_time: true,
+            show_real_time: true,
+            show_score: true,
+            show_positions: true,
+            game_count_index: 3,
+            constant_speed_index: 2,
+            from_speed_index: 4,
+            to_speed_index: 2,
+            sounds: true,
+            background_effect: true,
+            speech: true,
+            music: true,
+            stereo_swap: false,
+            volume: 50,
+            per_keyboard: false,
+        }
+    }
+}
+
+impl Settings {
+    /// The original game's shipped `wurmiemania.cfg` (imports of it must equal this).
+    #[cfg(test)]
+    pub(crate) fn original_default() -> Self {
         let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 37, 39, 40, 2); MAX_PLAYERS];
         players[0] = PlayerSetup::new(PlayerKind::Human, 6, 37, 39, 40, 1);
         players[1] = PlayerSetup::new(PlayerKind::Human, 6, 65, 68, 83, 1);
@@ -611,8 +656,8 @@ mod tests {
         let shipped = Settings::load(&path).unwrap();
         assert_eq!(shipped, Settings::default());
         assert_eq!(shipped.players[0].kind, PlayerKind::Human);
-        assert_eq!(shipped.players[1].key_left, 65);
-        assert_eq!(shipped.players[2].job, 0xff);
+        assert_eq!(shipped.players[1].key_left, 90); // Z
+        assert_eq!(shipped.players[2].job, 6);
         assert_eq!(shipped.game_count(), 50);
         assert_eq!(shipped.constant_speed(), 50);
         assert_eq!(shipped.from_speed(), 70);
@@ -651,7 +696,12 @@ mod tests {
         let Ok(bytes) = fs::read(&path) else {
             return; // the archive is not part of the public tree
         };
-        assert_eq!(Settings::parse(&bytes).unwrap(), Settings::default());
+        // The 164-byte file has no records for slots 12 and 13: they come from
+        // the current defaults.
+        let mut want = Settings::original_default();
+        want.players[12] = Settings::default().players[12];
+        want.players[13] = Settings::default().players[13];
+        assert_eq!(Settings::parse(&bytes).unwrap(), want);
     }
 
     #[test]
@@ -692,7 +742,7 @@ mod tests {
     fn active_and_team_counts() {
         let settings = Settings::default();
         assert_eq!(settings.active_count(), 2);
-        assert_eq!(settings.active_team_count(), 1);
+        assert_eq!(settings.active_team_count(), 2);
     }
 
     #[test]
@@ -718,11 +768,11 @@ mod tests {
     #[test]
     fn volume_cycles() {
         let mut settings = Settings::default();
-        assert_eq!(settings.volume, 0x20);
-        settings.cycle_volume();
-        assert_eq!(settings.volume, 40);
-        settings.cycle_volume();
         assert_eq!(settings.volume, 50);
-        assert_eq!(Settings::decode(&settings.encode()).unwrap().volume, 50);
+        settings.cycle_volume();
+        assert_eq!(settings.volume, 60);
+        settings.cycle_volume();
+        assert_eq!(settings.volume, 70);
+        assert_eq!(Settings::decode(&settings.encode()).unwrap().volume, 70);
     }
 }

@@ -107,6 +107,8 @@ async fn main() -> anyhow::Result<()> {
         let screen = std::env::var("WURMIEMANIA_SCREENSHOT_SCREEN").unwrap_or_default();
         if screen == "about" {
             app.debug_open_about();
+        } else if screen == "pause" {
+            app.debug_open_pause();
         } else if screen == "match" {
             app.debug_open_match();
         } else if screen == "join" {

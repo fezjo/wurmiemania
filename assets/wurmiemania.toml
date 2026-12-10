@@ -4,7 +4,7 @@
 [game]
 bonuses = true
 constant_speed = true
-start_position = 3   # 0..5
+start_position = 4   # 0..5
 games = 50   # one of 3, 10, 21, 50, 100, 1000
 speed = 50   # constant speed: 30 40 50 60 70 80 90 100 120 150
 speed_from = 70   # varying speed, first value
@@ -17,7 +17,7 @@ speech = true
 music = true
 background_effect = true
 stereo_swap = false
-volume = 32   # 0..100
+volume = 50   # 0..100
 
 [input]
 per_keyboard = false   # one player set per physical keyboard
@@ -35,111 +35,21 @@ team = 1
 input = "keyboard"
 left = "Left"
 right = "Right"
-fire = "Down"
+fire = "Up"
 
 [[player]]
 kind = "human"
 job = "killer"
+team = 2
+input = "keyboard"
+left = "Z"
+right = "C"
+fire = "X"
+
+[[player]]
+kind = "off"
+job = "killer"
 team = 1
-input = "keyboard"
-left = "A"
-right = "D"
-fire = "S"
-
-[[player]]
-kind = "off"
-job = "random"
-team = 2
-input = "keyboard"
-left = "Left"
-right = "Right"
-fire = "Down"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "Q"
-right = "E"
-fire = "W"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "PageUp"
-right = "Home"
-fire = "End"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "7"
-right = "Home"
-fire = "Num0"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "A"
-right = "B"
-fire = "C"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "Esc"
-right = 47
-fire = "Down"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "D"
-right = "L"
-fire = "Down"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "PageUp"
-right = "Home"
-fire = "End"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "Q"
-right = "Z"
-fire = "A"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 2
-input = "keyboard"
-left = "Space"
-right = "3"
-fire = "Down"
-
-[[player]]
-kind = "off"
-job = "killer"
-team = 3
 input = "keyboard"
 left = "J"
 right = "L"
@@ -148,8 +58,98 @@ fire = "K"
 [[player]]
 kind = "off"
 job = "killer"
-team = 4
+team = 1
 input = "keyboard"
-left = "I"
-right = "O"
-fire = "P"
+left = "1"
+right = "A"
+fire = "Q"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Num4"
+right = "Num6"
+fire = "Num5"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "R"
+right = "Y"
+fire = "T"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"
+
+[[player]]
+kind = "off"
+job = "killer"
+team = 1
+input = "keyboard"
+left = "Equal"
+right = "Equal"
+fire = "Equal"

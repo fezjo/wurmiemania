@@ -338,7 +338,7 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         warnings.push("XWayland merges physical keyboards.");
         warnings.push("Use evdev or a pure X11 session to separate them.");
     }
-    let (x, y, w) = (26.0, 56.0, 380.0);
+    let (x, w) = (240.0, 380.0);
     let h = 22.0 + rows as f32 * 16.0
         + if warnings.is_empty() {
             0.0
@@ -350,6 +350,8 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         } else {
             0.0
         };
+    // Opens just above the `Devices:` row.
+    let y = (DEVICES_Y - 4.0 - h).max(8.0);
     draw_rectangle(x, y, w, h, MODAL_BG);
     let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
     draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
@@ -942,9 +944,12 @@ impl SetupScreen {
             // Right of `Background Effect`, above `Music`, left of the stereo
             // glyphs; 18 px covers the 17-px rendered label ink.
             (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
-            (SetupHit::PerKeyboard, 26.0, 38.0, 168.0, 18.0),
+            (SetupHit::PerKeyboard, DEVICES_X, DEVICES_Y, 168.0, 18.0),
         ];
         for (id, x, y, w, h) in bottom {
+            if id == SetupHit::PerKeyboard && !KeyboardManager::per_device_supported() {
+                continue;
+            }
             if hit((x, y, w * 1.1, h * 1.1), mx, my) {
                 return Some(id);
             }
@@ -1009,14 +1014,18 @@ impl SetupScreen {
 
         // Port-only device-routing toggle. The value row sits above the player
         // table; hovering it opens the colour-coded keyboard/gamepad list.
-        font.draw_text_dyn("Devices:", 26.0, 36.0, 0.9, MENU_COLOR);
-        row_c(
-            if settings.per_keyboard { "multi" } else { "single" },
-            142.0,
-            38.0,
-            Some(SetupHit::PerKeyboard),
-            CYAN,
-        );
+        // Hidden where the platform cannot separate keyboards.
+        if KeyboardManager::per_device_supported() {
+            // Port-only label: same 1.1x scale and font as the neighbouring labels.
+            label(font, sizes, "devices", DEVICES_X, DEVICES_Y, 1.1, MENU_COLOR);
+            row_c(
+                if settings.per_keyboard { "multi" } else { "single" },
+                DEVICES_X + 116.0,
+                DEVICES_Y,
+                Some(SetupHit::PerKeyboard),
+                CYAN,
+            );
+        }
         // Header.
         for (name, x, id) in [
             ("player", 7.0, None),
@@ -1447,6 +1456,9 @@ const TEAM_PANEL_H: f32 = TEAM_ROW_TOP + MAX_TEAMS as f32 * PICKER_ROW + 8.0;
 // Port-only master-volume row. It sits immediately right of
 // `Background Effect` on the same row and above `Music`. The original
 // `LEFT RIGHT` stereo glyphs start at x=450, so the row ends before them.
+/// `Devices:` row: the free space right of `Bonus`, below the player table.
+const DEVICES_X: f32 = 330.0;
+const DEVICES_Y: f32 = 302.0;
 const VOLUME_LABEL_X: f32 = 295.0;
 const VOLUME_VALUE_X: f32 = 390.0;
 const VOLUME_Y: f32 = 430.0;

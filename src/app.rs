@@ -168,6 +168,12 @@ impl App {
         self.screen = Screen::About;
     }
 
+    /// Screenshot hook: the pause overlay over a running match.
+    pub fn debug_open_pause(&mut self) {
+        self.debug_open_match();
+        self.abort_confirm = true;
+    }
+
     /// Screenshot hook: a deathmatch between CPU players, already running.
     pub fn debug_open_match(&mut self) {
         for (i, player) in self.settings.players.iter_mut().take(6).enumerate() {
@@ -503,9 +509,11 @@ impl App {
         }
 
         // Escape during a match only pauses (people hit it by accident). The
-        // match is dropped solely by clicking ABORT on the pause overlay. Any
-        // other input resumes. The original aborts on Escape immediately, but
-        // the user explicitly asked for this safety deviation.
+        // match is dropped solely by clicking ABORT on the pause overlay. Only
+        // a second Escape or the RESUME button resumes: stray keys and clicks
+        // (alt+tab, refocusing the window) must not. The original aborts on
+        // Escape immediately, but the user explicitly asked for this safety
+        // deviation.
         if self.screen == Screen::Match && self.snap.key_pressed(27) {
             // A second Escape resumes; only the ABORT button (mouse) aborts.
             self.abort_confirm = !self.abort_confirm;
@@ -516,8 +524,8 @@ impl App {
             if self.screen != Screen::Match {
                 self.abort_confirm = false;
             } else {
-                // The pause never times out on its own: it ends only on a
-                // click or key (a click on ABORT drops the match).
+                // The pause never times out on its own: it ends only on Esc
+                // (handled above) or a click on RESUME; ABORT drops the match.
                 if self.clicked
                     && hit_rect(
                         PAUSE_ABORT.0,
@@ -548,14 +556,22 @@ impl App {
                     self.open_setup_between_rounds();
                     return;
                 }
-                let other_input =
-                    self.clicked || keymap::first_pressed(&self.snap).is_some();
-                if other_input {
+                if self.clicked
+                    && hit_rect(
+                        PAUSE_RESUME.0,
+                        PAUSE_RESUME.1,
+                        PAUSE_RESUME.2,
+                        PAUSE_RESUME.3,
+                        self.mouse_x,
+                        self.mouse_y,
+                    )
+                {
                     self.abort_confirm = false;
-                } else {
-                    // Pause the match while the confirmation is on screen.
+                    self.sound("menuclick.mp3");
                     return;
                 }
+                // Stay paused: no other input resumes.
+                return;
             }
         }
 
@@ -1716,7 +1732,7 @@ impl App {
         );
         draw_rectangle(frame.x, frame.y, frame.w, frame.h, Color::new(0.0, 0.0, 0.0, 0.65));
         let line1 = "PAUSED";
-        let line2 = "ESC, ANY KEY OR CLICK CONTINUES";
+        let line2 = "ESC OR RESUME CONTINUES";
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
         let w2 = self.font.measure_text_dyn(line2, scale);
@@ -1734,6 +1750,10 @@ impl App {
             scale,
             WHITE,
         );
+        let (rx, ry, rw, rh) = PAUSE_RESUME;
+        let hovered = hit_rect(rx, ry, rw, rh, self.mouse_x, self.mouse_y);
+        let color = if hovered { ui::YELLOW } else { WHITE };
+        draw_button(&self.font, (rx, ry, rw, rh), "RESUME (ESC)", scale, color);
         let (bx, by, bw, bh) = PAUSE_SETUP;
         let hovered = hit_rect(bx, by, bw, bh, self.mouse_x, self.mouse_y);
         let color = if hovered { ui::YELLOW } else { WHITE };
@@ -2349,12 +2369,14 @@ impl App {
 
 /// Auto-join button on the Setup screen (top right).
 const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
+/// Resume button on the Esc pause overlay.
+const PAUSE_RESUME: (f32, f32, f32, f32) = (230.0, 254.0, 180.0, 26.0);
 /// Setup button on the Esc pause overlay.
-const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 262.0, 160.0, 26.0);
+const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 290.0, 160.0, 26.0);
 /// Distance between neighbouring mana bars (the original 90 px plus room for
 /// the 16 px class icon of random players).
 const BAR_SPACING: f32 = 102.0;
-const PAUSE_ABORT: (f32, f32, f32, f32) = (220.0, 298.0, 200.0, 26.0);
+const PAUSE_ABORT: (f32, f32, f32, f32) = (220.0, 326.0, 200.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 22.0;
 const JOIN_SKIP_W: f32 = 62.0;
