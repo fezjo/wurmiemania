@@ -1,0 +1,54 @@
+[package]
+name = "wurmiemania"
+version = "0.1.0"
+edition = "2021"
+description = "WurmieMania, a remake of the 2005 freeware worm deathmatch game"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "wurmiemania"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+macroquad = "0.4"
+rand = "0.8"
+libc = "0.2"
+ron = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+
+# Audio is optional: the game must compile and run on machines without a
+# working audio device / ALSA at build time. Enable with `--features audio`.
+rodio = { version = "0.20", optional = true, default-features = false, features = [
+    "symphonia-mp3",
+    "vorbis",
+] }
+ab_glyph = "0.2.32"
+
+[features]
+# Sound effects and music are on by default. Disable with
+# `--no-default-features` on systems without ALSA.
+default = ["music"]
+audio = ["dep:rodio"]
+# Ogg music (pre-rendered from the original modules).
+music = ["audio"]
+
+[profile.dev]
+# The per-frame playfield texture upload and pixel loops are too slow at
+# opt-level 0; even `cargo run` must stay smooth for manual testing.
+opt-level = 2
+
+# Dependencies (macroquad, image, symphonia, openmpt, ab_glyph) are always
+# built optimised: they are compiled once and cached, and unoptimised they
+# dominate frame time (texture uploads, mp3/tracker decode, glyph raster).
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
