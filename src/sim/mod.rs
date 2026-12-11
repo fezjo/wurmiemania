@@ -86,6 +86,14 @@ pub struct PadState {
     pub fire_pressed: bool,
 }
 
+const VK_LEFT: u8 = 37;
+const VK_UP: u8 = 38;
+const VK_RIGHT: u8 = 39;
+const VK_DOWN: u8 = 40;
+const VK_J: u8 = b'J';
+const VK_K: u8 = b'K';
+const VK_L: u8 = b'L';
+
 #[derive(Debug, Clone, Copy)]
 pub struct InputSnapshot {
     /// Windows virtual-key state, indexed by VK code. This is the union of
@@ -193,6 +201,10 @@ pub struct Game {
     pub ready: [bool; MAX_PLAYERS],
     /// Teleport visual effects: (x, y, age).
     pub teleport_fx: Vec<(f64, f64, f64)>,
+    /// Where each worm finally died this round (one entry per worm: a
+    /// multiplier's promoted branches do not add marks). Shown as a
+    /// tombstone on the round-over screen.
+    pub graves: [Option<(f64, f64)>; MAX_PLAYERS],
     pub ai_enabled: bool,
     /// Press-sound gates for erector / infernal / thicker, shared by all
     /// players.
@@ -253,6 +265,7 @@ impl Game {
             last_result: None,
             ready: [false; MAX_PLAYERS],
             teleport_fx: Vec::new(),
+            graves: [None; MAX_PLAYERS],
             ai_enabled: true,
             job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
@@ -352,6 +365,7 @@ impl Game {
         self.last_result = None;
         self.ready = [false; MAX_PLAYERS];
         self.teleport_fx.clear();
+        self.graves = [None; MAX_PLAYERS];
         self.entities.reset();
         self.bonus.reset();
         self.bonus
@@ -536,7 +550,10 @@ impl Game {
                     }
                 }
             }
-            Phase::Playing => self.tick_playing(dt, input),
+            Phase::Playing => {
+                self.tick_playing(dt, input);
+                self.record_graves();
+            }
             Phase::RoundOver => {
                 // Each human latches ready independently when their own fire
                 // key is pressed. CPU players are ready immediately.
@@ -583,8 +600,18 @@ impl Game {
     /// Move one worm; a death is queued as (index, x, y, death-sound count).
     fn step_worm(&mut self, i: usize, dt: f64, deaths: &mut Vec<(usize, f64, f64, u8)>) {
         let w = &mut self.worms[i];
+        w.probe_origin = self.settings.probe_origin();
         if w.update(&mut self.grid, dt) {
             deaths.push((i, w.prev_x, w.prev_y, w.death_events));
+        }
+    }
+
+    /// Remember the first death sprite of every worm this round.
+    fn record_graves(&mut self) {
+        for rip in &self.entities.rips {
+            if let Some(slot) = self.graves.get_mut(rip.owner) {
+                slot.get_or_insert((rip.x, rip.y));
+            }
         }
     }
 
@@ -645,9 +672,12 @@ impl Game {
                 let p0 = self.settings.players[0];
                 let pad = input.pad_for(0);
                 let ctl = sb.controlled == i;
-                w.left = ctl && (input.key_for(0, p0.key_left) || pad.left);
-                w.right = ctl && (input.key_for(0, p0.key_right) || pad.right);
-                w.fire = ctl && (input.key_for(0, p0.key_fire) || pad.fire);
+                // The arrow keys and J/K/L always work too, whatever player 1
+                // is bound to.
+                let any = |keys: &[u8]| keys.iter().any(|&k| input.key_for(0, k));
+                w.left = ctl && (any(&[p0.key_left, VK_LEFT, VK_J]) || pad.left);
+                w.right = ctl && (any(&[p0.key_right, VK_RIGHT, VK_L]) || pad.right);
+                w.fire = ctl && (any(&[p0.key_fire, VK_UP, VK_DOWN, VK_K]) || pad.fire);
             } else if setup.kind == PlayerKind::Human {
                 let pad = input.pad_for(i);
                 w.left = input.key_for(i, setup.key_left) || pad.left;
@@ -720,6 +750,18 @@ impl Game {
     }
 
     fn update_effects(&mut self, dt: f64) {
+        // Shots, then bonuses, then the bonus entities (`ProcessGamestate`
+        // state 1): a worm killed by a shot cannot collect a bonus this frame.
+        let mut ctx = EntityContext {
+            grid: &mut self.grid,
+            worms: &mut self.worms,
+            rng: &mut self.rng,
+            now: self.game_time,
+            team_mode: self.mode == MatchMode::TeamDeathmatch
+                && self.settings.rockets_ignore_teammates,
+        };
+        self.entities.update_shots(&mut ctx, dt);
+
         self.bonus.speed = self.speed;
         let events = self.bonus.update(
             &mut self.worms,
@@ -764,8 +806,9 @@ impl Game {
             worms: &mut self.worms,
             rng: &mut self.rng,
             now: self.game_time,
+            team_mode: false,
         };
-        self.entities.update(&mut ctx, dt);
+        self.entities.update_field(&mut ctx, dt);
         for sound in self.entities.take_sounds() {
             self.cue_at(sound.name, sound.x);
         }
@@ -1089,6 +1132,21 @@ mod tests {
         game.worms[0].die();
         game.finish_round();
         assert_eq!(game.phase, Phase::MatchOver);
+    }
+
+    #[test]
+    fn a_worm_gets_one_grave_at_its_first_death_sprite() {
+        let mut game = Game::new(Settings::default());
+        game.start_match(MatchMode::Deathmatch);
+        game.entities.spawn_rip(1, 100.0, 50.0, 0.0);
+        game.record_graves();
+        game.entities.rips.clear();
+        game.entities.spawn_rip(1, 300.0, 60.0, 0.0);
+        game.record_graves();
+        assert_eq!(game.graves[1], Some((100.0, 50.0)));
+        assert_eq!(game.graves[0], None);
+        game.start_round();
+        assert_eq!(game.graves[1], None);
     }
 
     #[test]

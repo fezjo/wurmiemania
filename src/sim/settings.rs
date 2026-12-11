@@ -308,6 +308,18 @@ pub struct Settings {
     pub speech: bool,
     pub music: bool,
     pub stereo_swap: bool,
+    /// The orbiting infernal flames also turn with the worm (port default);
+    /// false is the original, where they keep their own angle. Only in the
+    /// TOML settings.
+    pub infernal_follows_heading: bool,
+    /// In team mode a rocket neither targets nor hits its owner's teammates
+    /// (port default); false is the original. Only in the TOML settings.
+    pub rockets_ignore_teammates: bool,
+    /// The 3 px look-ahead death probe is measured from the centre of the 2x2
+    /// head, `(x - 0.5, y - 0.5)` (port default), so it reaches equally far in
+    /// every direction. false is the original, `(x - 1, y - 1)`, which sees
+    /// 1 px less ahead towards east and south. Only in the TOML settings.
+    pub symmetric_probe: bool,
     /// Master output level, 0..=100; 0 means silent. In a legacy cfg it lives
     /// in the first padding byte (`g[17]`, shipped value `0x20` = 32%).
     pub volume: u8,
@@ -354,6 +366,9 @@ impl Default for Settings {
             speech: true,
             music: true,
             stereo_swap: false,
+            infernal_follows_heading: true,
+            rockets_ignore_teammates: true,
+            symmetric_probe: true,
             volume: 50,
             per_keyboard: false,
         }
@@ -361,6 +376,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Offset subtracted from the head position to get the probe origin.
+    pub fn probe_origin(&self) -> f64 {
+        if self.symmetric_probe {
+            0.5
+        } else {
+            1.0
+        }
+    }
+
     /// The original game's shipped `wurmiemania.cfg` (imports of it must equal this).
     #[cfg(test)]
     pub(crate) fn original_default() -> Self {
@@ -399,6 +423,9 @@ impl Settings {
             speech: true,
             music: true,
             stereo_swap: false,
+            infernal_follows_heading: true,
+            rockets_ignore_teammates: true,
+            symmetric_probe: true,
             volume: 0x20,
             per_keyboard: false,
         }
@@ -449,6 +476,9 @@ impl Settings {
             speech: g[14] != 0,
             music: g[15] != 0,
             stereo_swap: g[16] != 0,
+            infernal_follows_heading: true,
+            rockets_ignore_teammates: true,
+            symmetric_probe: true,
             volume: g[17].min(100),
             // The shipped file has arbitrary padding (0x20) here. Only the
             // explicit value 1 enables the port-only per-keyboard mode.

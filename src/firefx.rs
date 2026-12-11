@@ -7,7 +7,7 @@
 //! * per-frame `Progress` `TGLFireFXManager.Progress` → `CalcFire` `TGLFireFXManager.CalcFire`;
 //! * `TGLBFireFX.Render` with the particle fan `TGLFireFXManager_Render`.
 //!
-//! Values that matter (see `docs/original/06_jobs.md`): `ParticleSize=7`,
+//! Values that matter (see `analysis/behaviour/06_jobs.md`): `ParticleSize=7`,
 //! `FireRadius=5`, `FireBurst=8`, `FireDensity=1`, `FireCrown=0`,
 //! `ParticleLife=3`, `ParticleInterval=0.1`, `UseInterval`, **`MaxParticles=48`**
 //! (`TGLFireFXManager_SetMaxParticles(manager, 0x30)`), `FireDir=(0,0.5,0)`, `InitialDir=(0,1,0)`,

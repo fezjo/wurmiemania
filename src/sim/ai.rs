@@ -1,5 +1,5 @@
 //! CPU controllers: `update_AI` and the planner/sensor helpers it calls.
-//! Behaviour reference: `docs/original/12_ai.md`.
+//! Behaviour reference: `analysis/behaviour/12_ai.md`.
 //!
 //! * IQ0 (`PlayerKind::CpuIq0`) steers and fires on random timers; it has no
 //!   job overlay.
@@ -164,10 +164,12 @@ fn replan(worm: &mut Worm, world: &AiWorld, now: f64, rng: &mut DelphiRng) {
     let horizon = PLANNING_HORIZON / world.scale;
     let mut best_score = 0.0;
     let mut stop = false;
+    let mut best_count = worm.ai.plan_count;
     let mut consider = |worm: &mut Worm| {
         let sim = simulate(worm, world, now, horizon);
         if !stop && (sim.score > best_score || sim.force) {
             best_score = sim.score;
+            best_count = worm.ai.plan_count;
             worm.ai.best_plan = worm.ai.plan;
             stop = sim.force;
         }
@@ -182,6 +184,8 @@ fn replan(worm: &mut Worm, world: &AiWorld, now: f64, rng: &mut DelphiRng) {
         consider(worm);
     }
     worm.ai.plan = worm.ai.best_plan;
+    // B14: the winner keeps its own step count.
+    worm.ai.plan_count = best_count;
     worm.ai.plan_state = 2;
 }
 
@@ -472,9 +476,11 @@ fn job_overlay(worm: &mut Worm, world: &AiWorld, now: f64, rng: &mut DelphiRng) 
         }
         Job::AtomicBomber => {
             if !worm.ai.fire {
-                // No latch test here: the 3 s cooldown below only clears
-                // `fire`, it does not hold off new triggers.
-                if enemy_in_band(worm, world, 1.0, 32.0) || blocked(worm, 3.0, 4.0) {
+                // B15: a new bomb waits for the 3 s cooldown (the original never
+                // tested it).
+                if !worm.ai.atomic_cooldown
+                    && (enemy_in_band(worm, world, 1.0, 32.0) || blocked(worm, 3.0, 4.0))
+                {
                     let ai = &mut worm.ai;
                     ai.fire = true;
                     ai.atomic_start = now;
@@ -875,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn replan_keeps_the_last_plans_count_and_the_best_buffers_tail() {
+    fn replan_keeps_the_winners_count_and_the_best_buffers_tail() {
         let mut scene = Scene::new();
         scene.add(PlayerKind::CpuIq10, 1, 0, 100.0, 100.0, 0.0);
         // A bonus under the head forces plan 0 (terminator only) and stops
@@ -889,19 +895,13 @@ mod tests {
         };
         scene.worms[0].ai.plan = [marker; PLAN_MAX_ENTRIES];
 
-        let mut mirror_worm = scene.worms[0].clone();
-        let mut mirror = rng();
-        for _ in 0..PLAN_RANDOM_COUNT {
-            build_random_plan(&mut mirror_worm, 0.0, &mut mirror);
-        }
-
         scene.step(0.0, &mut rng());
 
         let ai = &scene.worms[0].ai;
         assert_eq!(ai.plan_state, 2);
         assert_eq!(ai.plan[0], FIXED_TERMINATOR);
         assert_eq!(ai.plan[1], marker);
-        assert_eq!(ai.plan_count, mirror_worm.ai.plan_count);
+        assert_eq!(ai.plan_count, 1, "the winner's own step count (B14)");
         assert_eq!(ai.plan_start, 0.0);
     }
 
@@ -1380,7 +1380,7 @@ mod tests {
     }
 
     #[test]
-    fn atomic_bomber_cooldown_does_not_gate_new_triggers() {
+    fn atomic_bomber_waits_out_its_cooldown() {
         let mut scene = overlay_scene(12, Some((120.0, 100.0)));
         let mut r = rng();
         let mut levels = Vec::new();
@@ -1388,7 +1388,7 @@ mod tests {
             scene.step(k as f64 * 0.02, &mut r);
             levels.push(scene.worms[0].ai.fire);
         }
-        assert_eq!(levels, [true, false, true, false]);
+        assert_eq!(levels, [true, false, false, false]);
         assert!((scene.worms[0].ai.atomic_dur - 3.0).abs() < 1e-12);
     }
 

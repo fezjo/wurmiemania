@@ -1,14 +1,15 @@
 //! Main-menu welcome marquee (`ProcessIntroText`, see doc 03 section 13).
 //!
-//! The original keeps 81 glyph sprites; one new glyph spawns whenever the
-//! most recent one has scrolled left of x = 640, and every glyph moves at
-//! 100 px/s. Sprite positions are centres, `menu_items.dat` supplies the
-//! per-letter metrics.
+//! The original scrolls 81 single-letter sprites at 100 px/s, which leaves
+//! uneven gaps between letters. The port scrolls the same text at the same
+//! speed and start/restart positions, but lays it out with the dynamic font
+//! (word by word, so no texture gets huge).
 
-use macroquad::prelude::WHITE;
+use std::cell::RefCell;
+
+use macroquad::prelude::Color;
 
 use crate::font::Font;
-use crate::ui::LabelSizes;
 
 /// The eight welcome strings of `FormCreate` (`TForm1.FormCreate`), concatenated.
 const TEXT: &str = concat!(
@@ -22,129 +23,72 @@ const TEXT: &str = concat!(
     "     pauser can stop itself     virus controller can unleash and control viruses",
 );
 
-const SLOTS: usize = 81;
-const SPAWN_X: f32 = 640.0;
 const FIRST_X: f32 = 650.0;
 const SPEED: f64 = 100.0;
-const REMOVE_X: f32 = -40.0;
-const BASELINE_Y: f32 = 400.0;
-const SIZE_FACTOR: f32 = 1.6;
-const SPACE_ADVANCE: f32 = 9.0;
-const DEFAULT_ADVANCE: f32 = 5.0;
-
-#[derive(Clone, Copy, Default)]
-struct Slot {
-    used: bool,
-    x: f32,
-    y: f32,
-    ch: char,
-    w: f32,
-    h: f32,
-}
+/// The original restarts the text when its last glyph is left of this x.
+const RESTART_X: f32 = 100.0;
+/// The original letters are the cyan 32x32 glyph sprites stretched to
+/// 1.05 x 0.8 of their size (cap height ~11 px, baseline at y = 400) and
+/// advance 0.8 x the table width, which makes the whole text 7.5 % wider than
+/// the dynamic font at its natural size.
+const SCALE_X: f32 = 1.075;
+const SCALE_Y: f32 = 0.8;
+/// The dynamic label's baseline is 14 rows below its top.
+const TOP_Y: f32 = 400.0 - 14.0 * SCALE_Y;
+const CYAN: Color = Color::new(0.0, 1.0, 1.0, 1.0);
 
 pub struct Marquee {
-    slots: [Slot; SLOTS],
-    /// Next character of `TEXT` to spawn.
-    next: usize,
-    /// Slot of the most recently spawned glyph.
-    last: usize,
-    /// Advance of the most recently spawned glyph.
-    advance: f32,
-}
-
-fn kerning(ch: char) -> f32 {
-    match ch {
-        'i' => -5.0,
-        'j' => -4.0,
-        'k' => 3.0,
-        _ => 0.0,
-    }
+    /// Pixels scrolled since the text started at `FIRST_X`.
+    offset: f64,
+    /// `(x relative to the text start, word)` and the total width, built on
+    /// the first draw (it needs the font to measure).
+    layout: RefCell<Option<(Vec<(f32, String)>, f32)>>,
 }
 
 impl Marquee {
-    /// State `0x28` seeds slot 0 with an invisible space at x = 600.
     pub fn new() -> Self {
-        let mut slots = [Slot::default(); SLOTS];
-        slots[0] = Slot {
-            used: true,
-            x: 600.0,
-            y: BASELINE_Y,
-            ch: ' ',
-            ..Slot::default()
-        };
         Self {
-            slots,
-            next: 0,
-            last: 0,
-            advance: 0.0,
+            offset: 0.0,
+            layout: RefCell::new(None),
         }
     }
 
-    /// One `ProcessIntroText` frame: spawn at most one glyph, then scroll.
-    pub fn step(&mut self, sizes: &LabelSizes, dt: f64) {
-        let text = TEXT.as_bytes();
-        if self.next < text.len() {
-            if self.slots[self.last].x < SPAWN_X {
-                if let Some(free) = self.slots.iter().position(|s| !s.used) {
-                    self.spawn(free, text[self.next] as char, sizes);
+    pub fn step(&mut self, dt: f64) {
+        self.offset += dt * SPEED;
+        if let Some((_, width)) = self.layout.borrow().as_ref() {
+            if FIRST_X as f64 + *width as f64 - self.offset < RESTART_X as f64 {
+                self.offset = 0.0;
+            }
+        }
+    }
+
+    fn build(font: &Font) -> (Vec<(f32, String)>, f32) {
+        let upper = TEXT.to_uppercase();
+        let mut words = Vec::new();
+        let mut start = 0;
+        for (i, ch) in upper.char_indices().chain([(upper.len(), ' ')]) {
+            if ch == ' ' {
+                if i > start {
+                    let x = font.measure_text_dyn(&upper[..start], SCALE_X);
+                    words.push((x, upper[start..i].to_string()));
                 }
-            }
-        } else if self.slots[self.last].x < SPEED as f32 {
-            self.next = 0;
-        }
-        let dx = dt * SPEED;
-        for slot in self.slots.iter_mut().filter(|s| s.used) {
-            slot.x = (slot.x as f64 - dx) as f32;
-            if slot.x < REMOVE_X {
-                slot.used = false;
+                start = i + 1;
             }
         }
-    }
-
-    fn spawn(&mut self, index: usize, ch: char, sizes: &LabelSizes) {
-        // `lengthx`: advance and size factors from the metrics table.
-        let (advance, mut wf, mut hf) = if ch == ' ' {
-            (SPACE_ADVANCE, 1.0, 1.0)
-        } else if let Some((w, h)) = sizes.get(ch.encode_utf8(&mut [0; 4])) {
-            (0.8 * w - kerning(ch), w, h)
-        } else {
-            (DEFAULT_ADVANCE, 5.0, 5.0)
-        };
-        match ch {
-            'q' => hf *= 0.85,
-            'b' => hf *= 1.15,
-            'd' => hf *= 1.1,
-            _ => {}
-        }
-        let x = if self.next == 0 {
-            FIRST_X
-        } else {
-            self.slots[self.last].x + self.advance + kerning(ch)
-        };
-        // Only 'b' keeps its +1 baseline shift (the 'd' branch resets to 400).
-        let y = if ch == 'b' {
-            BASELINE_Y + 1.0
-        } else {
-            BASELINE_Y
-        };
-        wf *= SIZE_FACTOR;
-        hf *= SIZE_FACTOR;
-        self.slots[index] = Slot {
-            used: true,
-            x,
-            y,
-            ch,
-            w: wf,
-            h: hf,
-        };
-        self.last = index;
-        self.advance = advance;
-        self.next += 1;
+        let width = font.measure_text_dyn(&upper, SCALE_X);
+        (words, width)
     }
 
     pub fn draw(&self, font: &Font) {
-        for slot in self.slots.iter().filter(|s| s.used && s.ch != ' ') {
-            font.draw_glyph_stretched(slot.ch, slot.x, slot.y, slot.w, slot.h, WHITE);
+        let mut layout = self.layout.borrow_mut();
+        let (words, _) = layout.get_or_insert_with(|| Self::build(font));
+        let origin = FIRST_X - self.offset as f32;
+        for (x, word) in words.iter() {
+            let wx = origin + x;
+            if wx > 640.0 || wx < -300.0 {
+                continue;
+            }
+            font.draw_text_xy(word, wx, TOP_Y, SCALE_X, SCALE_Y, CYAN);
         }
     }
 }
@@ -159,80 +103,28 @@ impl Default for Marquee {
 mod tests {
     use super::*;
 
-    fn sizes() -> LabelSizes {
-        LabelSizes::from_entries([
-            ("w", (21.0, 16.0)),
-            ("e", (15.0, 16.0)),
-            ("b", (15.0, 14.0)),
-        ])
-    }
-
     #[test]
     fn text_has_the_original_length() {
         assert_eq!(TEXT.len(), 0x447);
     }
 
     #[test]
-    fn first_glyph_spawns_at_650_and_the_next_waits_for_it_to_pass_640() {
-        let s = sizes();
+    fn scrolls_at_100_px_per_second() {
         let mut m = Marquee::new();
-        m.step(&s, 0.0);
-        assert_eq!(m.slots[m.last].x, FIRST_X);
-        assert_eq!(m.next, 1);
-        m.step(&s, 0.05);
-        assert_eq!(m.next, 1);
-        m.step(&s, 0.06);
-        assert_eq!(m.next, 1);
-        m.step(&s, 0.0);
-        assert_eq!(m.next, 2);
+        m.step(1.5);
+        assert!((m.offset - 150.0).abs() < 1e-9);
     }
 
     #[test]
-    fn spawn_x_uses_previous_advance_and_kerning() {
-        let s = sizes();
+    fn restarts_when_the_end_is_left_of_100() {
         let mut m = Marquee::new();
-        // Leading spaces: x = last.x + 9.0 each.
-        m.step(&s, 0.0);
-        m.slots[m.last].x = 600.0;
-        m.step(&s, 0.0);
-        assert_eq!(m.slots[m.last].x, 609.0);
-        assert_eq!(kerning('i'), -5.0);
-    }
-
-    #[test]
-    fn glyph_size_is_1_6_times_the_table_with_height_factors() {
-        let s = sizes();
-        let mut m = Marquee::new();
-        m.spawn(1, 'b', &s);
-        let b = m.slots[1];
-        assert_eq!(b.y, 401.0);
-        assert!((b.w - 24.0).abs() < 1e-4);
-        assert!((b.h - 14.0 * 1.15 * 1.6).abs() < 1e-4);
-    }
-
-    #[test]
-    fn glyphs_scroll_at_100_px_per_second_and_are_freed_below_minus_40() {
-        let s = sizes();
-        let mut m = Marquee::new();
-        m.step(&s, 1.0);
-        assert!(m.slots[0].x < 510.0 && m.slots[0].x > 499.0);
-        m.slots[0].x = -39.9;
-        m.step(&s, 0.0005);
-        assert!(m.slots[0].used);
-        m.step(&s, 0.002);
-        assert!(!m.slots[0].used);
-    }
-
-    #[test]
-    fn marquee_restarts_when_the_last_glyph_is_left_of_100() {
-        let s = sizes();
-        let mut m = Marquee::new();
-        m.next = TEXT.len();
-        m.slots[m.last].x = 150.0;
-        m.step(&s, 0.0);
-        assert_eq!(m.next, TEXT.len());
-        m.slots[m.last].x = 99.0;
-        m.step(&s, 0.0);
-        assert_eq!(m.next, 0);
+        *m.layout.borrow_mut() = Some((Vec::new(), 1000.0));
+        m.offset = 1549.0;
+        m.step(0.0);
+        assert_eq!(m.offset, 1549.0);
+        m.offset = 1551.0;
+        m.step(0.0);
+        assert_eq!(m.offset, 0.0);
     }
 }
+

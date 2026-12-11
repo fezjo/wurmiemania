@@ -270,6 +270,32 @@ impl Font {
         color: Color,
         raise_digits: bool,
     ) -> Option<f32> {
+        self.draw_dynamic_xy(text, x, y, scale, scale, color, raise_digits)
+    }
+
+    /// Dynamic text with separate horizontal and vertical scale (the welcome
+    /// marquee stretches its letters like the original sprites).
+    pub fn draw_text_xy(&self, text: &str, x: f32, y: f32, sx: f32, sy: f32, color: Color) -> f32 {
+        let raise = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+        if self.dynamic_all {
+            if let Some(w) = self.draw_dynamic_xy(text, x, y, sx, sy, color, raise) {
+                return w;
+            }
+        }
+        self.draw_text(text, x, y, sx, color)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_dynamic_xy(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        sx: f32,
+        sy: f32,
+        color: Color,
+        raise_digits: bool,
+    ) -> Option<f32> {
         let renderer = self.dynamic.as_ref()?;
         if text.is_empty() {
             return Some(0.0);
@@ -292,11 +318,11 @@ impl Font {
             y,
             color,
             DrawTextureParams {
-                dest_size: Some(size * scale),
+                dest_size: Some(Vec2::new(size.x * sx, size.y * sy)),
                 ..Default::default()
             },
         );
-        Some(*advance * scale)
+        Some(*advance * sx)
     }
 
     /// Dynamic Cooper text when available, else the composed-glyph

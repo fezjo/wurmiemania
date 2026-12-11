@@ -1,5 +1,5 @@
 //! Bonus pickups (`processBonus`) and their effects (`spracuj_bonus`); see
-//! `docs/original/08_bonuses.md`.
+//! `analysis/behaviour/08_bonuses.md`.
 //!
 //! [`BonusSystem::update`] runs the per-slot state machine and applies the
 //! effects that only touch worms (mana, speed, anti flags). Effects that create
@@ -466,7 +466,9 @@ impl BonusSystem {
 
             // The original does not stop after a hit: every overlapping
             // head/segment of every worm collects the box this frame.
-            if slot.phase.is_pickable() {
+            // B9: a box is pickable for its whole visible life, the last phase
+            // included (the original leaves that one out).
+            if slot.phase.is_pickable() || slot.phase == BonusPhase::Final {
                 let hits = find_pickups(&slot, worms);
                 if !hits.is_empty() {
                     slot.phase = BonusPhase::Waiting;
@@ -566,7 +568,15 @@ impl BonusSystem {
             BonusType::AntiVirus => self.anti_virus_count += 1,
             _ => return kind,
         }
+        // The test runs after counting itself, so the cap allows one fewer
+        // than its value (kept: it stops an immune worm from leaving the
+        // others' weapon without targets).
         if self.anti_rocket_count + self.anti_virus_count >= cap {
+            // B10: a rejected roll gives its count back.
+            match kind {
+                BonusType::AntiRocket => self.anti_rocket_count -= 1,
+                _ => self.anti_virus_count -= 1,
+            }
             BonusType::ALL[rng.range(9) as usize]
         } else {
             kind
@@ -624,14 +634,12 @@ impl BonusSystem {
                 picker.speed_bonus_start = now;
                 picker.speed_bonus_factor = if kind == BonusType::SpeedUp { 2.0 } else { 0.5 };
             }
-            // The spawn roll already counted these; the pickup counts again.
+            // The spawn roll already counted these; a pickup does not count again (B10).
             BonusType::AntiRocket => {
                 picker.anti_rocket = true;
-                self.anti_rocket_count += 1;
             }
             BonusType::AntiVirus => {
                 picker.anti_virus = true;
-                self.anti_virus_count += 1;
             }
             BonusType::Fireball => return fireball_events(worms, picker_pos, part, self.team_mode),
             BonusType::Bomb => return bomb_events(worms, picker_pos, self.team_mode),
@@ -699,7 +707,8 @@ fn find_pickups(slot: &BonusSlot, worms: &[Worm]) -> Vec<(usize, BonusPart)> {
 }
 
 /// Fireballs fly from the collecting part towards every part of every other
-/// eligible worm. A zero distance yields a NaN direction, as in the original.
+/// eligible worm. A fireball at zero distance is not created (B11: the
+/// original computed a NaN direction).
 fn fireball_events(
     worms: &[Worm],
     picker_pos: usize,
@@ -715,6 +724,9 @@ fn fireball_events(
     let mut push = |target: (f64, f64)| {
         let (dx, dy) = (target.0 - origin.0, target.1 - origin.1);
         let distance = (dx * dx + dy * dy).sqrt();
+        if distance == 0.0 {
+            return;
+        }
         out.push(BonusEvent::Fireball {
             owner: picker.index,
             x: origin.0,
@@ -913,13 +925,54 @@ mod tests {
     }
 
     #[test]
-    fn anti_flags_and_counters_count_twice_when_collected() {
+    fn a_pickup_sets_the_flag_and_does_not_count_again() {
         let (system, worm, _) = pickup(BonusType::AntiRocket, 50.0);
         assert!(worm.anti_rocket);
-        assert_eq!(system.anti_rocket_count, 1);
+        assert_eq!(system.anti_rocket_count, 0);
         let (system, worm, _) = pickup(BonusType::AntiVirus, 50.0);
         assert!(worm.anti_virus);
-        assert_eq!(system.anti_virus_count, 1);
+        assert_eq!(system.anti_virus_count, 0);
+    }
+
+    #[test]
+    fn rejected_anti_rolls_give_their_count_back() {
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(7);
+        // Cap 2 allows one: the first roll is accepted and the counter stays at 1.
+        let first = system.resolve_special_type(BonusType::AntiRocket, &mut rng, 2);
+        assert_eq!(first, BonusType::AntiRocket);
+        assert_eq!(system.anti_rocket_count, 1);
+        // The second is rejected and gives its count back.
+        let second = system.resolve_special_type(BonusType::AntiVirus, &mut rng, 2);
+        assert_ne!(second, BonusType::AntiVirus);
+        assert_eq!(system.anti_virus_count, 0);
+        assert_eq!(system.anti_rocket_count, 1);
+        // Cap 1 allows none and leaves the counters at zero.
+        let mut system = BonusSystem::new();
+        assert_ne!(
+            system.resolve_special_type(BonusType::AntiRocket, &mut rng, 1),
+            BonusType::AntiRocket
+        );
+        assert_eq!(system.anti_rocket_count, 0);
+    }
+
+    #[test]
+    fn box_is_pickable_in_its_final_phase_too() {
+        let mut worms = vec![test_worm(0, 100.0, 100.0)];
+        let mut system = BonusSystem::new();
+        let mut rng = DelphiRng::new(7);
+        let settings = Settings::default();
+        visible_slot(&mut system, BonusType::Cherry, 100, 100);
+        system.slots[0].phase = BonusPhase::Final;
+        system.slots[0].timer = 10.0;
+        system.update(&mut worms, &settings, &mut rng, 0.0, 0.0);
+        assert_eq!(system.slots[0].phase, BonusPhase::Waiting, "picked up");
+    }
+
+    #[test]
+    fn fireball_skips_a_zero_distance_target() {
+        let worms = vec![test_worm(0, 100.0, 100.0), test_worm(1, 100.0, 100.0)];
+        assert_eq!(fireball_events(&worms, 0, BonusPart::Head, false).len(), 0);
     }
 
     #[test]
@@ -931,14 +984,14 @@ mod tests {
         assert_eq!(first, BonusType::AntiRocket);
         assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 0));
 
-        // The counter leaks: it is incremented even though the type is re-rolled.
+        // Rejected rolls are re-rolled and do not keep their count (B10).
         let second = system.resolve_special_type(BonusType::AntiVirus, &mut rng, 2);
         assert!(second.code() < 9);
-        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 1));
+        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 0));
 
         let third = system.resolve_special_type(BonusType::AntiRocket, &mut rng, 2);
         assert!(third.code() < 9);
-        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (2, 1));
+        assert_eq!((system.anti_rocket_count, system.anti_virus_count), (1, 0));
     }
 
     #[test]
@@ -948,7 +1001,7 @@ mod tests {
         let mut rng = DelphiRng::new(3);
         let kind = system.resolve_special_type(BonusType::AntiVirus, &mut rng, 1);
         assert!(kind.code() < 9);
-        assert_eq!(system.anti_virus_count, 1);
+        assert_eq!(system.anti_virus_count, 0);
     }
 
     #[test]

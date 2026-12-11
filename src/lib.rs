@@ -1,6 +1,6 @@
 //! WurmieMania Rust port — shared library.
 //!
-//! Behaviour is specified by `docs/original/`; the game rules live in `sim`.
+//! Behaviour is specified by `analysis/behaviour/`; the game rules live in `sim`.
 
 pub mod app;
 pub mod assets;

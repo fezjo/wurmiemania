@@ -165,9 +165,15 @@ pub struct Worm {
     pub infernal_active: bool,
     /// Infernal flame angles A and B in degrees (`+0x1230`, `+0x1238`).
     pub flame_angles: [f64; 2],
+    /// Heading at the previous infernal update, to carry the flames along
+    /// with the worm's own turning.
+    pub flame_heading: f64,
     /// Thicker radius (`+0x1248`) and grow state (`+0x1240 == 1`).
     pub thick_radius: f64,
     pub thick_growing: bool,
+    /// Offset subtracted from `(x, y)` to get the look-ahead probe origin
+    /// (1.0 is the original, 0.5 the centre of the head). Set by the game.
+    pub probe_origin: f64,
     /// Number of axes wrapped by the warper on the current frame (0..=2).
     /// The caller plays one `teleport.mp3` per wrapped axis
     /// (`TCerv.posun`).
@@ -232,8 +238,10 @@ impl Worm {
             atomic_alarm: false,
             infernal_active: false,
             flame_angles: [0.0; 2],
+            flame_heading: 0.0,
             thick_radius: 1.0,
             thick_growing: false,
+            probe_origin: 1.0,
             warp_events: 0,
             death_events: 0,
             fire_edge: false,
@@ -475,13 +483,16 @@ impl Worm {
         // moved by an earlier promotion.
         if !skip_head {
             for probe in 0..5 {
-                let (px, py) = probe_point(self.x, self.y, self.heading.to_radians(), probe);
+                let (px, py) = probe_point(self.x, self.y, self.heading.to_radians(), self.probe_origin, probe);
                 if !probe_lethal(grid, self.index as u8, probe, px, py) {
                     continue;
                 }
                 self.auto_press(Job::Traveller, dt);
                 if !self.has_traveller_ghost() {
                     self.hit();
+                    // B2: one death or promotion per frame (the original calls
+                    // the death routine once per lethal probe).
+                    break;
                 }
             }
         }
@@ -533,7 +544,7 @@ impl Worm {
 
             let ba = self.branch_angle[i].to_radians();
             let cut = (0..5).any(|probe| {
-                let (px, py) = probe_point(bx, by, ba, probe);
+                let (px, py) = probe_point(bx, by, ba, self.probe_origin, probe);
                 probe_lethal(grid, own, probe, px, py)
             });
             if cut && !ghost {
@@ -584,14 +595,10 @@ impl Worm {
     }
 }
 
-/// The original replaces a frame delta over 0.1 s by 0.01 s before moving
-/// worms (`TCerv.posun`); effects keep the raw delta.
+/// A frame delta over 0.1 s is capped at 0.1 s before moving worms
+/// (`TCerv.posun`, B1: the original used 0.01 s); effects keep the raw delta.
 pub fn physics_dt(dt: f64) -> f64 {
-    if dt > 0.1 {
-        0.01
-    } else {
-        dt
-    }
+    dt.min(0.1)
 }
 
 /// Valid head/branch cells (rounded): x 1..=606, y 1..=406.
@@ -618,12 +625,13 @@ fn turned(mut angle: f64, left: bool, right: bool, dt: f64) -> f64 {
 }
 
 /// The five collision sample points: the 3 px look-ahead, then the four
-/// brush cells. The `-1` is applied before rounding.
-fn probe_point(x: f64, y: f64, angle: f64, probe: usize) -> (f64, f64) {
+/// brush cells. The `origin` offset (1 in the original) is applied before
+/// rounding.
+fn probe_point(x: f64, y: f64, angle: f64, origin: f64, probe: usize) -> (f64, f64) {
     match probe {
         0 => (
-            x - 1.0 + HEAD_PROBE_DISTANCE * angle.cos(),
-            y - 1.0 + HEAD_PROBE_DISTANCE * angle.sin(),
+            x - origin + HEAD_PROBE_DISTANCE * angle.cos(),
+            y - origin + HEAD_PROBE_DISTANCE * angle.sin(),
         ),
         1 => (x, y),
         2 => (x - 1.0, y),
@@ -729,12 +737,12 @@ mod tests {
     #[test]
     fn long_frames_move_the_worm_by_one_hundredth_of_a_second() {
         assert_eq!(physics_dt(0.1), 0.1);
-        assert_eq!(physics_dt(0.11), 0.01);
-        assert_eq!(physics_dt(0.5), 0.01);
+        assert_eq!(physics_dt(0.11), 0.1);
+        assert_eq!(physics_dt(0.5), 0.1);
     }
 
     #[test]
-    fn every_lethal_probe_calls_the_death_routine() {
+    fn a_wall_hit_calls_the_death_routine_once() {
         let mut w = worm(6);
         let mut grid = Grid::new();
         w.spawn(&mut grid, 100.0, 100.0, 0.0);
@@ -743,8 +751,8 @@ mod tests {
             grid.set(105, y, 1);
         }
         assert!(w.update(&mut grid, 0.1));
-        // Probes 2-5 see the foreign wall; probe 1 only reacts to own colour.
-        assert_eq!(w.death_events, 4);
+        // Probes 2-5 all see the foreign wall, but the worm dies once (B2).
+        assert_eq!(w.death_events, 1);
         // The dead worm leaves no trail segment.
         assert_eq!(grid.get(103, 100), EMPTY);
     }
@@ -759,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_promotion_continues_with_the_promoted_head() {
+    fn a_lethal_probe_promotes_one_branch_per_frame() {
         let mut w = worm(8);
         let mut grid = Grid::new();
         w.spawn(&mut grid, 100.0, 100.0, 0.0);
@@ -771,17 +779,18 @@ mod tests {
             (0.0, 0.0, 0.0),
         ]);
         w.branch_active[2..].fill(false);
-        // The head dies on probe 1, branch 0 takes over at (305, 300) where
-        // the next probe is lethal again, so branch 1 takes over as well.
+        // The head dies on probe 1 and branch 0 takes over at (305, 300). The
+        // next probe would be lethal there, but there is one promotion per
+        // frame (B2): branch 1 waits for the next frame.
         grid.set(105, 100, 1);
         grid.set(304, 300, 1);
         assert!(!w.update(&mut grid, 0.1));
         assert_eq!(w.death_events, 0);
-        assert!(!w.branch_active[0] && !w.branch_active[1]);
-        assert_eq!((w.x, w.y), (205.0, 300.0));
+        assert!(!w.branch_active[0] && w.branch_active[1]);
+        assert_eq!((w.x, w.y), (305.0, 300.0));
         // The promoted head is stamped even though it was just promoted.
-        assert_eq!(grid.get(205, 300), 0);
-        assert_eq!(w.prev_x, 205.0);
+        assert_eq!(grid.get(305, 300), 0);
+        assert_eq!(w.prev_x, 305.0);
     }
 
     #[test]
@@ -1050,5 +1059,34 @@ mod tests {
         assert_eq!(w.mana, 1.0);
         assert!(!w.try_spend(20.0));
         assert_eq!(w.mana, 1.0);
+    }
+
+    #[test]
+    fn symmetric_probe_reaches_equally_far_east_and_west() {
+        // Head block cells are round(x-1)..round(x). Mean distance from the
+        // block's edge to the look-ahead cell, over sub-pixel head positions.
+        let reach = |origin: f64, heading: f64| {
+            let a = heading.to_radians();
+            let n = 100;
+            let total: f64 = (0..n)
+                .map(|i| {
+                    let x = 100.0 + i as f64 / n as f64;
+                    let (px, _) = probe_point(x, 100.0, a, origin, 0);
+                    let cell = px.round_ties_even();
+                    if heading == 0.0 {
+                        cell - x.round_ties_even()
+                    } else {
+                        (x - 1.0).round_ties_even() - cell
+                    }
+                })
+                .sum();
+            total / n as f64
+        };
+        // Original: 2 px east, 3 px west.
+        assert!((reach(1.0, 0.0) - 2.0).abs() < 0.1);
+        assert!((reach(1.0, 180.0) - 3.0).abs() < 0.1);
+        // Symmetric: 2.5 px either way.
+        assert!((reach(0.5, 0.0) - reach(0.5, 180.0)).abs() < 0.1);
+        assert!((reach(0.5, 0.0) - 2.5).abs() < 0.1);
     }
 }

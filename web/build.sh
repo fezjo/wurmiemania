@@ -22,7 +22,7 @@ find "$dist" -mindepth 1 -delete
 mkdir -p "$dist/assets"
 
 cp "${CARGO_TARGET_DIR:-$crate/target}/wasm32-unknown-unknown/release/wurmiemania.wasm" "$dist/"
-cp "$here/index.html" "$here/wurmiemania.js" "$dist/"
+cp "$here/index.html" "$here/wurmiemania.js" "$here/favicon.png" "$dist/"
 
 # miniquad's JS runtime (gl.js) ships inside the crate; the version is pinned by Cargo.lock.
 # macroquad's mq_js_bundle.js is not needed: it only adds quad-snd/quad-net plugins we do not use,

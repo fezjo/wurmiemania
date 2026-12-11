@@ -339,7 +339,22 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         warnings.push("Use evdev or a pure X11 session to separate them.");
     }
     let (x, w) = (240.0, 380.0);
-    let h = 22.0 + rows as f32 * 16.0
+    // One-sentence explanation at the top of the panel, wrapped to the width.
+    const INTRO: &str =
+        "MULTI tells keyboards apart: identical keys on different keyboards belong to different players.";
+    const INTRO_LINE_H: f32 = 12.0;
+    let mut intro_lines: Vec<String> = Vec::new();
+    for word in INTRO.split(' ') {
+        match intro_lines.last_mut() {
+            Some(line) if font.measure_text_dyn(&format!("{line} {word}"), 0.55) <= w - 12.0 => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => intro_lines.push(word.to_string()),
+        }
+    }
+    let intro_h = intro_lines.len() as f32 * INTRO_LINE_H + 6.0;
+    let h = 22.0 + intro_h + rows as f32 * 16.0
         + if warnings.is_empty() {
             0.0
         } else {
@@ -358,6 +373,11 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     draw_rectangle(fx, fy + fh - 1.0, fw, 1.0, MODAL_BORDER);
     draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
     draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
+
+    for (i, line) in intro_lines.iter().enumerate() {
+        font.draw_text_dyn(line, x + 6.0, y + 9.0 + i as f32 * INTRO_LINE_H, 0.55, MENU_COLOR);
+    }
+    let y = y + intro_h;
 
     if devices.is_empty() {
         let status: String = keyboards.short_status().chars().take(44).collect();
@@ -564,6 +584,42 @@ impl<K: Eq + std::hash::Hash + Copy> HoverState<K> {
     }
 }
 
+/// Natural size of a label: its `menu_items.dat` box, else measured from the font.
+pub fn label_size(font: &Font, sizes: &LabelSizes, name: &str) -> (f32, f32) {
+    sizes.get(name).unwrap_or_else(|| {
+        // Key names and a few composed strings have no `menu_items.dat`
+        // entry; measure the condensed bitmap font so the centre is correct.
+        (
+            font.measure_dynamic(&name.to_uppercase(), 1.0)
+                .unwrap_or_else(|| font.measure_text_condensed(name, 1.0, COMPOSED_X_SCALE))
+                .max(8.0),
+            16.0,
+        )
+    })
+}
+
+/// Size of free text drawn with the dynamic label font (no shipped label).
+pub fn dynamic_text_size(font: &Font, text: &str) -> (f32, f32) {
+    (font.measure_dynamic(text, 1.0).unwrap_or(8.0).max(8.0), 16.0)
+}
+
+/// [`label_scaled_from_centre`] for text that has no shipped label: the same
+/// dynamic font, plain `color` (no cyan key-name tint), scaled about its centre.
+pub fn text_scaled_from_centre(
+    font: &Font,
+    text: &str,
+    x: f32,
+    y: f32,
+    base_scale: f32,
+    scale: f32,
+    color: Color,
+) {
+    let (w, h) = dynamic_text_size(font, text);
+    let cx = x + w * base_scale * 0.5;
+    let cy = y + h * base_scale * 0.5;
+    font.draw_dynamic(text, cx - w * scale * 0.5, cy - h * scale * 0.5, scale, color);
+}
+
 /// Draw a label that is scaled around its **centre**, not its top-left corner.
 ///
 /// `x`/`y` are the unscaled layout position and `base_scale` is the scale the
@@ -580,16 +636,7 @@ pub fn label_scaled_from_centre(
     scale: f32,
     color: Color,
 ) -> bool {
-    let (w, h) = sizes.get(name).unwrap_or_else(|| {
-        // Key names and a few composed strings have no `menu_items.dat`
-        // entry; measure the condensed bitmap font so the centre is correct.
-        (
-            font.measure_dynamic(&name.to_uppercase(), 1.0)
-                .unwrap_or_else(|| font.measure_text_condensed(name, 1.0, COMPOSED_X_SCALE))
-                .max(8.0),
-            16.0,
-        )
-    });
+    let (w, h) = label_size(font, sizes, name);
     let cx = x + w * base_scale * 0.5;
     let cy = y + h * base_scale * 0.5;
     label(
@@ -944,7 +991,7 @@ impl SetupScreen {
             // Right of `Background Effect`, above `Music`, left of the stereo
             // glyphs; 18 px covers the 17-px rendered label ink.
             (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
-            (SetupHit::PerKeyboard, DEVICES_X, DEVICES_Y, 168.0, 18.0),
+            (SetupHit::PerKeyboard, DEVICES_X, DEVICES_Y, 128.0, 18.0),
         ];
         for (id, x, y, w, h) in bottom {
             if id == SetupHit::PerKeyboard && !KeyboardManager::per_device_supported() {
@@ -1020,7 +1067,7 @@ impl SetupScreen {
             label(font, sizes, "devices", DEVICES_X, DEVICES_Y, 1.1, MENU_COLOR);
             row_c(
                 if settings.per_keyboard { "multi" } else { "single" },
-                DEVICES_X + 116.0,
+                DEVICES_X + 93.0,
                 DEVICES_Y,
                 Some(SetupHit::PerKeyboard),
                 CYAN,
@@ -1457,7 +1504,7 @@ const TEAM_PANEL_H: f32 = TEAM_ROW_TOP + MAX_TEAMS as f32 * PICKER_ROW + 8.0;
 // `Background Effect` on the same row and above `Music`. The original
 // `LEFT RIGHT` stereo glyphs start at x=450, so the row ends before them.
 /// `Devices:` row: the free space right of `Bonus`, below the player table.
-const DEVICES_X: f32 = 330.0;
+const DEVICES_X: f32 = 340.0;
 const DEVICES_Y: f32 = 302.0;
 const VOLUME_LABEL_X: f32 = 295.0;
 const VOLUME_VALUE_X: f32 = 390.0;

@@ -2,10 +2,10 @@
 //!
 //! The original setup screen only lists job names. The user asked for a small
 //! preview of what the highlighted ability does, using the screenshots from the
-//! mirrored WurmieMania web site (`site/www.michalfarkas.net/wurmiemania/pics`).
+//! WurmieMania web site (`wurmiemania website 1.6/pics` in `original/wurmiemaniaSource.zip`).
 //!
-//! The PNGs are embedded so a release binary does not depend on the `site/`
-//! tree. Abilities the site does not illustrate fall back to a neutral
+//! The PNGs are embedded so a release binary does not depend on the zip
+//! archive. Abilities the site does not illustrate fall back to a neutral
 //! "no preview" panel in the UI.
 
 use std::collections::HashMap;

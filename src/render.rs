@@ -18,7 +18,13 @@ pub struct GameView {
     /// RGBA pixels packed as native-endian words (byte order R,G,B,A).
     pixels: Vec<u32>,
     pub elapsed: f64,
+    /// Round-over tombstone, `GRAVE_SIZE` square, true where it is white.
+    grave_icon: Vec<bool>,
 }
+
+const GRAVE_SIZE: usize = 20;
+/// Half the 16 px size a death sprite starts at.
+const RIP_HALF_SIZE: f64 = 8.0;
 
 /// Cell value -> RGBA for the trail texture.
 fn trail_lut(game: &Game) -> [[u8; 4]; 256] {
@@ -68,6 +74,70 @@ impl GameView {
             texture,
             pixels,
             elapsed: 0.0,
+            grave_icon: Vec::new(),
+        }
+    }
+
+    /// Set the tombstone from the `rip2` sprite (RGBA, any square size):
+    /// shrunk to 12x12, every cell that is mostly opaque and bright is white.
+    pub fn set_grave_icon(&mut self, image: &macroquad::texture::Image) {
+        let (w, h) = (image.width as usize, image.height as usize);
+        let mut icon = vec![false; GRAVE_SIZE * GRAVE_SIZE];
+        for gy in 0..GRAVE_SIZE {
+            for gx in 0..GRAVE_SIZE {
+                let (mut sum, mut n) = (0.0_f32, 0.0_f32);
+                for y in (gy * h / GRAVE_SIZE)..((gy + 1) * h / GRAVE_SIZE).max(gy * h / GRAVE_SIZE + 1) {
+                    for x in (gx * w / GRAVE_SIZE)..((gx + 1) * w / GRAVE_SIZE).max(gx * w / GRAVE_SIZE + 1) {
+                        let p = &image.bytes[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                        let lum = p[0].max(p[1]).max(p[2]) as f32 / 255.0;
+                        sum += lum * p[3] as f32 / 255.0;
+                        n += 1.0;
+                    }
+                }
+                icon[gy * GRAVE_SIZE + gx] = n > 0.0 && sum / n > 0.35;
+            }
+        }
+        self.grave_icon = icon;
+    }
+
+    /// White tombstones where worms died. Stamped into empty cells only and
+    /// after the background lines, so player trails are drawn over them and
+    /// they cover the background effect.
+    fn stamp_graves(&mut self, game: &Game) {
+        if !matches!(game.phase, Phase::RoundOver | Phase::MatchOver) || self.grave_icon.is_empty() {
+            return;
+        }
+        let cells = game.grid.cells();
+        let white = u32::from_ne_bytes([255, 255, 255, 255]);
+        for (owner, grave) in game.graves.iter().enumerate() {
+            let Some((gx, gy)) = *grave else { continue };
+            // A death sprite that is still more than half its starting size
+            // is on screen (frozen when the round ended): it marks the death
+            // by itself, so the tombstone would only confuse.
+            if game
+                .entities
+                .rips
+                .iter()
+                .any(|r| r.owner == owner && r.visible && r.width > RIP_HALF_SIZE)
+            {
+                continue;
+            }
+            let (x0, y0) = (
+                gx.round() as i32 - GRAVE_SIZE as i32 / 2,
+                gy.round() as i32 - GRAVE_SIZE as i32 / 2,
+            );
+            for iy in 0..GRAVE_SIZE as i32 {
+                for ix in 0..GRAVE_SIZE as i32 {
+                    let (x, y) = (x0 + ix, y0 + iy);
+                    if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                        continue;
+                    }
+                    let i = y as usize * GRID_W + x as usize;
+                    if self.grave_icon[iy as usize * GRAVE_SIZE + ix as usize] && cells[i] == EMPTY {
+                        self.pixels[i] = white;
+                    }
+                }
+            }
         }
     }
 
@@ -91,6 +161,7 @@ impl GameView {
         // Background lines only show through empty cells, so they are drawn
         // after the trails (touching a few thousand pixels, not all of them).
         self.draw_background(game);
+        self.stamp_graves(game);
         // SAFETY: any initialised `[u32]` is valid as `[u8]` of 4x the length
         // (alignment only relaxes), and the borrow lasts for this call.
         let bytes = unsafe {
@@ -169,10 +240,8 @@ impl GameView {
             1.0,
             WHITE,
         );
-
-        // The user asked to remove the port-only head graphic entirely. The
-        // original head is a runtime GLScene light/glow object; the port now
-        // shows only the raster trail.
+        // No head graphic: in the original the head is only the 2x2 brush stamped
+        // into the trail (`Unit1.pas` has no head sprite or light object).
     }
 }
 

@@ -163,6 +163,9 @@ struct GameDoc {
     speed_from: Option<i64>,
     speed_to: Option<i64>,
     show: Option<Vec<String>>,
+    infernal_follows_heading: Option<bool>,
+    rockets_ignore_teammates: Option<bool>,
+    symmetric_probe: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -261,6 +264,15 @@ impl Settings {
         if let Some(v) = g.constant_speed {
             s.constant_speed = v;
         }
+        if let Some(v) = g.infernal_follows_heading {
+            s.infernal_follows_heading = v;
+        }
+        if let Some(v) = g.rockets_ignore_teammates {
+            s.rockets_ignore_teammates = v;
+        }
+        if let Some(v) = g.symmetric_probe {
+            s.symmetric_probe = v;
+        }
         if let Some(v) = g.start_position {
             s.start_position = v.clamp(0, 5) as u8;
         }
@@ -343,6 +355,21 @@ impl Settings {
             .map(|(n, _)| format!("\"{n}\""))
             .collect();
         let _ = writeln!(o, "show = [{}]   # info shown on the playfield", list.join(", "));
+        let _ = writeln!(
+            o,
+            "infernal_follows_heading = {}   # true: the orbiting flames also turn with the worm; false: original (they keep their own angle)",
+            b(self.infernal_follows_heading)
+        );
+        let _ = writeln!(
+            o,
+            "rockets_ignore_teammates = {}   # true: in team games rockets skip teammates; false: original (they hit them)",
+            b(self.rockets_ignore_teammates)
+        );
+        let _ = writeln!(
+            o,
+            "symmetric_probe = {}   # true: the death look-ahead is centred on the 2x2 head; false: original (it sees 1 px less towards east and south)",
+            b(self.symmetric_probe)
+        );
         o.push_str("\n[sound]\n");
         let _ = writeln!(o, "sounds = {}", b(self.sounds));
         let _ = writeln!(o, "speech = {}", b(self.speech));

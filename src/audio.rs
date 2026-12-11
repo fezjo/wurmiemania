@@ -6,7 +6,7 @@
 //! feature. Initialization failures (no device, no ALSA at runtime, etc.) are
 //! reported as a status string and never panic.
 //!
-//! Positional sound mirrors the original BASS usage (`docs/original/
+//! Positional sound mirrors the original BASS usage (`analysis/behaviour/
 //! 13_audio_and_speech.md`): no distance attenuation, only a stereo pan
 //! derived from the source's world X, and at most 20 simultaneous streams
 //! (the oldest is stolen when full, unlike the original which dropped the new

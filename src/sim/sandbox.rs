@@ -2,7 +2,8 @@
 //! sounds.
 //!
 //! * A few worms share the field, but only the *controlled* one moves (it
-//!   uses player 1's keys). Cycle the controlled worm with a key.
+//!   uses player 1's keys, the arrow keys, or J/K/L = left/fire/right).
+//!   Cycle the controlled worm with a key.
 //! * All eleven bonuses sit on the field permanently and respawn shortly after
 //!   being picked up.
 //! * The controlled worm's job can be changed live, mana is infinite by
@@ -430,6 +431,28 @@ mod tests {
         let mut input = InputSnapshot::default();
         input.keys[g.settings.players[0].key_fire as usize] = fire;
         (g, input)
+    }
+
+    #[test]
+    fn jkl_and_arrow_keys_steer_the_controlled_worm() {
+        for (key, left, right, fire) in [
+            (b'J', true, false, false),
+            (b'L', false, true, false),
+            (b'K', false, false, true),
+            (37, true, false, false),
+            (39, false, true, false),
+            (38, false, false, true),
+        ] {
+            let mut g = game();
+            g.settings.players[0].key_left = 65;
+            g.settings.players[0].key_right = 68;
+            g.settings.players[0].key_fire = 83;
+            let mut input = InputSnapshot::default();
+            input.keys[key as usize] = true;
+            g.update(1.0 / 60.0, &input);
+            let w = &g.worms[0];
+            assert_eq!((w.left, w.right, w.fire), (left, right, fire), "key {key}");
+        }
     }
 
     #[test]

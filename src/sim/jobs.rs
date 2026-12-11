@@ -3,7 +3,7 @@
 //! `TForm1.ProcessKeyboard` (input stage) turns the fire key into the one-frame `+0x59`
 //! flag and the press/release latches; `TCerv.posun` then runs the job case
 //! before the worm moves. Both halves live in [`update`]. Costs follow
-//! `docs/original/06_jobs.md`:
+//! `analysis/behaviour/06_jobs.md`:
 //!
 //! * continuous jobs: `mana = max(mana - rate*dt, 1.0)`, effect only while
 //!   `mana > 1.0` ([`Worm::drain`]);
@@ -198,6 +198,11 @@ impl SoundGate {
 
     /// Returns whether the sound plays for a press at `now`.
     fn press(&mut self, now: f64) -> bool {
+        // B6: a press re-arms first and then plays, like the bomb and fireball
+        // gates (the original re-armed only on a press that played nothing).
+        if !self.armed && self.until < now {
+            self.armed = true;
+        }
         if self.armed {
             self.armed = false;
             self.until = now + 0.3;
@@ -297,6 +302,7 @@ fn press_latches(game: &mut Game, i: usize) {
         Job::Infernal => {
             // The angles are reset on every press, the flames only shown with mana.
             game.worms[i].flame_angles = [heading; 2];
+            game.worms[i].flame_heading = heading;
             if has_mana {
                 game.worms[i].infernal_active = true;
                 press_sound(game, GATE_INFERNAL, "infernal.mp3", wx);
@@ -405,6 +411,10 @@ fn apply_repeller(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
     let shove = |px: f64, py: f64| {
         let (dx, dy) = (px - hx, py - hy);
         let d = (dx * dx + dy * dy).sqrt();
+        if d == 0.0 {
+            // B3: no push at zero distance instead of inf/NaN.
+            return (0.0, 0.0);
+        }
         (dx * 1000.0 * dt / (d * d), dy * 1000.0 * dt / (d * d))
     };
     for target in 0..game.worms.len() {
@@ -426,10 +436,10 @@ fn apply_repeller(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
                 continue;
             }
             let (bx, by) = shove(t.branch_x[i], t.branch_y[i]);
+            // Only the current point moves (`1853-1858`): the paint then draws a
+            // stroke from the old previous point.
             t.branch_x[i] += bx;
             t.branch_y[i] += by;
-            t.branch_prev_x[i] += bx;
-            t.branch_prev_y[i] += by;
         }
         events.push(JobEvent::Repelled {
             worm: worm_index,
@@ -441,12 +451,17 @@ fn apply_repeller(game: &mut Game, worm_index: usize, dt: f64, events: &mut Vec<
 }
 
 fn apply_infernal(game: &mut Game, worm_index: usize, global_dt: f64, events: &mut Vec<JobEvent>) {
+    let follow = game.settings.infernal_follows_heading;
     let [a, b] = {
         let w = &mut game.worms[worm_index];
         let [a, b] = w.flame_angles;
+        // When the flames follow the heading, they also turn by however much
+        // the worm turned since the last update, on top of the orbit.
+        let turned = if follow { w.heading - w.flame_heading } else { 0.0 };
+        w.flame_heading = w.heading;
         w.flame_angles = [
-            wrap360(a + INFERNAL_DEG_PER_S * global_dt),
-            wrap360(b - INFERNAL_DEG_PER_S * global_dt),
+            wrap360(a + turned + INFERNAL_DEG_PER_S * global_dt),
+            wrap360(b + turned - INFERNAL_DEG_PER_S * global_dt),
         ];
         w.flame_angles
     };
@@ -521,10 +536,12 @@ fn apply_thicker(game: &mut Game, worm_index: usize, global_dt: f64, events: &mu
     let growing = w.thick_growing;
 
     // The y range ends at `cy + R + 1`, one more than the x range does.
-    let x0 = (cx - radius + 1.0).round_ties_even() as i32;
-    let x1 = (cx + radius - 1.0).round_ties_even() as i32;
-    let y0 = (cy - radius + 1.0).round_ties_even() as i32;
-    let y1 = (cy + radius + 1.0).round_ties_even() as i32;
+    // B5: all four sides use `+-R` and the distance test shapes the disc (the
+    // original's y range ended at `cy + R + 1` and x/y started one inside).
+    let x0 = (cx - radius).round_ties_even() as i32;
+    let x1 = (cx + radius).round_ties_even() as i32;
+    let y0 = (cy - radius).round_ties_even() as i32;
+    let y1 = (cy + radius).round_ties_even() as i32;
     for y in y0..=y1 {
         for x in x0..=x1 {
             let dx = x as f64 - cx;
@@ -563,7 +580,8 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                 let from = (w.x, w.y);
                 w.apply_reverser();
                 let to = (w.x, w.y);
-                game.cue_at("reverser.mp3", from.0);
+                // Played after the swap, so it pans by the new head (`1631`).
+                game.cue_at("reverser.mp3", to.0);
                 events.push(JobEvent::Reversed {
                     worm: worm_index,
                     from,
@@ -625,8 +643,8 @@ fn apply_one_shot(game: &mut Game, worm_index: usize, events: &mut Vec<JobEvent>
                     (w.x, w.y, w.heading, paid)
                 };
                 if paid {
-                    crate::sim::entities::carve_laser_muzzle(&mut game.grid, x, y, heading);
-                    game.entities.spawn_laser(worm_index, x, y);
+                    let o = game.settings.probe_origin();
+                    game.entities.spawn_laser(worm_index, x - o, y - o);
                     events.push(JobEvent::Laser {
                         worm: worm_index,
                         x,
@@ -1058,7 +1076,16 @@ fn draw_wall(grid: &mut Grid, ax: f64, ay: f64, hx: f64, hy: f64, value: u8) {
     }
     let mut stamp = |x: i32, y: i32| {
         let index = y as i64 * GRID_W as i64 + x as i64;
-        for cell in [index, index - 1, index - GRID_W as i64 - 1] {
+        for (n, cell) in [index, index - 1, index - GRID_W as i64 - 1]
+            .into_iter()
+            .enumerate()
+        {
+            // B4: fixed, a cell left of column 0 is dropped instead of
+            // landing on the previous row.
+            let cx = x as i64 - i64::from(n > 0);
+            if cx < 0 {
+                continue;
+            }
             if (0..GRID_LEN as i64).contains(&cell) {
                 grid.cells_mut()[cell as usize] = value;
             }
@@ -1391,7 +1418,8 @@ mod tests {
         assert!((game.worms[target].prev_y - 200.0).abs() < 1e-9);
         // Branch at 200 px: push = 200 * 1000 * 0.1 / 200^2 = 0.5 px.
         assert!((game.worms[target].branch_x[0] - 500.5).abs() < 1e-9);
-        assert!((game.worms[target].branch_prev_x[0] - 500.5).abs() < 1e-9);
+        // The previous point stays put (D46), so the paint draws a stroke.
+        assert!((game.worms[target].branch_prev_x[0] - 500.0).abs() < 1e-9);
         assert!((game.worms[i].mana - (MAX_MANA - 2.0)).abs() < 1e-9);
     }
 
@@ -1962,22 +1990,18 @@ mod tests {
         // 0.1 s later: inside the 0.3 s window.
         press_at(&mut game, i, 0.1);
         assert_eq!(sounds(&game), 1);
-        // After the window the first press only re-arms the gate...
+        // After the window the next press is audible again (B6: the original
+        // needed one silent press to re-arm).
         press_at(&mut game, i, 1.0);
-        assert_eq!(sounds(&game), 1);
-        // ...and the next one is audible again.
-        press_at(&mut game, i, 2.0);
         assert_eq!(sounds(&game), 2);
     }
 
     #[test]
-    fn sound_gate_alternates_for_spaced_presses() {
+    fn sound_gate_plays_after_the_window() {
         let mut gate = SoundGate::new();
         assert!(gate.press(0.0));
         assert!(!gate.press(0.1));
-        assert!(!gate.press(0.5));
-        assert!(gate.press(1.0));
-        assert!(!gate.press(1.2));
+        assert!(gate.press(0.5));
     }
 
     #[test]
@@ -2015,12 +2039,28 @@ mod tests {
     #[test]
     fn infernal_angles_use_the_unclamped_frame_delta() {
         let (mut game, i) = one_worm(17, 300.0, 200.0, 90.0);
+        game.settings.infernal_follows_heading = false;
         game.worms[i].mana = MAX_MANA;
         hold_fire(&mut game, i);
         update_with(&mut game, 0.01, 0.2);
         let [a, b] = game.worms[i].flame_angles;
         assert!((a - 150.0).abs() < 1e-9, "{a}");
         assert!((b - 30.0).abs() < 1e-9, "{b}");
+    }
+
+    #[test]
+    fn infernal_flames_follow_the_heading_by_default() {
+        let (mut game, i) = one_worm(17, 300.0, 200.0, 90.0);
+        assert!(game.settings.infernal_follows_heading);
+        game.worms[i].mana = MAX_MANA;
+        hold_fire(&mut game, i);
+        update_with(&mut game, 0.01, 0.2);
+        // Turn the worm by 40 degrees: the flames turn with it as well.
+        game.worms[i].heading += 40.0;
+        update_with(&mut game, 0.01, 0.0);
+        let [a, b] = game.worms[i].flame_angles;
+        assert!((a - 190.0).abs() < 1e-9, "{a}");
+        assert!((b - 70.0).abs() < 1e-9, "{b}");
     }
 
     #[test]
@@ -2056,12 +2096,11 @@ mod tests {
     }
 
     #[test]
-    fn erector_wall_uses_linear_cell_indices_at_the_left_edge() {
+    fn erector_wall_does_not_wrap_to_the_previous_row() {
         let mut grid = crate::sim::grid::Grid::new();
         draw_wall(&mut grid, 0.0, 5.0, 0.0, 2.0, 3);
-        // `(x-1, y)` at x == 0 is the last cell of the previous row.
-        assert_eq!(grid.get(607, 4), 3);
-        assert_eq!(grid.get(0, 4), 3);
+        assert_eq!(grid.get(607, 4), EMPTY);
+        assert_eq!(grid.get(0, 4), 3, "the in-field cell is still stamped");
     }
 
     #[test]

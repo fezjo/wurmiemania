@@ -52,6 +52,37 @@ enum ResultButton {
     ExitProgram,
 }
 
+/// Port-only text buttons (pause overlay, auto-join). They are drawn and
+/// hit-tested exactly like the original's menu items: a bare label whose hit
+/// box is the label itself, growing on hover via [`ui::HoverState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PortButton {
+    PauseResume,
+    PauseSetup,
+    PauseAbort,
+    SetupJoin,
+    JoinApply,
+    JoinCancel,
+    JoinSkip(usize),
+    JoinUp(usize),
+    JoinDown(usize),
+    JoinFlip(usize),
+    JoinRemove(usize),
+}
+
+struct PortBtn {
+    id: PortButton,
+    /// Shipped label name when `named`, else free text.
+    text: String,
+    named: bool,
+    /// Centre of the label, in frame pixels.
+    cx: f32,
+    cy: f32,
+    /// Label scale at rest (the hover animation multiplies it).
+    scale: f32,
+    color: Color,
+}
+
 pub struct App {
     assets: Assets,
     font: Font,
@@ -104,6 +135,8 @@ pub struct App {
     warning_timer: f64,
     modal_anim: ui::HoverState<ui::ModalChoice>,
     result_anim: ui::HoverState<ResultButton>,
+    port_anim: ui::HoverState<PortButton>,
+    port_hover: Option<PortButton>,
     last_countdown: Option<u8>,
     last_phase: Phase,
     /// Seconds since the round-over screen was entered (state 8 timestamp).
@@ -116,12 +149,18 @@ pub struct App {
     /// `crowd.mp3` fires once, 4 s after the final round (0.1 s when speech is
     /// disabled) (`ProcessGamestate, Unit1.pas 4192-4198`, `ProcessGamestate, Unit1.pas 4358-4360`).
     crowd_pending: bool,
+    /// `s_winner.mp3` is held back this long so it does not start on top of
+    /// the last death sounds (port tweak; the original speaks at once).
+    winner_speech_pending: bool,
     crowd_delay: f64,
     match_over_time: f64,
 }
 
 // Fixed Windows virtual-key codes for the sandbox debug hotkeys. Letters and
 // digits map to their ASCII values; Tab and Escape use the Windows codes.
+/// Seconds between the match ending and the winner speech (the 2.9 s clip
+/// still ends before `crowd.mp3` at 4 s).
+const WINNER_SPEECH_DELAY: f64 = 1.0;
 const VK_TAB: u8 = 9;
 const VK_Q: u8 = b'Q';
 const VK_E: u8 = b'E';
@@ -394,7 +433,7 @@ impl App {
         // Saving always writes TOML and never overwrites a legacy binary cfg.
         let config_path = settings::save_target(Some(&requested));
         let game = Game::new(settings);
-        let view = GameView::new();
+        let mut view = GameView::new();
         let previews = PreviewAssets::load().context("loading ability previews")?;
         let keyboards = KeyboardManager::new();
         eprintln!("per-keyboard: {}", keyboards.status());
@@ -420,6 +459,12 @@ impl App {
         for entry in gfx_entries {
             if let Err(err) = assets.ensure_loaded(&entry) {
                 eprintln!("could not load {}: {err:#}", entry.name);
+            }
+        }
+
+        if let Some(entry) = assets.find("gfx", "rip2") {
+            if let Some(sprite) = assets.get(entry) {
+                view.set_grave_icon(&sprite.texture.get_texture_data());
             }
         }
 
@@ -461,6 +506,8 @@ impl App {
             warning_timer: 0.0,
             modal_anim: ui::HoverState::new(),
             result_anim: ui::HoverState::new(),
+            port_anim: ui::HoverState::new(),
+            port_hover: None,
             last_countdown: None,
             last_phase: Phase::MainMenu,
             round_over_time: 0.0,
@@ -468,6 +515,7 @@ impl App {
             welcome_pending: true,
             welcome_deadline: None,
             crowd_pending: false,
+            winner_speech_pending: false,
             crowd_delay: 0.0,
             match_over_time: 0.0,
         };
@@ -503,6 +551,12 @@ impl App {
         self.snap.mouse_y = self.mouse_y;
         self.clicked = is_mouse_button_pressed(MouseButton::Left);
         self.snap.mouse_clicked = self.clicked;
+        let hovered = self.port_buttons().iter().find_map(|b| {
+            let (x, y, w, h) = self.port_rect(b);
+            hit_rect(x, y, w, h, self.mouse_x, self.mouse_y).then_some(b.id)
+        });
+        self.port_hover = hovered;
+        self.port_anim.update(hovered, dt as f32);
         self.warning_timer = (self.warning_timer - dt).max(0.0);
         if self.warning_timer == 0.0 {
             self.warning = None;
@@ -526,46 +580,19 @@ impl App {
             } else {
                 // The pause never times out on its own: it ends only on Esc
                 // (handled above) or a click on RESUME; ABORT drops the match.
-                if self.clicked
-                    && hit_rect(
-                        PAUSE_ABORT.0,
-                        PAUSE_ABORT.1,
-                        PAUSE_ABORT.2,
-                        PAUSE_ABORT.3,
-                        self.mouse_x,
-                        self.mouse_y,
-                    )
-                {
+                let clicked = if self.clicked { self.port_hover } else { None };
+                if clicked == Some(PortButton::PauseAbort) {
                     self.abort_match();
                     return;
                 }
-                if self.snap.key_pressed(113)
-                    || (self.clicked
-                        && hit_rect(
-                            PAUSE_SETUP.0,
-                            PAUSE_SETUP.1,
-                            PAUSE_SETUP.2,
-                            PAUSE_SETUP.3,
-                            self.mouse_x,
-                            self.mouse_y,
-                        ))
-                {
+                if self.snap.key_pressed(113) || clicked == Some(PortButton::PauseSetup) {
                     // Setup from the pause menu: keys swap at once, the
                     // roster changes from the next round.
                     self.abort_confirm = false;
                     self.open_setup_between_rounds();
                     return;
                 }
-                if self.clicked
-                    && hit_rect(
-                        PAUSE_RESUME.0,
-                        PAUSE_RESUME.1,
-                        PAUSE_RESUME.2,
-                        PAUSE_RESUME.3,
-                        self.mouse_x,
-                        self.mouse_y,
-                    )
-                {
+                if clicked == Some(PortButton::PauseResume) {
                     self.abort_confirm = false;
                     self.sound("menuclick.mp3");
                     return;
@@ -576,7 +603,7 @@ impl App {
         }
 
         if matches!(self.screen, Screen::MainMenu | Screen::About) {
-            self.marquee.step(&self.sizes, dt);
+            self.marquee.step(dt);
         }
         match self.screen {
             Screen::MainMenu => self.tick_main_menu(),
@@ -655,41 +682,27 @@ impl App {
         if !self.clicked {
             return;
         }
-        let (mx, my) = (self.mouse_x, self.mouse_y);
+        let hover = self.port_hover;
         for slot in 0..MAX_PLAYERS {
-            let y = JOIN_ROW_Y + JOIN_ROW_H * slot as f32;
-            if session.row_at(slot).is_none() {
-                if hit_rect(JOIN_UP_X, y, JOIN_SKIP_W, 18.0, mx, my) {
-                    session.toggle_skip(slot);
-                    self.sound("menuclick.mp3");
-                    return;
-                }
+            if hover == Some(PortButton::JoinSkip(slot)) {
+                session.toggle_skip(slot);
+            } else if hover == Some(PortButton::JoinUp(slot)) {
+                session.move_up(slot);
+            } else if hover == Some(PortButton::JoinDown(slot)) {
+                session.move_down(slot);
+            } else if hover == Some(PortButton::JoinFlip(slot)) {
+                session.flip(slot);
+            } else if hover == Some(PortButton::JoinRemove(slot)) {
+                session.remove(slot);
+            } else {
                 continue;
             }
-            if hit_rect(JOIN_UP_X, y, 20.0, 18.0, mx, my) {
-                session.move_up(slot);
-                self.sound("menuclick.mp3");
-                return;
-            }
-            if hit_rect(JOIN_DOWN_X, y, 20.0, 18.0, mx, my) {
-                session.move_down(slot);
-                self.sound("menuclick.mp3");
-                return;
-            }
-            if hit_rect(JOIN_FLIP_X, y, 20.0, 18.0, mx, my) {
-                session.flip(slot);
-                self.sound("menuclick.mp3");
-                return;
-            }
-            if hit_rect(JOIN_REMOVE_X, y, 20.0, 18.0, mx, my) {
-                session.remove(slot);
-                self.sound("menuclick.mp3");
-                return;
-            }
+            self.sound("menuclick.mp3");
+            return;
         }
-        if hit_rect(JOIN_APPLY.0, JOIN_APPLY.1, JOIN_APPLY.2, JOIN_APPLY.3, mx, my) {
+        if hover == Some(PortButton::JoinApply) {
             self.apply_join();
-        } else if hit_rect(JOIN_CANCEL.0, JOIN_CANCEL.1, JOIN_CANCEL.2, JOIN_CANCEL.3, mx, my) {
+        } else if hover == Some(PortButton::JoinCancel) {
             self.join = None;
             self.screen = Screen::Setup;
             self.sound("menuclick.mp3");
@@ -1040,14 +1053,7 @@ impl App {
         if !self.clicked {
             return;
         }
-        if hit_rect(
-            SETUP_JOIN.0,
-            SETUP_JOIN.1,
-            SETUP_JOIN.2,
-            SETUP_JOIN.3,
-            self.mouse_x,
-            self.mouse_y,
-        ) {
+        if self.port_hover == Some(PortButton::SetupJoin) {
             self.open_join();
             return;
         }
@@ -1226,7 +1232,7 @@ impl App {
                 Phase::MatchOver => {
                     // `ProcessGamestate, Unit1.pas 4174-4292`: fade the music to 0 over 1 s.
                     self.music_seq.fade_out(crate::music::SWITCH_FADE);
-                    self.speech("s_winner.mp3");
+                    self.winner_speech_pending = true;
                     // `ProcessGamestate, Unit1.pas 4192-4198`: crowd.mp3 is scheduled 4 s after
                     // the final round, or 0.1 s when speech is disabled.
                     self.crowd_pending = true;
@@ -1241,6 +1247,10 @@ impl App {
 
         if self.game.phase == Phase::MatchOver {
             self.match_over_time += dt;
+            if self.winner_speech_pending && self.match_over_time >= WINNER_SPEECH_DELAY {
+                self.winner_speech_pending = false;
+                self.speech("s_winner.mp3");
+            }
             if self.crowd_pending && self.match_over_time >= self.crowd_delay {
                 self.crowd_pending = false;
                 self.sound("crowd.mp3");
@@ -1249,6 +1259,7 @@ impl App {
             // Leaving state 7 before the deadline cancels the pending crowd
             // sound, matching the original one-shot flag.
             self.crowd_pending = false;
+            self.winner_speech_pending = false;
         }
 
         for sound in std::mem::take(&mut self.game.pending_sounds) {
@@ -1378,10 +1389,7 @@ impl App {
                 }
                 if self.modal.is_none() {
                     // Port-only hint for the auto-join shortcut.
-                    let (x, y, w, h) = SETUP_JOIN;
-                    let hovered = hit_rect(x, y, w, h, self.mouse_x, self.mouse_y);
-                    let color = if hovered { ui::YELLOW } else { WHITE };
-                    draw_button(&self.font, (x, y, w, h), "Auto-join keys (F3)", 0.6, color);
+                    self.draw_port_buttons();
                 }
                 if let Some(modal) = &self.modal {
                     ui::draw_modal(
@@ -1715,6 +1723,107 @@ impl App {
         }
     }
 
+    /// Port buttons live on the current screen, in draw order.
+    fn port_buttons(&self) -> Vec<PortBtn> {
+        let white = WHITE;
+        // Shipped labels where the original has one; other text uses the
+        // same dynamic font. Scale 1.0 is the Setup screen's item scale.
+        let mk = |id, text: &str, cx, cy, scale, color| PortBtn {
+            id,
+            text: text.to_string(),
+            named: self.sizes.get(text).is_some(),
+            cx,
+            cy,
+            scale,
+            color,
+        };
+        let mut out = Vec::new();
+        if self.abort_confirm && self.screen == Screen::Match {
+            out.push(mk(PortButton::PauseResume, "back", 320.0, 267.0, 1.0, white));
+            out.push(mk(PortButton::PauseSetup, "set_up", 320.0, 297.0, 1.0, white));
+            out.push(mk(PortButton::PauseAbort, "main_menu", 320.0, 327.0, 1.0, white));
+        } else if self.screen == Screen::Setup && self.modal.is_none() {
+            out.push(mk(PortButton::SetupJoin, "Auto Setup All", 548.0, 17.0, 1.0, white));
+        } else if self.screen == Screen::Join {
+            let Some(session) = &self.join else {
+                return out;
+            };
+            let grey = Color::new(0.6, 0.6, 0.6, 1.0);
+            for slot in 0..MAX_PLAYERS {
+                let cy = JOIN_ROW_Y + JOIN_ROW_H * slot as f32 + 9.0;
+                if session.row_at(slot).is_none() {
+                    let text = if session.is_skipped(slot) { "use" } else { "skip" };
+                    out.push(mk(PortButton::JoinSkip(slot), text, JOIN_UP_X + 10.0, cy, 1.0, white));
+                    continue;
+                }
+                out.push(mk(PortButton::JoinUp(slot), "▲", JOIN_UP_X + 10.0, cy, 1.0, white));
+                out.push(mk(PortButton::JoinDown(slot), "▼", JOIN_DOWN_X + 10.0, cy, 1.0, white));
+                out.push(mk(PortButton::JoinFlip(slot), "‹›", JOIN_FLIP_X + 10.0, cy, 1.0, white));
+                out.push(mk(PortButton::JoinRemove(slot), "×", JOIN_REMOVE_X + 10.0, cy, 1.0, white));
+            }
+            let ready = session.ready_count();
+            let apply = format!("Apply ({ready})");
+            out.push(mk(
+                PortButton::JoinApply,
+                &apply,
+                245.0,
+                448.0,
+                1.0,
+                if ready > 0 { white } else { grey },
+            ));
+            out.push(mk(PortButton::JoinCancel, "back", 395.0, 448.0, 1.0, white));
+        }
+        out
+    }
+
+    /// Hit box of a port button at rest: the label itself, nothing more.
+    fn port_rect(&self, b: &PortBtn) -> (f32, f32, f32, f32) {
+        let (w, h) = if matches!(b.text.as_str(), "▲" | "▼") {
+            (10.0, 8.0)
+        } else if b.named {
+            ui::label_size(&self.font, &self.sizes, &b.text)
+        } else {
+            ui::dynamic_text_size(&self.font, &b.text)
+        };
+        let (w, h) = (w * b.scale, h * b.scale);
+        (b.cx - w * 0.5, b.cy - h * 0.5, w, h)
+    }
+
+    fn draw_port_buttons(&self) {
+        for b in self.port_buttons() {
+            let (x, y, _, _) = self.port_rect(&b);
+            let grow = self.port_anim.get(b.id);
+            // Words hover like the original's items (growth only). The small
+            // symbols are too tiny for 5 % to show, so they also turn yellow.
+            let icon = matches!(b.text.as_str(), "▲" | "▼" | "‹›" | "×");
+            let color = if icon && self.port_hover == Some(b.id) { ui::YELLOW } else { b.color };
+            if matches!(b.text.as_str(), "▲" | "▼") {
+                // The font has no arrows: a plain triangle in the label colour.
+                let (cx, cy) = (b.cx, b.cy);
+                let (hw, hh) = (5.0 * b.scale * grow, 4.0 * b.scale * grow);
+                let (a, bb, c) = if b.text == "▲" {
+                    ((cx, cy - hh), (cx - hw, cy + hh), (cx + hw, cy + hh))
+                } else {
+                    ((cx, cy + hh), (cx - hw, cy - hh), (cx + hw, cy - hh))
+                };
+                macroquad::prelude::draw_triangle(
+                    Vec2::new(a.0, a.1),
+                    Vec2::new(bb.0, bb.1),
+                    Vec2::new(c.0, c.1),
+                    color,
+                );
+            } else if b.named {
+                ui::label_scaled_from_centre(
+                    &self.font, &self.sizes, &b.text, x, y, b.scale, b.scale * grow, color,
+                );
+            } else {
+                ui::text_scaled_from_centre(
+                    &self.font, &b.text, x, y, b.scale, b.scale * grow, color,
+                );
+            }
+        }
+    }
+
     fn gfx(&self, name: &str) -> Option<&crate::assets::Sprite> {
         let entry = self.assets.find("gfx", name)?;
         self.assets.get(entry)
@@ -1732,36 +1841,16 @@ impl App {
         );
         draw_rectangle(frame.x, frame.y, frame.w, frame.h, Color::new(0.0, 0.0, 0.0, 0.65));
         let line1 = "PAUSED";
-        let line2 = "ESC OR RESUME CONTINUES";
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
-        let w2 = self.font.measure_text_dyn(line2, scale);
         self.font.draw_text_dyn(
             line1,
             (frame.w - w1) * 0.5,
-            208.0,
+            222.0,
             scale,
             ui::YELLOW,
         );
-        self.font.draw_text_dyn(
-            line2,
-            (frame.w - w2) * 0.5,
-            232.0,
-            scale,
-            WHITE,
-        );
-        let (rx, ry, rw, rh) = PAUSE_RESUME;
-        let hovered = hit_rect(rx, ry, rw, rh, self.mouse_x, self.mouse_y);
-        let color = if hovered { ui::YELLOW } else { WHITE };
-        draw_button(&self.font, (rx, ry, rw, rh), "RESUME (ESC)", scale, color);
-        let (bx, by, bw, bh) = PAUSE_SETUP;
-        let hovered = hit_rect(bx, by, bw, bh, self.mouse_x, self.mouse_y);
-        let color = if hovered { ui::YELLOW } else { WHITE };
-        draw_button(&self.font, (bx, by, bw, bh), "SETUP (F2)", scale, color);
-        let (ax, ay, aw, ah) = PAUSE_ABORT;
-        let hovered = hit_rect(ax, ay, aw, ah, self.mouse_x, self.mouse_y);
-        let color = if hovered { ui::YELLOW } else { WHITE };
-        draw_button(&self.font, (ax, ay, aw, ah), "ABORT MATCH", scale, color);
+        self.draw_port_buttons();
     }
 
     fn draw_hud(&self) {
@@ -1939,13 +2028,6 @@ impl App {
             let Some(trace) = session.row_at(slot) else {
                 let text = if skipped { "skipped" } else { "free" };
                 font.draw_text_dyn(text, 76.0, y + 2.0, 0.5, grey);
-                draw_button(
-                    font,
-                    (JOIN_UP_X, y, JOIN_SKIP_W, 18.0),
-                    if skipped { "use" } else { "skip" },
-                    0.6,
-                    white,
-                );
                 continue;
             };
             let mut name = trace.name.clone();
@@ -1961,14 +2043,6 @@ impl App {
                 crate::join::control_name(trace.kind, right),
             );
             font.draw_text_dyn(&text, 290.0, y + 2.0, 0.6, white);
-            for (x, label) in [
-                (JOIN_UP_X, "^"),
-                (JOIN_DOWN_X, "v"),
-                (JOIN_FLIP_X, "<>"),
-                (JOIN_REMOVE_X, "x"),
-            ] {
-                draw_button(font, (x, y, 20.0, 18.0), label, 0.6, white);
-            }
         }
         let mut y = JOIN_ROW_Y + JOIN_ROW_H * MAX_PLAYERS as f32 + 4.0;
         for trace in session.pending() {
@@ -1981,16 +2055,9 @@ impl App {
             );
             y += 14.0;
         }
-        let ready = session.ready_count();
-        for (rect, label, enabled) in [
-            (JOIN_APPLY, format!("Apply ({ready})"), ready > 0),
-            (JOIN_CANCEL, "Cancel".to_string(), true),
-        ] {
-            let c = if enabled { white } else { grey };
-            draw_button(font, rect, &label, 0.7, c);
-        }
+        self.draw_port_buttons();
         font.draw_text_dyn(
-            "Colours go to players in the order they started pressing.  skip: leave a colour unused  ^ v move  <> swap left/right  x drop",
+            "Colours go to players in the order they started pressing.  skip: leave a colour unused",
             20.0,
             412.0,
             0.5,
@@ -2360,40 +2427,30 @@ impl App {
         }
     }
 
-    /// Setup feedback for an on/off flag: `off.mp3` when it turns on, `on.mp3`
-    /// when it turns off (`ProcessGamestate, Unit1.pas 4868-5109`).
+    /// Setup feedback for an on/off flag: `on.mp3` when it turns on, `off.mp3`
+    /// when it turns off (B12: the original,
+    /// `ProcessGamestate, Unit1.pas 4868-5109`, played them the other way round).
     fn flag_sound(&mut self, new_value: bool) {
-        self.sound(if new_value { "off.mp3" } else { "on.mp3" });
+        self.sound(if new_value { "on.mp3" } else { "off.mp3" });
     }
 }
 
-/// Auto-join button on the Setup screen (top right).
-const SETUP_JOIN: (f32, f32, f32, f32) = (452.0, 6.0, 176.0, 22.0);
-/// Resume button on the Esc pause overlay.
-const PAUSE_RESUME: (f32, f32, f32, f32) = (230.0, 254.0, 180.0, 26.0);
-/// Setup button on the Esc pause overlay.
-const PAUSE_SETUP: (f32, f32, f32, f32) = (240.0, 290.0, 160.0, 26.0);
 /// Distance between neighbouring mana bars (the original 90 px plus room for
 /// the 16 px class icon of random players).
 const BAR_SPACING: f32 = 102.0;
-const PAUSE_ABORT: (f32, f32, f32, f32) = (220.0, 326.0, 200.0, 26.0);
 const JOIN_ROW_Y: f32 = 58.0;
 const JOIN_ROW_H: f32 = 22.0;
-const JOIN_SKIP_W: f32 = 62.0;
 const JOIN_UP_X: f32 = 516.0;
 const JOIN_DOWN_X: f32 = 542.0;
 const JOIN_FLIP_X: f32 = 572.0;
 const JOIN_REMOVE_X: f32 = 600.0;
-const JOIN_APPLY: (f32, f32, f32, f32) = (190.0, 436.0, 110.0, 24.0);
-const JOIN_CANCEL: (f32, f32, f32, f32) = (340.0, 436.0, 110.0, 24.0);
 
-/// A framed button with its label centred in the box.
-/// Tracks `play_game_music` can start. It skips the menu and between-rounds
-/// tracks, and `antipa24.mod`: the original looks it up as `'antipa24.mod '`
-/// (trailing space, `Unit1.pas` 10524), which `music.dat` does not contain, so
-/// that pick starts nothing and the next idle check draws again.
+/// Tracks `play_game_music` can start: all but the menu and between-rounds
+/// tracks. This includes `antipa24.mod`, which the original never plays
+/// because it looks it up as `'antipa24.mod '` (trailing space, `Unit1.pas`
+/// 10524); the port deliberately fixes that typo.
 fn is_random_rotation_track(file: &str) -> bool {
-    !matches!(file, "dlz-i1rm.xm" | "antipa38.mod" | "antipa24.mod")
+    !matches!(file, "dlz-i1rm.xm" | "antipa38.mod")
 }
 
 #[cfg(test)]
@@ -2401,21 +2458,13 @@ mod music_pool_tests {
     use super::is_random_rotation_track;
 
     #[test]
-    fn rotation_skips_menu_between_rounds_and_antipa24() {
-        for f in ["dlz-i1rm.xm", "antipa38.mod", "antipa24.mod"] {
+    fn rotation_skips_menu_and_between_rounds_tracks() {
+        for f in ["dlz-i1rm.xm", "antipa38.mod"] {
             assert!(!is_random_rotation_track(f));
         }
         assert!(is_random_rotation_track("poppia.xm"));
+        assert!(is_random_rotation_track("antipa24.mod"));
     }
-}
-
-fn draw_button(font: &Font, rect: (f32, f32, f32, f32), label: &str, scale: f32, color: Color) {
-    let (x, y, w, h) = rect;
-    crate::ui::draw_frame(x, y, w, h, 1.0, color);
-    let tw = font.measure_text_dyn(label, scale);
-    // Text is drawn from its top; a cap-height of about 0.55 em at this font.
-    let th = 22.0 * scale;
-    font.draw_text_dyn(label, x + (w - tw) * 0.5, y + (h - th) * 0.5, scale, color);
 }
 
 /// Order of a quick bind: the keys are pressed left, fire, right.
