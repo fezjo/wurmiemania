@@ -116,8 +116,8 @@ pub struct AssetManifest {
 impl AssetManifest {
     pub fn load_from(root: &Path) -> Result<Self> {
         let path = root.join("manifest.ron");
-        let text =
-            crate::source::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let text = crate::source::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
         let manifest: Self =
             ron::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         if manifest.format_version != 1 {
@@ -138,7 +138,6 @@ impl AssetManifest {
     pub fn gfx_entries(&self) -> impl Iterator<Item = &AssetEntry> {
         self.entries.iter().filter(|entry| entry.category == "gfx")
     }
-
 }
 
 /// A GPU texture plus its logical dimensions.
@@ -221,10 +220,7 @@ fn uses_brightness_alpha(name: &str) -> bool {
         name.strip_prefix(prefix)
             .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
     }
-    name == "shot"
-        || name == "fire_ball"
-        || numbered(name, "myst")
-        || numbered(name, "atomic")
+    name == "shot" || name == "fire_ball" || numbered(name, "myst") || numbered(name, "atomic")
 }
 
 /// Replace alpha with the pixel's brightest colour channel. Near-black pixels
@@ -240,11 +236,18 @@ fn apply_brightness_alpha(rgba: &mut image::RgbaImage) {
 fn is_bonus_icon(name: &str) -> bool {
     matches!(
         name,
-        "cherry1" | "cherry2"
-            | "fire1" | "fire2" | "fire3"
-            | "bomb1" | "bomb2" | "bomb3"
-            | "heart1" | "heart2"
-            | "poison1" | "poison2"
+        "cherry1"
+            | "cherry2"
+            | "fire1"
+            | "fire2"
+            | "fire3"
+            | "bomb1"
+            | "bomb2"
+            | "bomb3"
+            | "heart1"
+            | "heart2"
+            | "poison1"
+            | "poison2"
     ) || name.starts_with("b_up_")
         || name.starts_with("b_down_")
         || name.starts_with("b_digger_")
@@ -257,7 +260,8 @@ fn is_bonus_icon(name: &str) -> bool {
 /// key for opaque RGB sources.
 pub fn texture_from_entry(root: &Path, entry: &AssetEntry) -> Result<Sprite> {
     let path = entry.png_path(root);
-    let bytes = crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes =
+        crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let decoded =
         image::load_from_memory(&bytes).with_context(|| format!("decoding {}", path.display()))?;
 
@@ -350,7 +354,8 @@ fn sprite_from_rgba(rgba: image::RgbaImage) -> Sprite {
 /// produce white text from the normal texture.
 pub fn white_texture_from_entry(root: &Path, entry: &AssetEntry) -> Result<Texture2D> {
     let path = entry.png_path(root);
-    let bytes = crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let bytes =
+        crate::source::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let decoded =
         image::load_from_memory(&bytes).with_context(|| format!("decoding {}", path.display()))?;
     let mut rgba = decoded.to_rgba8();
@@ -395,7 +400,10 @@ mod tests {
     fn light_effect_textures_use_brightness_alpha() {
         // Fireballs and the existing beam/cloud effects.
         for name in ["shot", "fire_ball", "myst00", "myst47", "atomic001"] {
-            assert!(uses_brightness_alpha(name), "{name} must be an additive glow");
+            assert!(
+                uses_brightness_alpha(name),
+                "{name} must be an additive glow"
+            );
         }
         // Masked or opaque sprites must keep the normal key path. In
         // particular the `atomic_bomber_sa` label starts with "atomic" but is
@@ -453,7 +461,10 @@ mod tests {
         assert_eq!(manifest.stats.gfx_count, 307);
         assert_eq!(manifest.stats.item_count, 234);
         assert_eq!(manifest.gfx_entries().count(), 307);
-        assert!(manifest.entries.iter().any(|e| e.glyph.as_ref().is_some_and(|g| g.ch == 'A')));
+        assert!(manifest
+            .entries
+            .iter()
+            .any(|e| e.glyph.as_ref().is_some_and(|g| g.ch == 'A')));
         assert!(manifest
             .find("items", "press_a_key_sa")
             .is_some_and(|e| e.label));

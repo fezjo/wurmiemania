@@ -7,9 +7,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use macroquad::prelude::{
-    clear_background, draw_rectangle, draw_texture_ex, get_frame_time,
-    is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color, MouseButton, Rect,
-    Vec2, BLACK, WHITE,
+    clear_background, draw_rectangle, draw_texture_ex, get_frame_time, is_mouse_button_pressed,
+    mouse_position, screen_height, screen_width, Color, MouseButton, Rect, Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
@@ -28,7 +27,8 @@ use crate::previews::PreviewAssets;
 use crate::render::GameView;
 use crate::sim::sandbox::SandboxSpeedTarget;
 use crate::sim::settings::{
-    self, Job, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS, SPEED_OPTIONS,
+    self, CpuStyle, Job, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_TEAMS,
+    SPEED_OPTIONS,
 };
 use crate::sim::{Game, InputSnapshot, MatchMode, Phase, MAX_PLAYERS};
 use crate::ui::{self, KeySlot, LabelSizes, MainMenu, MenuAction, SetupHit, SetupScreen};
@@ -190,7 +190,11 @@ impl App {
     /// Screenshot hook: the join screen with two ready rows and one pending.
     pub fn debug_open_join(&mut self) {
         let mut session = crate::join::JoinSession::new();
-        for (id, keys) in [(1u32, [65u8, 83, 68]), (1, [105, 102, 99]), (2, [40, 38, 16])] {
+        for (id, keys) in [
+            (1u32, [65u8, 83, 68]),
+            (1, [105, 102, 99]),
+            (2, [40, 38, 16]),
+        ] {
             for _ in 0..3 {
                 for key in keys {
                     session.record(id, "Acme USB Keyboard", DeviceKind::Keyboard, key);
@@ -254,9 +258,7 @@ impl App {
             setup.key_left = left;
             setup.key_right = right;
             setup.key_fire = fire;
-        } else if captured.kind == DeviceKind::Keyboard
-            && previous_kind == DeviceKind::Gamepad
-        {
+        } else if captured.kind == DeviceKind::Keyboard && previous_kind == DeviceKind::Gamepad {
             let (left, right, fire) = default_keyboard_controls();
             setup.key_left = left;
             setup.key_right = right;
@@ -310,13 +312,13 @@ impl App {
     }
 
     fn capture_setup_input(&self) -> Option<CapturedInput> {
-        self.keyboards
-            .first_captured()
-            .or_else(|| keymap::first_pressed(&self.snap).map(|vk| CapturedInput {
+        self.keyboards.first_captured().or_else(|| {
+            keymap::first_pressed(&self.snap).map(|vk| CapturedInput {
                 device: 0,
                 kind: DeviceKind::Keyboard,
                 code: vk,
-            }))
+            })
+        })
     }
 
     /// Sandbox hotkeys: Tab worm, Q/E job, M mana, F all-move, R reset,
@@ -358,10 +360,12 @@ impl App {
                 .sandbox_adjust_speed(SandboxSpeedTarget::SelfWorm, 1);
         }
         if self.snap.key_pressed(VK_3) {
-            self.game.sandbox_adjust_speed(SandboxSpeedTarget::Others, -1);
+            self.game
+                .sandbox_adjust_speed(SandboxSpeedTarget::Others, -1);
         }
         if self.snap.key_pressed(VK_4) {
-            self.game.sandbox_adjust_speed(SandboxSpeedTarget::Others, 1);
+            self.game
+                .sandbox_adjust_speed(SandboxSpeedTarget::Others, 1);
         }
         if self.snap.key_pressed(VK_5) {
             self.game.sandbox_adjust_speed(SandboxSpeedTarget::All, -1);
@@ -409,7 +413,8 @@ impl App {
             pct(sb.speed_others),
         );
         let x = config::PLAYFIELD_X + 6.0;
-        self.font.draw_text_dyn(&line1, x, top + 2.0, 0.5, ui::YELLOW);
+        self.font
+            .draw_text_dyn(&line1, x, top + 2.0, 0.5, ui::YELLOW);
         self.font.draw_text_dyn(line2, x, top + 18.0, 0.42, WHITE);
         self.font.draw_text_dyn(&line3, x, top + 32.0, 0.4, WHITE);
     }
@@ -424,8 +429,8 @@ impl App {
 
         let assets = Assets::load().context("loading asset manifest")?;
         let font = Font::load(assets.manifest()).context("loading bitmap font")?;
-        let data = DatBundle::load(&config::assets_root().join("dat"))
-            .context("loading DAT files")?;
+        let data =
+            DatBundle::load(&config::assets_root().join("dat")).context("loading DAT files")?;
         let sizes = LabelSizes::from_dat(&data);
 
         let requested = config_path.unwrap_or_else(settings::user_config_path);
@@ -669,7 +674,12 @@ impl App {
             for vk in 0..256u16 {
                 // Skip Esc and F1..F12: they are UI keys, not player keys.
                 if self.snap.pressed[vk as usize] && vk != 27 && !(112..=123).contains(&vk) {
-                    session.record(1, "Keyboard", crate::keyboard::DeviceKind::Keyboard, vk as u8);
+                    session.record(
+                        1,
+                        "Keyboard",
+                        crate::keyboard::DeviceKind::Keyboard,
+                        vk as u8,
+                    );
                 }
             }
         }
@@ -933,6 +943,24 @@ impl App {
                 other => other,
             };
             self.modal_anim.update(hovered, get_frame_time());
+            if let ui::Modal::Difficulty { player, .. } = modal {
+                // Typing a digit picks that level directly.
+                let level = (49u8..=53u8)
+                    .find(|&vk| self.snap.key_pressed(vk))
+                    .map(|vk| vk - 48)
+                    .or_else(|| {
+                        (97u8..=101u8)
+                            .find(|&vk| self.snap.key_pressed(vk))
+                            .map(|vk| vk - 96)
+                    });
+                if let Some(level) = level {
+                    ui::ModalChoice::Difficulty(player, level).apply(&mut self.settings);
+                    self.save_settings();
+                    self.sound("menuclick.mp3");
+                    self.modal = None;
+                    return;
+                }
+            }
             let team_target = match modal {
                 ui::Modal::Team { player, .. } => Some(Some(player)),
                 ui::Modal::TeamAll { .. } => Some(None),
@@ -1010,9 +1038,11 @@ impl App {
                         None
                     };
                     self.modal = match (next, modal) {
-                        (Some(next), ui::Modal::Rebind { anchor, .. }) => {
-                            Some(ui::Modal::Rebind { player, slot: next, anchor })
-                        }
+                        (Some(next), ui::Modal::Rebind { anchor, .. }) => Some(ui::Modal::Rebind {
+                            player,
+                            slot: next,
+                            anchor,
+                        }),
                         _ => {
                             self.quick_bind = false;
                             None
@@ -1060,6 +1090,31 @@ impl App {
         let Some(hit) = self.setup.click() else {
             return;
         };
+        // A computer opponent has no keys: its left and right cell cycle the
+        // personality and the difficulty.
+        if let SetupHit::LeftKey(i) | SetupHit::RightKey(i) | SetupHit::FireKey(i) = hit {
+            let player = &mut self.settings.players[i.min(MAX_PLAYERS - 1)];
+            if player.kind == PlayerKind::Cpu {
+                let style = player.cpu_style();
+                match hit {
+                    SetupHit::LeftKey(_) => {
+                        player.set_cpu_style(CpuStyle::new(
+                            style.personality.next(),
+                            style.difficulty,
+                        ));
+                    }
+                    SetupHit::RightKey(_) => {
+                        // The difficulty is a list: click a level, or press
+                        // 1..5 while it is open.
+                        self.modal = Some(ui::Modal::difficulty_at(i, self.mouse_x, self.mouse_y));
+                        self.modal_anim = ui::HoverState::new();
+                    }
+                    _ => {}
+                }
+                self.sound("menuclick.mp3");
+                return;
+            }
+        }
         if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
             // Clicking a player's Left key starts a quick bind: one press each
             // of left, fire and right, in one go. Right/Fire rebind one key.
@@ -1178,10 +1233,7 @@ impl App {
     /// out at its last position because the manager keeps progressing and
     /// rendering with `Disabled` set.
     fn update_fire(&mut self, dt: f32) {
-        let new_round = matches!(
-            self.game.phase,
-            Phase::GetReady | Phase::Countdown { .. }
-        );
+        let new_round = matches!(self.game.phase, Phase::GetReady | Phase::Countdown { .. });
         for (worm, pair) in self.game.worms.iter().zip(self.fire.iter_mut()) {
             let firing = worm.active && worm.alive && worm.infernal_active;
             let angles = worm.flame_angles;
@@ -1293,21 +1345,33 @@ impl App {
         let setup_rect = (350.0, 328.0, 56.0 * 1.1, 19.0 * 1.1);
         let setup_hovered = self.game.phase == Phase::RoundOver
             && hit_rect(
-                setup_rect.0, setup_rect.1, setup_rect.2, setup_rect.3,
-                self.mouse_x, self.mouse_y,
+                setup_rect.0,
+                setup_rect.1,
+                setup_rect.2,
+                setup_rect.3,
+                self.mouse_x,
+                self.mouse_y,
             );
         let result_hover = match self.game.phase {
             Phase::RoundOver | Phase::MatchOver => {
                 if setup_hovered {
                     Some(ResultButton::Setup)
                 } else if hit_rect(
-                    menu_rect.0, menu_rect.1, menu_rect.2, menu_rect.3,
-                    self.mouse_x, self.mouse_y,
+                    menu_rect.0,
+                    menu_rect.1,
+                    menu_rect.2,
+                    menu_rect.3,
+                    self.mouse_x,
+                    self.mouse_y,
                 ) {
                     Some(ResultButton::MainMenu)
                 } else if hit_rect(
-                    exit_rect.0, exit_rect.1, exit_rect.2, exit_rect.3,
-                    self.mouse_x, self.mouse_y,
+                    exit_rect.0,
+                    exit_rect.1,
+                    exit_rect.2,
+                    exit_rect.3,
+                    self.mouse_x,
+                    self.mouse_y,
                 ) {
                     Some(ResultButton::ExitProgram)
                 } else {
@@ -1382,10 +1446,12 @@ impl App {
                         player + 1
                     );
                     let w = self.font.measure_text_dyn(&line, 0.8);
-                    self.font.draw_text_dyn(&line, (640.0 - w) / 2.0, 206.0, 0.8, ui::YELLOW);
+                    self.font
+                        .draw_text_dyn(&line, (640.0 - w) / 2.0, 206.0, 0.8, ui::YELLOW);
                     let hint = "(the keys stay the same; Esc or a click cancels)";
                     let w = self.font.measure_text_dyn(hint, 0.6);
-                    self.font.draw_text_dyn(hint, (640.0 - w) / 2.0, 232.0, 0.6, WHITE);
+                    self.font
+                        .draw_text_dyn(hint, (640.0 - w) / 2.0, 232.0, 0.6, WHITE);
                 }
                 if self.modal.is_none() {
                     // Port-only hint for the auto-join shortcut.
@@ -1452,12 +1518,16 @@ impl App {
             );
             let len = mana_len(worm.mana);
             let icon = self.game.job_rolled[i].then_some(worm.job);
-            let icon_color = if self.game.job_rolled[i] { bright } else { WHITE };
+            let icon_color = if self.game.job_rolled[i] {
+                bright
+            } else {
+                WHITE
+            };
             match i {
                 0..=3 => {
                     let y = 64.0 + BAR_SPACING * i as f32;
                     if let Some(job) = icon {
-                        crate::job_icons::draw_job_icon(job, 0.0, y + 85.0, icon_color);
+                        crate::job_icons::draw_job_icon(job, 0.0, y - 17.0, icon_color);
                     }
                     crate::ui::draw_frame(5.0, y, 7.0, 83.0, 1.0, WHITE);
                     draw_rectangle(6.0, y + 1.0, 3.0, len, bright);
@@ -1466,7 +1536,8 @@ impl App {
                 4..=7 => {
                     let y = 64.0 + BAR_SPACING * (i - 4) as f32;
                     if let Some(job) = icon {
-                        crate::job_icons::draw_job_icon(job, 624.0, y + 85.0, icon_color);
+                        // above the bar, so the last one never meets the bottom row's icon
+                        crate::job_icons::draw_job_icon(job, 624.0, y - 17.0, icon_color);
                     }
                     crate::ui::draw_frame(629.0, y, 7.0, 83.0, 1.0, WHITE);
                     draw_rectangle(630.0, y + 1.0, 3.0, len, bright);
@@ -1479,7 +1550,12 @@ impl App {
                         144.0 + BAR_SPACING * (i - 8) as f32
                     };
                     if let Some(job) = icon {
-                        crate::job_icons::draw_job_icon(job, x + 85.0, 464.0, icon_color);
+                        crate::job_icons::draw_job_icon(
+                            job,
+                            (x + 85.0).min(640.0 - crate::job_icons::ICON_SIZE),
+                            464.0,
+                            icon_color,
+                        );
                     }
                     crate::ui::draw_frame(x, 469.0, 83.0, 7.0, 1.0, WHITE);
                     draw_rectangle(x + 1.0, 470.0, len, 3.0, bright);
@@ -1529,7 +1605,14 @@ impl App {
         // Bonus fireball: 16x16, re-rolled to a random angle every frame.
         for f in &self.game.entities.fireballs {
             let size = f.size() as f32;
-            draw(f.material(), f.x, f.y, size, size, f.rotation.to_radians() as f32);
+            draw(
+                f.material(),
+                f.x,
+                f.y,
+                size,
+                size,
+                f.rotation.to_radians() as f32,
+            );
         }
         // Shooter shots: 10x10, never rotated (`TForm1.nastavSprity`).
         for b in &self.game.entities.bullets {
@@ -1606,14 +1689,7 @@ impl App {
         // Death sprite starts at 16x16 and shrinks over its one-second life.
         for r in &self.game.entities.rips {
             if r.visible {
-                draw(
-                    r.material(),
-                    r.x,
-                    r.y,
-                    r.width as f32,
-                    r.height as f32,
-                    0.0,
-                );
+                draw(r.material(), r.x, r.y, r.width as f32, r.height as f32, 0.0);
             }
         }
         // Infernal (job 17): two GLScene `TGLFireFXManager` effects per worm,
@@ -1739,11 +1815,39 @@ impl App {
         };
         let mut out = Vec::new();
         if self.abort_confirm && self.screen == Screen::Match {
-            out.push(mk(PortButton::PauseResume, "back", 320.0, 267.0, 1.0, white));
-            out.push(mk(PortButton::PauseSetup, "set_up", 320.0, 297.0, 1.0, white));
-            out.push(mk(PortButton::PauseAbort, "main_menu", 320.0, 327.0, 1.0, white));
+            out.push(mk(
+                PortButton::PauseResume,
+                "back",
+                320.0,
+                267.0,
+                1.0,
+                white,
+            ));
+            out.push(mk(
+                PortButton::PauseSetup,
+                "set_up",
+                320.0,
+                297.0,
+                1.0,
+                white,
+            ));
+            out.push(mk(
+                PortButton::PauseAbort,
+                "main_menu",
+                320.0,
+                327.0,
+                1.0,
+                white,
+            ));
         } else if self.screen == Screen::Setup && self.modal.is_none() {
-            out.push(mk(PortButton::SetupJoin, "Auto Setup All", 548.0, 17.0, 1.0, white));
+            out.push(mk(
+                PortButton::SetupJoin,
+                "Auto Setup All",
+                548.0,
+                17.0,
+                1.0,
+                white,
+            ));
         } else if self.screen == Screen::Join {
             let Some(session) = &self.join else {
                 return out;
@@ -1752,14 +1856,53 @@ impl App {
             for slot in 0..MAX_PLAYERS {
                 let cy = JOIN_ROW_Y + JOIN_ROW_H * slot as f32 + 9.0;
                 if session.row_at(slot).is_none() {
-                    let text = if session.is_skipped(slot) { "use" } else { "skip" };
-                    out.push(mk(PortButton::JoinSkip(slot), text, JOIN_UP_X + 10.0, cy, 1.0, white));
+                    let text = if session.is_skipped(slot) {
+                        "use"
+                    } else {
+                        "skip"
+                    };
+                    out.push(mk(
+                        PortButton::JoinSkip(slot),
+                        text,
+                        JOIN_UP_X + 10.0,
+                        cy,
+                        1.0,
+                        white,
+                    ));
                     continue;
                 }
-                out.push(mk(PortButton::JoinUp(slot), "▲", JOIN_UP_X + 10.0, cy, 1.0, white));
-                out.push(mk(PortButton::JoinDown(slot), "▼", JOIN_DOWN_X + 10.0, cy, 1.0, white));
-                out.push(mk(PortButton::JoinFlip(slot), "‹›", JOIN_FLIP_X + 10.0, cy, 1.0, white));
-                out.push(mk(PortButton::JoinRemove(slot), "×", JOIN_REMOVE_X + 10.0, cy, 1.0, white));
+                out.push(mk(
+                    PortButton::JoinUp(slot),
+                    "▲",
+                    JOIN_UP_X + 10.0,
+                    cy,
+                    1.0,
+                    white,
+                ));
+                out.push(mk(
+                    PortButton::JoinDown(slot),
+                    "▼",
+                    JOIN_DOWN_X + 10.0,
+                    cy,
+                    1.0,
+                    white,
+                ));
+                out.push(mk(
+                    PortButton::JoinFlip(slot),
+                    "‹›",
+                    JOIN_FLIP_X + 10.0,
+                    cy,
+                    1.0,
+                    white,
+                ));
+                out.push(mk(
+                    PortButton::JoinRemove(slot),
+                    "×",
+                    JOIN_REMOVE_X + 10.0,
+                    cy,
+                    1.0,
+                    white,
+                ));
             }
             let ready = session.ready_count();
             let apply = format!("Apply ({ready})");
@@ -1796,7 +1939,11 @@ impl App {
             // Words hover like the original's items (growth only). The small
             // symbols are too tiny for 5 % to show, so they also turn yellow.
             let icon = matches!(b.text.as_str(), "▲" | "▼" | "‹›" | "×");
-            let color = if icon && self.port_hover == Some(b.id) { ui::YELLOW } else { b.color };
+            let color = if icon && self.port_hover == Some(b.id) {
+                ui::YELLOW
+            } else {
+                b.color
+            };
             if matches!(b.text.as_str(), "▲" | "▼") {
                 // The font has no arrows: a plain triangle in the label colour.
                 let (cx, cy) = (b.cx, b.cy);
@@ -1814,11 +1961,24 @@ impl App {
                 );
             } else if b.named {
                 ui::label_scaled_from_centre(
-                    &self.font, &self.sizes, &b.text, x, y, b.scale, b.scale * grow, color,
+                    &self.font,
+                    &self.sizes,
+                    &b.text,
+                    x,
+                    y,
+                    b.scale,
+                    b.scale * grow,
+                    color,
                 );
             } else {
                 ui::text_scaled_from_centre(
-                    &self.font, &b.text, x, y, b.scale, b.scale * grow, color,
+                    &self.font,
+                    &b.text,
+                    x,
+                    y,
+                    b.scale,
+                    b.scale * grow,
+                    color,
                 );
             }
         }
@@ -1839,17 +1999,18 @@ impl App {
             config::FRAME_WIDTH as f32,
             config::FRAME_HEIGHT as f32,
         );
-        draw_rectangle(frame.x, frame.y, frame.w, frame.h, Color::new(0.0, 0.0, 0.0, 0.65));
+        draw_rectangle(
+            frame.x,
+            frame.y,
+            frame.w,
+            frame.h,
+            Color::new(0.0, 0.0, 0.0, 0.65),
+        );
         let line1 = "PAUSED";
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
-        self.font.draw_text_dyn(
-            line1,
-            (frame.w - w1) * 0.5,
-            222.0,
-            scale,
-            ui::YELLOW,
-        );
+        self.font
+            .draw_text_dyn(line1, (frame.w - w1) * 0.5, 222.0, scale, ui::YELLOW);
         self.draw_port_buttons();
     }
 
@@ -1988,7 +2149,12 @@ impl App {
             let x = origin.0 + pitch * col as f32;
             let y = origin.1 + (size + 2.0) * row as f32;
             let c = self.game.worms[player].color;
-            let color = Color::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
+            let color = Color::new(
+                c[0] as f32 / 255.0,
+                c[1] as f32 / 255.0,
+                c[2] as f32 / 255.0,
+                1.0,
+            );
             draw_rectangle(x, y, size, size, color);
             if size >= 5.0 {
                 crate::ui::draw_frame(x, y, size, size, 1.0, WHITE);
@@ -2143,7 +2309,19 @@ impl App {
                         0.8,
                     );
                     // Members' colours to the right of the score digits.
-                    let rows = if self.game.settings.players.iter().filter(|p| p.kind.is_active() && p.team == team).count() > 6 { 2 } else { 1 };
+                    let rows = if self
+                        .game
+                        .settings
+                        .players
+                        .iter()
+                        .filter(|p| p.kind.is_active() && p.team == team)
+                        .count()
+                        > 6
+                    {
+                        2
+                    } else {
+                        1
+                    };
                     self.draw_team_swatches(team, (base + 216.0, 36.0), 48.0, rows);
                 }
             } else {
@@ -2185,17 +2363,22 @@ impl App {
         let game = &self.game;
         if let Some(result) = &game.last_result {
             if result.draw {
-                ui::label(&self.font, &self.sizes, "draw_game", 265.0, 120.0, 1.2, WHITE);
+                ui::label(
+                    &self.font,
+                    &self.sizes,
+                    "draw_game",
+                    265.0,
+                    120.0,
+                    1.2,
+                    WHITE,
+                );
             } else if let Some(winner) = result.winner {
                 let color = game.worms[winner].color_t;
                 let rgb = crate::sim::grid::tcolor_rgb(color);
                 ui::label(
                     &self.font,
                     &self.sizes,
-                    &format!(
-                        "c{:02x}{:02x}{:02x}",
-                        rgb[0], rgb[1], rgb[2]
-                    ),
+                    &format!("c{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
                     225.0,
                     117.0,
                     1.4,
@@ -2319,7 +2502,10 @@ impl App {
 
     fn save_settings(&self) {
         if let Err(err) = self.settings.save(&self.config_path) {
-            eprintln!("could not save settings to {}: {err:#}", self.config_path.display());
+            eprintln!(
+                "could not save settings to {}: {err:#}",
+                self.config_path.display()
+            );
         }
     }
 
@@ -2592,5 +2778,11 @@ pub fn clear_frame() {
 pub fn draw_border(rect: Rect, color: Color) {
     draw_rectangle(rect.x, rect.y, rect.w, rect.h, color);
     crate::ui::draw_frame(rect.x, rect.y, rect.w, rect.h, 1.0, color);
-    let _ = (Vec2::ZERO, Job::None, GAME_COUNT_OPTIONS, SPEED_OPTIONS, PathBuf::new());
+    let _ = (
+        Vec2::ZERO,
+        Job::None,
+        GAME_COUNT_OPTIONS,
+        SPEED_OPTIONS,
+        PathBuf::new(),
+    );
 }

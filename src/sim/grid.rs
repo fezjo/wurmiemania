@@ -62,9 +62,7 @@ impl Grid {
 
     #[inline]
     pub fn get(&self, x: i32, y: i32) -> u8 {
-        Self::index(x, y)
-            .map(|i| self.cells[i])
-            .unwrap_or(EMPTY)
+        Self::index(x, y).map(|i| self.cells[i]).unwrap_or(EMPTY)
     }
 
     #[inline]

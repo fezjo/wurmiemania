@@ -24,10 +24,7 @@ const PREVIEWS: &[(Job, &[u8])] = &[
         Job::Traveller,
         include_bytes!("../assets/previews/walker.png"),
     ),
-    (
-        Job::Killer,
-        include_bytes!("../assets/previews/killer.png"),
-    ),
+    (Job::Killer, include_bytes!("../assets/previews/killer.png")),
     (
         Job::LaserShooter,
         include_bytes!("../assets/previews/laser.png"),

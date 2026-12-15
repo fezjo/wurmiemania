@@ -49,12 +49,20 @@ pub const WINDOW_TITLE: &str = "WurmieMania";
 /// Directory of the running executable, if it can be determined.
 #[cfg(not(target_arch = "wasm32"))]
 fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 /// First candidate that contains `manifest.ron`, else the dev-checkout path.
 #[cfg(any(test, not(target_arch = "wasm32")))]
-fn pick_assets_root(env: Option<PathBuf>, exe: Option<PathBuf>, cwd: PathBuf, dev: PathBuf) -> PathBuf {
+fn pick_assets_root(
+    env: Option<PathBuf>,
+    exe: Option<PathBuf>,
+    cwd: PathBuf,
+    dev: PathBuf,
+) -> PathBuf {
     if let Some(value) = env {
         return value;
     }
@@ -107,13 +115,30 @@ mod root_tests {
         }
         std::fs::create_dir_all(&cwd).ok();
         let dev = PathBuf::from("dev");
-        assert_eq!(pick_assets_root(Some("E".into()), Some(exe.clone()), cwd.clone(), dev.clone()), PathBuf::from("E"));
+        assert_eq!(
+            pick_assets_root(
+                Some("E".into()),
+                Some(exe.clone()),
+                cwd.clone(),
+                dev.clone()
+            ),
+            PathBuf::from("E")
+        );
         // nothing prepared anywhere -> dev
-        assert_eq!(pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev.clone()), dev);
+        assert_eq!(
+            pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev.clone()),
+            dev
+        );
         std::fs::write(cwd.join("manifest.ron"), "").unwrap();
-        assert_eq!(pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev.clone()), cwd);
+        assert_eq!(
+            pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev.clone()),
+            cwd
+        );
         std::fs::write(exe.join("assets").join("manifest.ron"), "").unwrap();
-        assert_eq!(pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev), exe.join("assets"));
+        assert_eq!(
+            pick_assets_root(None, Some(exe.clone()), cwd.clone(), dev),
+            exe.join("assets")
+        );
         std::fs::remove_dir_all(&t).ok();
     }
 }

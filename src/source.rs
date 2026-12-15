@@ -107,7 +107,10 @@ mod web {
     }
 
     fn not_found(path: &Path) -> io::Error {
-        io::Error::new(io::ErrorKind::NotFound, format!("{}: not found", path.display()))
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{}: not found", path.display()),
+        )
     }
 
     pub fn read(path: &Path) -> io::Result<Vec<u8>> {
@@ -140,7 +143,10 @@ mod web {
 
     pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if asset_key(path).is_some() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "assets are read-only"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "assets are read-only",
+            ));
         }
         let k = key(path);
         unsafe { wm_storage_set(k.as_ptr(), k.len(), bytes.as_ptr(), bytes.len()) };

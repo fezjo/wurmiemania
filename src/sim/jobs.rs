@@ -457,7 +457,11 @@ fn apply_infernal(game: &mut Game, worm_index: usize, global_dt: f64, events: &m
         let [a, b] = w.flame_angles;
         // When the flames follow the heading, they also turn by however much
         // the worm turned since the last update, on top of the orbit.
-        let turned = if follow { w.heading - w.flame_heading } else { 0.0 };
+        let turned = if follow {
+            w.heading - w.flame_heading
+        } else {
+            0.0
+        };
         w.flame_heading = w.heading;
         w.flame_angles = [
             wrap360(a + turned + INFERNAL_DEG_PER_S * global_dt),

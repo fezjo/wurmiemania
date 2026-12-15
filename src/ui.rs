@@ -7,8 +7,7 @@
 use std::collections::HashMap;
 
 use macroquad::prelude::{
-    draw_rectangle, draw_texture_ex, Color, DrawTextureParams, Rect, Vec2,
-    WHITE,
+    draw_rectangle, draw_texture_ex, Color, DrawTextureParams, Rect, Vec2, WHITE,
 };
 
 use crate::assets::Assets;
@@ -18,7 +17,8 @@ use crate::keyboard::{color_for_index, gamepad_control_name, DeviceKind, Keyboar
 use crate::marquee::Marquee;
 use crate::previews::PreviewAssets;
 use crate::sim::settings::{
-    Job, PlayerKind, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, MAX_TEAMS, SPEED_OPTIONS,
+    CpuStyle, Job, Personality, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS,
+    MAX_TEAMS, SPEED_OPTIONS,
 };
 
 pub const MENU_COLOR: Color = Color::new(0.95, 0.95, 0.95, 1.0);
@@ -180,10 +180,7 @@ pub fn label(
             y + ink_y as f32 * scale,
             color,
             DrawTextureParams {
-                dest_size: Some(Vec2::new(
-                    ink_w as f32 * scale,
-                    ink_h as f32 * scale,
-                )),
+                dest_size: Some(Vec2::new(ink_w as f32 * scale, ink_h as f32 * scale)),
                 source: Some(Rect::new(
                     ink_x as f32,
                     ink_y as f32,
@@ -243,7 +240,12 @@ pub fn label(
     let tint = if name.chars().all(|c| c.is_ascii_digit()) {
         color
     } else {
-        Color::new(color.r * CYAN.r, color.g * CYAN.g, color.b * CYAN.b, color.a)
+        Color::new(
+            color.r * CYAN.r,
+            color.g * CYAN.g,
+            color.b * CYAN.b,
+            color.a,
+        )
     };
     if font.draw_dynamic(&upper, x, y, scale, tint).is_some() {
         return true;
@@ -354,7 +356,9 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
         }
     }
     let intro_h = intro_lines.len() as f32 * INTRO_LINE_H + 6.0;
-    let h = 22.0 + intro_h + rows as f32 * 16.0
+    let h = 22.0
+        + intro_h
+        + rows as f32 * 16.0
         + if warnings.is_empty() {
             0.0
         } else {
@@ -375,7 +379,13 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
 
     for (i, line) in intro_lines.iter().enumerate() {
-        font.draw_text_dyn(line, x + 6.0, y + 9.0 + i as f32 * INTRO_LINE_H, 0.55, MENU_COLOR);
+        font.draw_text_dyn(
+            line,
+            x + 6.0,
+            y + 9.0 + i as f32 * INTRO_LINE_H,
+            0.55,
+            MENU_COLOR,
+        );
     }
     let y = y + intro_h;
 
@@ -437,13 +447,7 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     }
     let warning_y = y + 5.0 + rows as f32 * 16.0;
     for (index, line) in warnings.iter().enumerate() {
-        font.draw_text_dyn(
-            line,
-            x + 6.0,
-            warning_y + index as f32 * 12.0,
-            0.55,
-            YELLOW,
-        );
+        font.draw_text_dyn(line, x + 6.0, warning_y + index as f32 * 12.0, 0.55, YELLOW);
     }
     if any_merged && !devices.is_empty() {
         font.draw_text_dyn(
@@ -459,18 +463,8 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
 /// Port-only ability preview pane. The image is letterboxed inside the frame
 /// and the job name is drawn beneath it. Jobs without a mirrored web-site
 /// screenshot use a neutral "NO PREVIEW" panel.
-fn draw_job_preview(
-    font: &Font,
-    sizes: &LabelSizes,
-    previews: &PreviewAssets,
-    job: Job,
-) {
-    let (x, y, w, h) = (
-        JOB_PREVIEW_X,
-        JOB_PREVIEW_Y,
-        JOB_PREVIEW_W,
-        JOB_PREVIEW_H,
-    );
+fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, job: Job) {
+    let (x, y, w, h) = (JOB_PREVIEW_X, JOB_PREVIEW_Y, JOB_PREVIEW_W, JOB_PREVIEW_H);
     draw_rectangle(x, y, w, h, MODAL_BG);
     let (fx, fy, fw, fh) = modal_frame_rect((x, y, w, h));
     draw_rectangle(fx, fy, fw, 1.0, MODAL_BORDER);
@@ -572,7 +566,9 @@ impl<K: Eq + std::hash::Hash + Copy> HoverState<K> {
             }
         }
         if let Some(key) = hovered {
-            self.scales.entry(key).or_insert_with(|| (1.0 * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX));
+            self.scales
+                .entry(key)
+                .or_insert_with(|| (1.0 * (1.0 + HOVER_RATE * dt)).min(HOVER_MAX));
         }
         // Drop fully shrunk non-hovered entries; keep the current one.
         self.scales
@@ -600,7 +596,10 @@ pub fn label_size(font: &Font, sizes: &LabelSizes, name: &str) -> (f32, f32) {
 
 /// Size of free text drawn with the dynamic label font (no shipped label).
 pub fn dynamic_text_size(font: &Font, text: &str) -> (f32, f32) {
-    (font.measure_dynamic(text, 1.0).unwrap_or(8.0).max(8.0), 16.0)
+    (
+        font.measure_dynamic(text, 1.0).unwrap_or(8.0).max(8.0),
+        16.0,
+    )
 }
 
 /// [`label_scaled_from_centre`] for text that has no shipped label: the same
@@ -617,7 +616,13 @@ pub fn text_scaled_from_centre(
     let (w, h) = dynamic_text_size(font, text);
     let cx = x + w * base_scale * 0.5;
     let cy = y + h * base_scale * 0.5;
-    font.draw_dynamic(text, cx - w * scale * 0.5, cy - h * scale * 0.5, scale, color);
+    font.draw_dynamic(
+        text,
+        cx - w * scale * 0.5,
+        cy - h * scale * 0.5,
+        scale,
+        color,
+    );
 }
 
 /// Draw a label that is scaled around its **centre**, not its top-left corner.
@@ -757,16 +762,7 @@ impl MainMenu {
         ];
         for (action, name, x, y, base) in items {
             let scale = base * self.anim.get(action);
-            label_scaled_from_centre(
-                font,
-                sizes,
-                name,
-                x,
-                y,
-                base,
-                scale,
-                MENU_COLOR,
-            );
+            label_scaled_from_centre(font, sizes, name, x, y, base, scale, MENU_COLOR);
         }
 
         // Credit labels.
@@ -990,7 +986,13 @@ impl SetupScreen {
             (SetupHit::Music, 314.0, 455.0, 140.0, 16.0),
             // Right of `Background Effect`, above `Music`, left of the stereo
             // glyphs; 18 px covers the 17-px rendered label ink.
-            (SetupHit::Volume, VOLUME_LABEL_X, VOLUME_Y, VOLUME_ROW_W, 18.0),
+            (
+                SetupHit::Volume,
+                VOLUME_LABEL_X,
+                VOLUME_Y,
+                VOLUME_ROW_W,
+                18.0,
+            ),
             (SetupHit::PerKeyboard, DEVICES_X, DEVICES_Y, 128.0, 18.0),
         ];
         for (id, x, y, w, h) in bottom {
@@ -1035,16 +1037,7 @@ impl SetupScreen {
             _ => 1.1,
         };
         let s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
-            label_scaled_from_centre(
-                font,
-                sizes,
-                name,
-                x,
-                y,
-                1.1,
-                item_scale(id),
-                MENU_COLOR,
-            );
+            label_scaled_from_centre(font, sizes, name, x, y, 1.1, item_scale(id), MENU_COLOR);
         };
         // Fourteen player rows must fit above the bottom section at y=302.
         // Use a slightly smaller base scale than the headers.
@@ -1064,9 +1057,15 @@ impl SetupScreen {
         // Hidden where the platform cannot separate keyboards.
         if KeyboardManager::per_device_supported() {
             // Port-only label: same 1.1x scale and font as the neighbouring labels.
-            label(font, sizes, "devices", DEVICES_X, DEVICES_Y, 1.1, MENU_COLOR);
+            label(
+                font, sizes, "devices", DEVICES_X, DEVICES_Y, 1.1, MENU_COLOR,
+            );
             row_c(
-                if settings.per_keyboard { "multi" } else { "single" },
+                if settings.per_keyboard {
+                    "multi"
+                } else {
+                    "single"
+                },
                 DEVICES_X + 93.0,
                 DEVICES_Y,
                 Some(SetupHit::PerKeyboard),
@@ -1147,25 +1146,42 @@ impl SetupScreen {
                     draw_rectangle(247.0, y + 3.0, 6.0, 6.0, color);
                 }
             }
-            // Controls.
-            row_s(
-                &control_name(p.key_left),
-                256.0,
-                y,
-                Some(SetupHit::LeftKey(i)),
-            );
-            row_s(
-                &control_name(p.key_right),
-                329.0,
-                y,
-                Some(SetupHit::RightKey(i)),
-            );
-            row_s(
-                &control_name(p.key_fire),
-                402.0,
-                y,
-                Some(SetupHit::FireKey(i)),
-            );
+            // Controls. A computer opponent has no keys: the cells show its
+            // personality and difficulty and clicking one cycles it.
+            if p.kind == PlayerKind::Cpu {
+                let style = p.cpu_style();
+                row_s(
+                    style.personality.short_label(),
+                    256.0,
+                    y,
+                    Some(SetupHit::LeftKey(i)),
+                );
+                row_s(
+                    style.difficulty_label(),
+                    329.0,
+                    y,
+                    Some(SetupHit::RightKey(i)),
+                );
+            } else {
+                row_s(
+                    &control_name(p.key_left),
+                    256.0,
+                    y,
+                    Some(SetupHit::LeftKey(i)),
+                );
+                row_s(
+                    &control_name(p.key_right),
+                    329.0,
+                    y,
+                    Some(SetupHit::RightKey(i)),
+                );
+                row_s(
+                    &control_name(p.key_fire),
+                    402.0,
+                    y,
+                    Some(SetupHit::FireKey(i)),
+                );
+            }
             // Job.
             row_s(p.job().label(), 476.0, y, Some(SetupHit::Job(i)));
         }
@@ -1351,6 +1367,12 @@ pub enum Modal {
     TeamAll {
         anchor: (f32, f32),
     },
+    /// Port extension: the difficulty cell of a `cpu` row opens this list;
+    /// the digits `1`..`5` pick a level while it is open.
+    Difficulty {
+        player: usize,
+        anchor: (f32, f32),
+    },
 }
 
 /// Result of clicking inside an active modal. `Cancel` is returned for clicks
@@ -1364,7 +1386,27 @@ pub enum ModalChoice {
     Speed(SpeedTarget, u8),
     Team(usize, u8),
     TeamAll(u8),
+    /// A `cpu` player's difficulty (1..=5).
+    Difficulty(usize, u8),
     Cancel,
+}
+
+/// Change a slot's type. The key cells of a computer opponent hold its
+/// personality and difficulty: entering that type restores the style the slot
+/// last had (balanced, normal at first) and leaving it brings the slot's
+/// default keys back.
+fn set_kind(player: &mut PlayerSetup, slot: usize, kind: PlayerKind) {
+    if player.kind == kind {
+        return;
+    }
+    if kind == PlayerKind::Cpu {
+        player.set_cpu_style(player.cpu_memory);
+    } else if player.kind == PlayerKind::Cpu {
+        let keys = Settings::default().players[slot];
+        player.key_left = keys.key_left;
+        player.key_right = keys.key_right;
+    }
+    player.kind = kind;
 }
 
 impl ModalChoice {
@@ -1382,12 +1424,13 @@ impl ModalChoice {
             Self::PlayerKind(target, kind) => {
                 match target {
                     ModalTarget::All => {
-                        for player in &mut settings.players {
-                            player.kind = kind;
+                        for (index, player) in settings.players.iter_mut().enumerate() {
+                            set_kind(player, index, kind);
                         }
                     }
                     ModalTarget::Player(index) => {
-                        settings.players[index.min(MAX_PLAYERS - 1)].kind = kind;
+                        let index = index.min(MAX_PLAYERS - 1);
+                        set_kind(&mut settings.players[index], index, kind);
                     }
                 }
                 true
@@ -1426,6 +1469,17 @@ impl ModalChoice {
                 settings.players[player.min(MAX_PLAYERS - 1)].team = team;
                 true
             }
+            Self::Difficulty(player, level)
+                if (CpuStyle::MIN_DIFFICULTY..=CpuStyle::MAX_DIFFICULTY).contains(&level) =>
+            {
+                let p = &mut settings.players[player.min(MAX_PLAYERS - 1)];
+                if p.kind != PlayerKind::Cpu {
+                    return false;
+                }
+                let style = p.cpu_style();
+                p.set_cpu_style(CpuStyle::new(style.personality, level));
+                true
+            }
             Self::TeamAll(team) if (1..=MAX_TEAMS as u8).contains(&team) => {
                 for player in &mut settings.players {
                     if player.kind.is_active() {
@@ -1441,10 +1495,26 @@ impl ModalChoice {
 
 // Panel/choice geometry. All coordinates are 640x480, Y down.
 const PLAYER_TYPE_PANEL_X: f32 = 132.0;
-// `ProcessGamestate, Unit1.pas 4868-5109`: height 0x5e = 94, width 0x7a = 122. The panel is
-// wide enough for the 90-px `cpuiq10` label at x=148 plus the original margin.
+// `ProcessGamestate, Unit1.pas 4868-5109`: height 0x5e = 94, width 0x7a = 122. The port adds one
+// row (the computer opponent with its personality and difficulty), so the height is 94 + 16. The
+// panel is wide enough for the 90-px `cpuiq10` label at x=148 plus the original margin.
 const PLAYER_TYPE_PANEL_W: f32 = 122.0;
-const PLAYER_TYPE_PANEL_H: f32 = 94.0;
+const PLAYER_TYPE_PANEL_H: f32 = 110.0;
+/// Rows of the player-type popup, top to bottom (not the value order). The old test kinds
+/// (`cpu_easy` .. `cpu_master`) load as a `cpu` of the closest level.
+const PLAYER_TYPE_ROWS: [PlayerKind; 5] = [
+    PlayerKind::Human,
+    PlayerKind::Off,
+    PlayerKind::CpuIq0,
+    PlayerKind::CpuIq10,
+    PlayerKind::Cpu,
+];
+
+/// Top of the popup for a row. The taller port popup would run off the
+/// bottom of the screen for the last rows, so it slides up to fit.
+fn player_type_panel_y(target: ModalTarget) -> f32 {
+    (58.0 + PLAYER_TYPE_ROW * target.anchor_row()).min(480.0 - PLAYER_TYPE_PANEL_H - 4.0)
+}
 const PLAYER_TYPE_CHOICE_X: f32 = 148.0;
 /// First row is 16 px below the panel top (`ProcessGamestate, Unit1.pas 4868-5109`).
 const PLAYER_TYPE_CHOICE_Y: f32 = 16.0;
@@ -1476,8 +1546,7 @@ const START_PREVIEW_SIZE: f32 = 64.0;
 /// Port correction: the original capture places the diagram at y=298, but
 /// the user wants it level with the 341..469 selection panel. Center it
 /// vertically beside the panel.
-const START_PREVIEW_Y: f32 =
-    START_PANEL.1 + (START_PANEL.3 - START_PREVIEW_SIZE) * 0.5;
+const START_PREVIEW_Y: f32 = START_PANEL.1 + (START_PANEL.3 - START_PREVIEW_SIZE) * 0.5;
 const START_CHOICE_X: f32 = 222.0;
 const START_CHOICE_Y: [f32; 6] = [357.0, 373.0, 389.0, 405.0, 421.0, 438.0];
 const START_CHOICE_W: f32 = 244.0;
@@ -1495,6 +1564,10 @@ const GAMES_PANEL_H: f32 = 124.0;
 const SPEED_PANEL_W: f32 = 68.0;
 const SPEED_PANEL_H: f32 = 188.0;
 const TEAM_PANEL_W: f32 = 48.0;
+/// Difficulty list: a digit column and the level name, five 16 px rows.
+const DIFFICULTY_PANEL_W: f32 = 148.0;
+const DIFFICULTY_ROW_TOP: f32 = 8.0;
+const DIFFICULTY_PANEL_H: f32 = DIFFICULTY_ROW_TOP + 5.0 * PICKER_ROW + 8.0;
 /// The original 4-row panel was 92 px high, which clipped the 4th row (its
 /// top is 38 px below the panel top and the pitch is 16 px). The port sizes
 /// the panel to every team row so 1..=MAX_TEAMS all stay inside the frame.
@@ -1637,6 +1710,17 @@ impl Modal {
         }
     }
 
+    /// The difficulty list of a `cpu` row, centred on the clicked cell and
+    /// kept inside the 640x480 frame.
+    pub fn difficulty_at(player: usize, mouse_x: f32, mouse_y: f32) -> Self {
+        let x = (mouse_x - DIFFICULTY_PANEL_W * 0.5).clamp(4.0, 636.0 - DIFFICULTY_PANEL_W);
+        let y = (mouse_y - 30.0).clamp(4.0, 476.0 - DIFFICULTY_PANEL_H);
+        Self::Difficulty {
+            player: player.min(MAX_PLAYERS - 1),
+            anchor: (x, y),
+        }
+    }
+
     /// Build the modal opened by a setup-screen hit. Toggle/bool/flags have no
     /// modal and return `None`. Popups that the original places at the mouse
     /// use `mouse_x`/`mouse_y`.
@@ -1671,7 +1755,9 @@ impl Modal {
     /// Player index for the team picker and key rebinding.
     pub fn player(self) -> Option<usize> {
         match self {
-            Self::Rebind { player, .. } | Self::Team { player, .. } => Some(player),
+            Self::Rebind { player, .. }
+            | Self::Team { player, .. }
+            | Self::Difficulty { player, .. } => Some(player),
             _ => None,
         }
     }
@@ -1696,7 +1782,7 @@ impl Modal {
         match self {
             Self::PlayerType { target } => (
                 PLAYER_TYPE_PANEL_X,
-                58.0 + PLAYER_TYPE_ROW * target.anchor_row(),
+                player_type_panel_y(target),
                 PLAYER_TYPE_PANEL_W,
                 PLAYER_TYPE_PANEL_H,
             ),
@@ -1708,6 +1794,9 @@ impl Modal {
             Self::Team { anchor, .. } | Self::TeamAll { anchor } => {
                 (anchor.0, anchor.1, TEAM_PANEL_W, TEAM_PANEL_H)
             }
+            Self::Difficulty { anchor, .. } => {
+                (anchor.0, anchor.1, DIFFICULTY_PANEL_W, DIFFICULTY_PANEL_H)
+            }
         }
     }
 
@@ -1716,7 +1805,7 @@ impl Modal {
             Self::PlayerType { target } => target,
             _ => ModalTarget::All,
         };
-        let panel_y = 58.0 + PLAYER_TYPE_ROW * target.anchor_row();
+        let panel_y = player_type_panel_y(target);
         (
             PLAYER_TYPE_CHOICE_X,
             panel_y + PLAYER_TYPE_CHOICE_Y + PLAYER_TYPE_ROW * index as f32,
@@ -1753,6 +1842,15 @@ impl Modal {
         )
     }
 
+    fn difficulty_choice_rect(anchor: (f32, f32), index: usize) -> (f32, f32, f32, f32) {
+        (
+            anchor.0 + 8.0,
+            anchor.1 + DIFFICULTY_ROW_TOP + PICKER_ROW * index as f32,
+            DIFFICULTY_PANEL_W - 16.0,
+            PICKER_ROW,
+        )
+    }
+
     fn team_choice_rect(anchor: (f32, f32), index: usize) -> (f32, f32, f32, f32) {
         (
             // `prepare_deathmatchsetup_nested_12, Unit1.pas 3922-3924`: rows are `mouseX-8`, i.e. 16 px inside the
@@ -1770,13 +1868,8 @@ impl Modal {
         match *self {
             Self::PlayerType { target } => {
                 // `ProcessGamestate, Unit1.pas 4868-5109`: the visible row order is human, off,
-                // cpuiq0, cpuiq10. This is intentionally not the value order.
-                const KINDS: [PlayerKind; 4] = [
-                    PlayerKind::Human,
-                    PlayerKind::Off,
-                    PlayerKind::CpuIq0,
-                    PlayerKind::CpuIq10,
-                ];
+                // cpuiq0, cpuiq10, then the port-only cpusmart. This is intentionally not the value order.
+                const KINDS: [PlayerKind; PLAYER_TYPE_ROWS.len()] = PLAYER_TYPE_ROWS;
                 for (index, kind) in KINDS.iter().enumerate() {
                     if hit(self.player_type_choice_rect(index), mx, my) {
                         return Some(ModalChoice::PlayerKind(target, *kind));
@@ -1837,6 +1930,13 @@ impl Modal {
                     }
                 }
             }
+            Self::Difficulty { player, anchor } => {
+                for index in 0..5 {
+                    if hit(Self::difficulty_choice_rect(anchor, index), mx, my) {
+                        return Some(ModalChoice::Difficulty(player, index as u8 + 1));
+                    }
+                }
+            }
         }
         Some(ModalChoice::Cancel)
     }
@@ -1882,13 +1982,8 @@ impl Modal {
         match *self {
             Self::PlayerType { target } => {
                 // `ProcessGamestate, Unit1.pas 4868-5109`: the visible row order is human, off,
-                // cpuiq0, cpuiq10. This is intentionally not the value order.
-                const KINDS: [PlayerKind; 4] = [
-                    PlayerKind::Human,
-                    PlayerKind::Off,
-                    PlayerKind::CpuIq0,
-                    PlayerKind::CpuIq10,
-                ];
+                // cpuiq0, cpuiq10, then the port-only cpusmart. This is intentionally not the value order.
+                const KINDS: [PlayerKind; PLAYER_TYPE_ROWS.len()] = PLAYER_TYPE_ROWS;
                 for (index, kind) in KINDS.iter().enumerate() {
                     let (x, y, _, _) = self.player_type_choice_rect(index);
                     // The original does not recolour the current value.
@@ -1962,7 +2057,15 @@ impl Modal {
                         KeySlot::Right => "right",
                         KeySlot::Fire => "fire",
                     };
-                    label(font, sizes, name, px + 16.0, py + PICKER_ROW_TOP + 20.0, 1.0, WHITE);
+                    label(
+                        font,
+                        sizes,
+                        name,
+                        px + 16.0,
+                        py + PICKER_ROW_TOP + 20.0,
+                        1.0,
+                        WHITE,
+                    );
                 }
             }
             Self::StartPosition => {
@@ -2081,6 +2184,16 @@ impl Modal {
                     );
                 }
             }
+            Self::Difficulty { player, anchor } => {
+                for level in CpuStyle::MIN_DIFFICULTY..=CpuStyle::MAX_DIFFICULTY {
+                    let (x, y, _, _) = Self::difficulty_choice_rect(anchor, level as usize - 1);
+                    let scale = choice_scale(ModalChoice::Difficulty(player, level));
+                    let digit = level.to_string();
+                    label_scaled_from_centre(font, sizes, &digit, x, y, 1.0, scale, CYAN);
+                    let name = CpuStyle::new(Personality::Balanced, level).difficulty_label();
+                    label_scaled_from_centre(font, sizes, name, x + 30.0, y, 1.0, scale, CYAN);
+                }
+            }
         }
     }
 }
@@ -2121,7 +2234,13 @@ pub fn about(font: &Font, sizes: &LabelSizes) {
     let text = "fezjo has the right to be player 1 (green)";
     let scale = 0.8;
     let width = font.measure_text_dyn(text, scale);
-    font.draw_text_dyn(text, 320.0 - width / 2.0, 380.0, scale, Color::new(0.35, 0.9, 0.47, 1.0));
+    font.draw_text_dyn(
+        text,
+        320.0 - width / 2.0,
+        380.0,
+        scale,
+        Color::new(0.35, 0.9, 0.47, 1.0),
+    );
 }
 
 #[cfg(test)]
@@ -2192,19 +2311,11 @@ mod tests {
     #[test]
     fn player_type_modal_matches_original_geometry_and_row_order() {
         let modal = Modal::player_type(ModalTarget::Player(0));
-        assert_eq!(modal.panel_rect(), (132.0, 58.0, 122.0, 94.0));
+        assert_eq!(modal.panel_rect(), (132.0, 58.0, 122.0, 110.0));
 
         // Rows start 16 px below the panel and are ordered human, off,
-        // cpuiq0, cpuiq10 (`ProcessGamestate, Unit1.pas 4868-5109`).
-        for (row, kind) in [
-            PlayerKind::Human,
-            PlayerKind::Off,
-            PlayerKind::CpuIq0,
-            PlayerKind::CpuIq10,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        // cpuiq0, cpuiq10, then the port-only cpu (`ProcessGamestate, Unit1.pas 4868-5109`).
+        for (row, kind) in PLAYER_TYPE_ROWS.into_iter().enumerate() {
             let y = 58.0 + 16.0 + 16.0 * row as f32 + 8.0;
             assert_eq!(
                 modal.modal_hit(150.0, y),
@@ -2217,7 +2328,7 @@ mod tests {
     #[test]
     fn player_type_modal_for_all_uses_header_anchor() {
         let modal = Modal::player_type(ModalTarget::All);
-        assert_eq!(modal.panel_rect(), (132.0, 42.0, 122.0, 94.0));
+        assert_eq!(modal.panel_rect(), (132.0, 42.0, 122.0, 110.0));
         assert_eq!(
             modal.modal_hit(150.0, 66.0),
             Some(ModalChoice::PlayerKind(ModalTarget::All, PlayerKind::Human))
@@ -2523,6 +2634,46 @@ mod tests {
         assert!(ModalChoice::TeamAll(4).apply(&mut settings));
         assert_eq!(settings.players[0].team, 4);
         assert_eq!(settings.players[1].team, 4);
+    }
+
+    #[test]
+    fn the_difficulty_list_picks_a_level_and_the_slot_remembers_its_style() {
+        let mut settings = Settings::default();
+        let cpu = |level| ModalChoice::PlayerKind(ModalTarget::Player(2), level);
+        assert!(cpu(PlayerKind::Cpu).apply(&mut settings));
+        assert_eq!(settings.players[2].cpu_style().difficulty, 3, "default");
+
+        // The list: a click on each row picks that level.
+        let list = Modal::difficulty_at(2, 330.0, 140.0);
+        let (px, py, _, _) = list.panel_rect();
+        for level in 1..=5u8 {
+            let y = py + DIFFICULTY_ROW_TOP + PICKER_ROW * f32::from(level - 1) + 8.0;
+            assert_eq!(
+                list.modal_hit(px + 40.0, y),
+                Some(ModalChoice::Difficulty(2, level))
+            );
+        }
+        assert_eq!(list.modal_hit(px - 5.0, py), Some(ModalChoice::Cancel));
+        assert!(ModalChoice::Difficulty(2, 5).apply(&mut settings));
+        assert!(!ModalChoice::Difficulty(2, 6).apply(&mut settings));
+        assert_eq!(settings.players[2].cpu_style().difficulty, 5);
+
+        // A personality change keeps the level, and the other way round.
+        let style = settings.players[2].cpu_style();
+        settings.players[2].set_cpu_style(CpuStyle::new(style.personality.next(), 4));
+        assert_eq!(settings.players[2].cpu_style().difficulty, 4);
+
+        // cpu -> human -> cpu: the slot is back on the same style.
+        let before = settings.players[2].cpu_style();
+        assert!(cpu(PlayerKind::Human).apply(&mut settings));
+        assert_eq!(settings.players[2].kind, PlayerKind::Human);
+        assert!(cpu(PlayerKind::Cpu).apply(&mut settings));
+        assert_eq!(settings.players[2].cpu_style(), before);
+
+        // A slot that was never a cpu starts from balanced / normal, and
+        // another slot is not affected.
+        assert!(!ModalChoice::Difficulty(0, 2).apply(&mut settings), "human");
+        assert_eq!(settings.players[3].cpu_memory.difficulty, 3);
     }
 
     #[test]

@@ -175,7 +175,9 @@ pub fn assign_roles(keys: [u8; 3], trans: [[u32; 3]; 3]) -> (u8, u8, u8) {
     // `fire` is the index of the fire key, the other two are the ends.
     let fire = if widest <= COMPACT_SPAN {
         let sums = [d01 + d02, d01 + d12, d02 + d12];
-        (0..3).min_by(|&a, &b| sums[a].total_cmp(&sums[b])).unwrap_or(1)
+        (0..3)
+            .min_by(|&a, &b| sums[a].total_cmp(&sums[b]))
+            .unwrap_or(1)
     } else if d01 <= d02 && d01 <= d12 {
         2
     } else if d02 <= d12 {
@@ -526,7 +528,11 @@ impl Trace {
                     .into_iter()
                     .map(|mut group| {
                         group.sort_unstable();
-                        (group, assign_roles(group, self.transitions(group)), self.first_press(group))
+                        (
+                            group,
+                            assign_roles(group, self.transitions(group)),
+                            self.first_press(group),
+                        )
                     })
                     .collect()
             }
@@ -632,7 +638,10 @@ impl JoinSession {
         }
         let mut rows: Vec<JoinRow> = Vec::new();
         for old in &self.rows {
-            if let Some(at) = fresh.iter().position(|r| r.device == old.device && r.keys == old.keys) {
+            if let Some(at) = fresh
+                .iter()
+                .position(|r| r.device == old.device && r.keys == old.keys)
+            {
                 let mut row = fresh.remove(at);
                 row.flipped = old.flipped;
                 row.slot = old.slot;
@@ -918,7 +927,7 @@ mod tests {
         let mut fires: Vec<u8> = s.rows().iter().map(|r| r.controls().2).collect();
         fires.sort_unstable();
         assert_eq!(fires, vec![65, 68, 83]); // A, D, S
-        // The same keys pressed row by row are rows.
+                                             // The same keys pressed row by row are rows.
         let mut s = JoinSession::new();
         press(&mut s, 1, &[81, 87, 69], 4);
         pause(&mut s);

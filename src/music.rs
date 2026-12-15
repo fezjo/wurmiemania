@@ -214,7 +214,11 @@ mod backend {
 
     impl Backend {
         pub fn try_new() -> Result<Self> {
-            Ok(Self { volume: 0.45, level: 1.0, status: "ready (browser)".to_string() })
+            Ok(Self {
+                volume: 0.45,
+                level: 1.0,
+                status: "ready (browser)".to_string(),
+            })
         }
 
         pub fn play(&mut self, path: &Path) -> Result<()> {
@@ -388,7 +392,6 @@ mod backend {
                 sink.set_volume(self.volume * self.level);
             }
         }
-
 
         pub fn stop(&mut self) {
             self.pending = None;
@@ -654,10 +657,15 @@ mod tests {
         run(&mut seq, 5.5, true);
         seq.request(track("b.xm", 1.0, 2.0, 5.0));
         let cmds = run(&mut seq, 1.0, true);
-        assert!(!cmds.iter().any(|c| matches!(c, MusicCmd::Load(_) | MusicCmd::Stop)));
+        assert!(!cmds
+            .iter()
+            .any(|c| matches!(c, MusicCmd::Load(_) | MusicCmd::Stop)));
         let cmds = run(&mut seq, 1.5, true);
         let stop = cmds.iter().position(|c| *c == MusicCmd::Stop).unwrap();
-        let load = cmds.iter().position(|c| matches!(c, MusicCmd::Load(_))).unwrap();
+        let load = cmds
+            .iter()
+            .position(|c| matches!(c, MusicCmd::Load(_)))
+            .unwrap();
         assert!(stop < load);
     }
 

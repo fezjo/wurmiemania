@@ -743,10 +743,22 @@ impl Entities {
         self.lasers.push(Laser {
             owner,
             beams: [
-                LaserBeam { x: ox + LASER_SPAWN_DISTANCE, y: oy },
-                LaserBeam { x: ox - LASER_SPAWN_DISTANCE, y: oy },
-                LaserBeam { x: ox, y: oy + LASER_SPAWN_DISTANCE },
-                LaserBeam { x: ox, y: oy - LASER_SPAWN_DISTANCE },
+                LaserBeam {
+                    x: ox + LASER_SPAWN_DISTANCE,
+                    y: oy,
+                },
+                LaserBeam {
+                    x: ox - LASER_SPAWN_DISTANCE,
+                    y: oy,
+                },
+                LaserBeam {
+                    x: ox,
+                    y: oy + LASER_SPAWN_DISTANCE,
+                },
+                LaserBeam {
+                    x: ox,
+                    y: oy - LASER_SPAWN_DISTANCE,
+                },
             ],
             timer: 0.0,
             frame: 0,
@@ -1308,7 +1320,9 @@ fn update_rocket(
         rocket.shown = rocket.frame;
     }
 
-    let owner_team = team_mode.then(|| worms.get(rocket.owner).map(|w| w.team)).flatten();
+    let owner_team = team_mode
+        .then(|| worms.get(rocket.owner).map(|w| w.team))
+        .flatten();
     if let Some((tx, ty)) =
         nearest_rocket_target(worms, rocket.owner, owner_team, rocket.x, rocket.y)
     {
@@ -1761,11 +1775,7 @@ fn nearest_rocket_target(
 ) -> Option<(f64, f64)> {
     let mut best: Option<(f64, f64, f64)> = None;
     for worm in worms {
-        if !worm.alive
-            || worm.index == owner
-            || worm.anti_rocket
-            || Some(worm.team) == owner_team
-        {
+        if !worm.alive || worm.index == owner || worm.anti_rocket || Some(worm.team) == owner_team {
             continue;
         }
         for (px, py) in worm_points(worm) {
@@ -1828,7 +1838,15 @@ fn kill_worm(worm: &mut Worm, rips: &mut Vec<Rip>, sounds: &mut Vec<SoundEvent>)
 pub fn carve_muzzle(grid: &mut Grid, x: f64, y: f64, angle: f64) {
     let a = angle.to_radians();
     let (cx, cy) = (x + 5.0 * a.cos(), y + 5.0 * a.sin());
-    carve_ahead(grid, cx, cy, ENTITY_CARVE_HALF, ENTITY_CARVE_HALF, (x, y), a);
+    carve_ahead(
+        grid,
+        cx,
+        cy,
+        ENTITY_CARVE_HALF,
+        ENTITY_CARVE_HALF,
+        (x, y),
+        a,
+    );
 }
 
 /// `carve_rect`, but only the cells strictly ahead of the worm's 2x2 head
@@ -2553,7 +2571,11 @@ mod tests {
             for &(x, y) in &own {
                 let along = (x as f64 - (hx - 0.5)) * a.cos() + (y as f64 - (hy - 0.5)) * a.sin();
                 if along < 1.0 {
-                    assert_eq!(grid.get(x, y), 2, "heading {heading}: cell ({x},{y}) erased");
+                    assert_eq!(
+                        grid.get(x, y),
+                        2,
+                        "heading {heading}: cell ({x},{y}) erased"
+                    );
                 }
             }
         }
@@ -2600,11 +2622,21 @@ mod tests {
                         let mut entities = Entities::new();
                         entities.spawn_laser(0, hx - origin, hy - origin);
                         let mut laser = entities.lasers.remove(0);
-                        update_laser(&mut laser, &mut grid, &mut [], 50.0, 1.0 / fps, &mut vec![], &mut vec![]);
+                        update_laser(
+                            &mut laser,
+                            &mut grid,
+                            &mut [],
+                            50.0,
+                            1.0 / fps,
+                            &mut vec![],
+                            &mut vec![],
+                        );
                         // The worm moves ~50/fps px before the next probe.
                         let t = 50.0 / fps;
-                        let px = (hx + t * a.cos() - origin + 3.0 * a.cos()).round_ties_even() as i32;
-                        let py = (hy + t * a.sin() - origin + 3.0 * a.sin()).round_ties_even() as i32;
+                        let px =
+                            (hx + t * a.cos() - origin + 3.0 * a.cos()).round_ties_even() as i32;
+                        let py =
+                            (hy + t * a.sin() - origin + 3.0 * a.sin()).round_ties_even() as i32;
                         assert_eq!(
                             grid.get(px, py),
                             EMPTY,

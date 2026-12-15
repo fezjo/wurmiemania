@@ -183,13 +183,18 @@ impl Game {
         }
     }
 
-    /// Step the controlled worm's job by `delta` through jobs 1..=20.
+    /// Step the controlled worm's job by `delta` through the 20 real jobs in
+    /// the setup menu's order (`Job::MENU_ORDER` without Random).
     pub fn sandbox_cycle_job(&mut self, delta: i32) {
         let Some(sb) = &self.sandbox else { return };
         let i = sb.controlled;
-        let code = (self.worms[i].job as u8).clamp(1, 20) as i32;
-        let next = (code - 1 + delta).rem_euclid(20) + 1;
-        self.worms[i].job = Job::from_code(next as u8);
+        let order = &Job::MENU_ORDER[..20];
+        let pos = order
+            .iter()
+            .position(|j| *j == self.worms[i].job)
+            .unwrap_or(0) as i32;
+        let next = order[(pos + delta).rem_euclid(20) as usize];
+        self.worms[i].job = next;
         self.settings.players[i].job = next as u8;
         self.cue("menuclick.mp3");
     }
@@ -479,16 +484,17 @@ mod tests {
     #[test]
     fn job_cycles_and_wraps() {
         let mut g = game();
+        // Starts as the laser shooter; the next job is the setup menu's next.
+        assert_eq!(g.worms[0].job, Job::LaserShooter);
         g.sandbox_cycle_job(1);
-        assert_eq!(g.worms[0].job as u8, 8);
-        for _ in 0..13 {
+        assert_eq!(g.worms[0].job, Job::Infernal);
+        for _ in 0..19 {
             g.sandbox_cycle_job(1);
         }
-        assert_eq!(g.worms[0].job as u8, 1);
-        g.sandbox_cycle_job(-1);
-        assert_eq!(g.worms[0].job as u8, 20);
-        assert_eq!(g.settings.players[0].job, 20);
-        assert_eq!(job_name(g.worms[0].job), "Virus controller");
+        assert_eq!(g.worms[0].job, Job::LaserShooter);
+        g.sandbox_cycle_job(-3);
+        assert_eq!(g.worms[0].job, Job::Erector);
+        assert_eq!(g.settings.players[0].job, g.worms[0].job as u8);
     }
 
     #[test]

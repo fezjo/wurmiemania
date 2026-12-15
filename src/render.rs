@@ -86,8 +86,12 @@ impl GameView {
         for gy in 0..GRAVE_SIZE {
             for gx in 0..GRAVE_SIZE {
                 let (mut sum, mut n) = (0.0_f32, 0.0_f32);
-                for y in (gy * h / GRAVE_SIZE)..((gy + 1) * h / GRAVE_SIZE).max(gy * h / GRAVE_SIZE + 1) {
-                    for x in (gx * w / GRAVE_SIZE)..((gx + 1) * w / GRAVE_SIZE).max(gx * w / GRAVE_SIZE + 1) {
+                for y in
+                    (gy * h / GRAVE_SIZE)..((gy + 1) * h / GRAVE_SIZE).max(gy * h / GRAVE_SIZE + 1)
+                {
+                    for x in (gx * w / GRAVE_SIZE)
+                        ..((gx + 1) * w / GRAVE_SIZE).max(gx * w / GRAVE_SIZE + 1)
+                    {
                         let p = &image.bytes[(y * w + x) * 4..(y * w + x) * 4 + 4];
                         let lum = p[0].max(p[1]).max(p[2]) as f32 / 255.0;
                         sum += lum * p[3] as f32 / 255.0;
@@ -104,7 +108,8 @@ impl GameView {
     /// after the background lines, so player trails are drawn over them and
     /// they cover the background effect.
     fn stamp_graves(&mut self, game: &Game) {
-        if !matches!(game.phase, Phase::RoundOver | Phase::MatchOver) || self.grave_icon.is_empty() {
+        if !matches!(game.phase, Phase::RoundOver | Phase::MatchOver) || self.grave_icon.is_empty()
+        {
             return;
         }
         let cells = game.grid.cells();
@@ -133,7 +138,8 @@ impl GameView {
                         continue;
                     }
                     let i = y as usize * GRID_W + x as usize;
-                    if self.grave_icon[iy as usize * GRAVE_SIZE + ix as usize] && cells[i] == EMPTY {
+                    if self.grave_icon[iy as usize * GRAVE_SIZE + ix as usize] && cells[i] == EMPTY
+                    {
                         self.pixels[i] = white;
                     }
                 }

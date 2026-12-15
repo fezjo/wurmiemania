@@ -5,6 +5,8 @@
 //! the simulation.
 
 pub mod ai;
+pub mod ai_plan;
+pub mod ai_smart;
 pub mod bonus;
 pub mod entities;
 pub mod grid;
@@ -206,6 +208,8 @@ pub struct Game {
     /// tombstone on the round-over screen.
     pub graves: [Option<(f64, f64)>; MAX_PLAYERS],
     pub ai_enabled: bool,
+    /// Memory of the search-family players (`ai_plan`).
+    plan: ai_plan::PlanBrains,
     /// Press-sound gates for erector / infernal / thicker, shared by all
     /// players.
     pub job_sound_gates: [jobs::SoundGate; 3],
@@ -267,6 +271,7 @@ impl Game {
             teleport_fx: Vec::new(),
             graves: [None; MAX_PLAYERS],
             ai_enabled: true,
+            plan: ai_plan::PlanBrains::default(),
             job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
             grid_spacing_y: 70,
@@ -338,6 +343,16 @@ impl Game {
             }
         }
         teams.iter().filter(|&&v| v).count()
+    }
+
+    /// Diagnostics of the last decision of a search-family worm.
+    pub fn plan_debug(&self, i: usize) -> [f64; 5] {
+        self.plan.debug(i)
+    }
+
+    /// Behaviour index (see `ai_plan::Behaviour`) of worm `i`'s last decision.
+    pub fn plan_behaviour(&self, i: usize) -> usize {
+        self.plan.behaviour(i).index()
     }
 
     pub fn start_match(&mut self, mode: MatchMode) {
@@ -650,6 +665,7 @@ impl Game {
         // Input stage (`TForm1.ProcessKeyboard`, end of the original's previous frame):
         // sampled before anything moves, so a worm's job sees the same
         // start-of-frame state as the original.
+        let mut plan_ids = Vec::new();
         for i in 0..MAX_PLAYERS {
             if !self.worms[i].active || !self.worms[i].alive {
                 continue;
@@ -692,12 +708,34 @@ impl Game {
                     team_mode: matches!(self.mode, MatchMode::TeamDeathmatch),
                     scale: self.speed,
                 };
-                ai::update_cpu(w, &world, self.game_time, &mut self.rng);
+                if setup.kind.is_plan() {
+                    // Decided together after the loop (speeds are set by now).
+                    plan_ids.push(i);
+                } else {
+                    ai::update_cpu(w, &world, self.game_time, &mut self.rng);
+                }
             } else {
                 w.left = false;
                 w.right = false;
                 w.fire = false;
             }
+        }
+        if !plan_ids.is_empty() {
+            let world = ai::AiWorld {
+                grid: &self.grid,
+                worms: &others_snapshot,
+                entities: &self.entities,
+                bonuses: &self.bonus.slots,
+                team_mode: matches!(self.mode, MatchMode::TeamDeathmatch),
+                scale: self.speed,
+            };
+            ai_plan::update_batch(
+                &mut self.plan,
+                &mut self.worms,
+                &plan_ids,
+                &world,
+                self.game_time,
+            );
         }
 
         // `TCerv.posun` per worm: job switch, then movement/bounds/collision,

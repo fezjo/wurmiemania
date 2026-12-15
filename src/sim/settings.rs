@@ -37,6 +37,9 @@ pub enum PlayerKind {
     Human = 2,
     CpuIq0 = 3,
     CpuIq10 = 4,
+    /// The player-facing computer opponent (`sim/ai_plan`): its personality
+    /// and difficulty are stored in the two key bytes (see [`CpuStyle`]).
+    Cpu = 13,
 }
 
 impl PlayerKind {
@@ -47,6 +50,9 @@ impl PlayerKind {
             2 => Self::Human,
             3 => Self::CpuIq0,
             4 => Self::CpuIq10,
+            // The test opponents of earlier versions read as the `cpu` kind
+            // (see `PlayerKind::legacy_difficulty`).
+            5..=13 => Self::Cpu,
             _ => Self::Off,
         }
     }
@@ -57,6 +63,7 @@ impl PlayerKind {
             Self::Human => "human",
             Self::CpuIq0 => "cpuiq0",
             Self::CpuIq10 => "cpuiq10",
+            Self::Cpu => "cpu",
         }
     }
 
@@ -64,8 +71,26 @@ impl PlayerKind {
         !matches!(self, Self::Empty | Self::Off)
     }
 
+    /// The port's own computer opponent (`sim/ai_plan`).
+    pub fn is_plan(self) -> bool {
+        self == Self::Cpu
+    }
+
+    /// Difficulty a record of an earlier version's test opponent plays at
+    /// (codes 5..=12 of the binary file), `None` for any other code.
+    pub fn legacy_difficulty(code: u8) -> Option<u8> {
+        match code {
+            5 => Some(5),
+            6 | 10 => Some(2),
+            7 | 11 => Some(3),
+            8 | 12 => Some(4),
+            9 => Some(1),
+            _ => None,
+        }
+    }
+
     pub fn is_cpu(self) -> bool {
-        matches!(self, Self::CpuIq0 | Self::CpuIq10)
+        matches!(self, Self::CpuIq0 | Self::CpuIq10 | Self::Cpu)
     }
 
     /// Cycle order used by the original player-type modal.
@@ -74,8 +99,116 @@ impl PlayerKind {
             Self::Off => Self::Human,
             Self::Human => Self::CpuIq0,
             Self::CpuIq0 => Self::CpuIq10,
-            Self::CpuIq10 => Self::Off,
+            Self::CpuIq10 => Self::Cpu,
+            Self::Cpu => Self::Off,
             Self::Empty => Self::Off,
+        }
+    }
+}
+
+/// How a computer opponent plays: what it goes for ([`Personality`]) and how
+/// well ([`CpuStyle::difficulty`], 1..=5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CpuStyle {
+    pub personality: Personality,
+    pub difficulty: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum Personality {
+    /// Claims space and fights when it pays.
+    #[default]
+    Balanced = 0,
+    /// Goes for the enemy early and accepts risk.
+    Attacker = 1,
+    /// Claims and fills, fights only when it has to.
+    Defender = 2,
+}
+
+impl Personality {
+    pub const ALL: [Personality; 3] = [Self::Balanced, Self::Attacker, Self::Defender];
+
+    pub fn from_code(code: u8) -> Self {
+        Self::ALL.get(code as usize).copied().unwrap_or_default()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::Attacker => "attacker",
+            Self::Defender => "defender",
+        }
+    }
+
+    /// At most four letters: the setup row has to leave a gap before the
+    /// difficulty cell.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Balanced => "mix",
+            Self::Attacker => "hunt",
+            Self::Defender => "safe",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let lower = name.trim().to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|p| p.label() == lower || p.short_label() == lower)
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+}
+
+impl CpuStyle {
+    pub const MIN_DIFFICULTY: u8 = 1;
+    pub const MAX_DIFFICULTY: u8 = 5;
+    pub const DEFAULT_DIFFICULTY: u8 = 3;
+    pub const DIFFICULTY_NAMES: [&'static str; 5] = ["novice", "easy", "normal", "hard", "expert"];
+
+    pub fn new(personality: Personality, difficulty: u8) -> Self {
+        Self {
+            personality,
+            difficulty: difficulty.clamp(Self::MIN_DIFFICULTY, Self::MAX_DIFFICULTY),
+        }
+    }
+
+    /// Decode the two key bytes of a [`PlayerKind::Cpu`] record; anything that
+    /// is not a valid value (a leftover key code) reads as the default.
+    pub fn from_codes(left: u8, right: u8) -> Self {
+        let difficulty = if (Self::MIN_DIFFICULTY..=Self::MAX_DIFFICULTY).contains(&right) {
+            right
+        } else {
+            Self::DEFAULT_DIFFICULTY
+        };
+        Self::new(Personality::from_code(left), difficulty)
+    }
+
+    pub fn difficulty_label(self) -> &'static str {
+        Self::DIFFICULTY_NAMES[self.difficulty as usize - 1]
+    }
+
+    pub fn difficulty_from_name(name: &str) -> Option<u8> {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Ok(n) = lower.parse::<u8>() {
+            return (Self::MIN_DIFFICULTY..=Self::MAX_DIFFICULTY)
+                .contains(&n)
+                .then_some(n);
+        }
+        Self::DIFFICULTY_NAMES
+            .iter()
+            .position(|n| *n == lower)
+            .map(|i| i as u8 + 1)
+    }
+
+    pub fn next_difficulty(self) -> u8 {
+        if self.difficulty >= Self::MAX_DIFFICULTY {
+            Self::MIN_DIFFICULTY
+        } else {
+            self.difficulty + 1
         }
     }
 }
@@ -206,6 +339,11 @@ pub struct PlayerSetup {
     pub key_right: u8,
     pub key_fire: u8,
     pub team: u8,
+    /// The style this slot last played as a [`PlayerKind::Cpu`], kept while
+    /// it is another kind (its key cells hold the human keys then), so
+    /// switching back to `cpu` brings the personality and difficulty back.
+    /// Not part of the file; lives for the session.
+    pub cpu_memory: CpuStyle,
 }
 
 impl PlayerSetup {
@@ -218,11 +356,28 @@ impl PlayerSetup {
             key_right: right,
             key_fire: fire,
             team,
+            cpu_memory: CpuStyle {
+                personality: Personality::Balanced,
+                difficulty: CpuStyle::DEFAULT_DIFFICULTY,
+            },
         }
     }
 
     pub fn job(&self) -> Job {
         Job::from_code(self.job)
+    }
+
+    /// Personality and difficulty of a [`PlayerKind::Cpu`] player. The two
+    /// cells of the setup row that hold the left and right key of a human
+    /// hold these instead.
+    pub fn cpu_style(&self) -> CpuStyle {
+        CpuStyle::from_codes(self.key_left, self.key_right)
+    }
+
+    pub fn set_cpu_style(&mut self, style: CpuStyle) {
+        self.key_left = style.personality as u8;
+        self.key_right = style.difficulty;
+        self.cpu_memory = style;
     }
 
     /// Stable fingerprint of the physical input device this player's keys were
@@ -265,15 +420,25 @@ impl PlayerSetup {
     }
 
     fn decode(record: &[u8]) -> Self {
-        Self {
+        let legacy = PlayerKind::legacy_difficulty(record[0]);
+        let mut setup = Self {
+            cpu_memory: Self::new(PlayerKind::Off, 0, 0, 0, 0, 0).cpu_memory,
             kind: PlayerKind::from_u8(record[0]),
             job: record[1],
-            reserved: [record[2], record[3], record[4], record[5], record[6], record[7]],
+            reserved: [
+                record[2], record[3], record[4], record[5], record[6], record[7],
+            ],
             key_left: record[8],
             key_right: record[9],
             key_fire: record[10],
             team: record[11],
+        };
+        if let Some(difficulty) = legacy {
+            setup.set_cpu_style(CpuStyle::new(Personality::Balanced, difficulty));
+        } else if setup.kind == PlayerKind::Cpu {
+            setup.cpu_memory = setup.cpu_style();
         }
+        setup
     }
 
     #[cfg(test)]
@@ -441,9 +606,9 @@ impl Settings {
         let (player_count, global_offset) = match bytes.len() {
             LEGACY_CFG_SIZE => (12, 12 * PLAYER_RECORD_SIZE),
             CFG_SIZE => (MAX_PLAYERS, GLOBAL_OFFSET),
-            other => bail!(
-                "wurmiemania.cfg must be {LEGACY_CFG_SIZE} or {CFG_SIZE} bytes, got {other}"
-            ),
+            other => {
+                bail!("wurmiemania.cfg must be {LEGACY_CFG_SIZE} or {CFG_SIZE} bytes, got {other}")
+            }
         };
         let mut players = [PlayerSetup::new(PlayerKind::Off, 6, 0, 0, 0, 1); MAX_PLAYERS];
         for (index, player) in players.iter_mut().take(player_count).enumerate() {
@@ -521,7 +686,8 @@ impl Settings {
     /// Read a settings file. The format is chosen by content, not extension:
     /// a legacy cfg is a 164/188-byte binary blob, anything else is TOML.
     pub fn load(path: &Path) -> Result<Self> {
-        let bytes = crate::source::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let bytes =
+            crate::source::read(path).with_context(|| format!("reading {}", path.display()))?;
         Self::parse(&bytes).with_context(|| format!("loading {}", path.display()))
     }
 
@@ -542,7 +708,8 @@ impl Settings {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).ok();
         }
-        crate::source::write(path, self.to_toml().as_bytes()).with_context(|| format!("writing {}", path.display()))
+        crate::source::write(path, self.to_toml().as_bytes())
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn active_count(&self) -> usize {
@@ -613,20 +780,27 @@ pub fn user_config_path() -> PathBuf {
             .join(NAME);
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".config").join("wurmiemania").join(NAME);
+        return PathBuf::from(home)
+            .join(".config")
+            .join("wurmiemania")
+            .join(NAME);
     }
     PathBuf::from(NAME)
 }
 
 fn is_legacy_file(path: &Path) -> bool {
-    crate::source::read(path).map(|b| is_legacy_cfg(&b)).unwrap_or(false)
+    crate::source::read(path)
+        .map(|b| is_legacy_cfg(&b))
+        .unwrap_or(false)
 }
 
 /// Where settings are saved for a requested config path (`--config`,
 /// `WURMIEMANIA_CFG` or the default). It is the path itself unless that file is
 /// a legacy binary cfg, which is never overwritten: then a sibling `.toml`.
 pub fn save_target(requested: Option<&Path>) -> PathBuf {
-    let base = requested.map(Path::to_path_buf).unwrap_or_else(user_config_path);
+    let base = requested
+        .map(Path::to_path_buf)
+        .unwrap_or_else(user_config_path);
     if !is_legacy_file(&base) {
         return base;
     }
@@ -643,7 +817,9 @@ pub fn save_target(requested: Option<&Path>) -> PathBuf {
 /// `wurmiemania.cfg`/`<name>.cfg`, or the old `./wurmiemania.cfg` (imported,
 /// never written back); finally the shipped default.
 pub fn load_user_or_shipped_with(explicit: Option<&Path>) -> Settings {
-    let requested = explicit.map(Path::to_path_buf).unwrap_or_else(user_config_path);
+    let requested = explicit
+        .map(Path::to_path_buf)
+        .unwrap_or_else(user_config_path);
     let target = save_target(Some(&requested));
     let mut candidates = vec![target.clone()];
     if requested != target {
@@ -661,8 +837,7 @@ pub fn load_user_or_shipped_with(explicit: Option<&Path>) -> Settings {
             }
         }
     }
-    Settings::load(&crate::config::assets_root().join("wurmiemania.toml"))
-        .unwrap_or_default()
+    Settings::load(&crate::config::assets_root().join("wurmiemania.toml")).unwrap_or_default()
 }
 
 pub fn load_user_or_shipped() -> Settings {
@@ -672,6 +847,22 @@ pub fn load_user_or_shipped() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cpu_kind_cycles_last_and_old_test_codes_read_as_cpu_levels() {
+        assert_eq!(PlayerKind::CpuIq0 as u8, 3);
+        assert_eq!(PlayerKind::CpuIq10 as u8, 4);
+        assert_eq!(PlayerKind::CpuIq10.cycle(), PlayerKind::Cpu);
+        assert_eq!(PlayerKind::Cpu.cycle(), PlayerKind::Off);
+        assert!(PlayerKind::from_u8(13).is_plan() && PlayerKind::Cpu.is_cpu());
+        for (code, difficulty) in [(5u8, 5u8), (6, 2), (7, 3), (8, 4), (9, 1), (12, 4)] {
+            let mut record = [0u8; PLAYER_RECORD_SIZE];
+            record[0] = code;
+            let p = PlayerSetup::decode(&record);
+            assert_eq!(p.kind, PlayerKind::Cpu, "code {code}");
+            assert_eq!(p.cpu_style().difficulty, difficulty, "code {code}");
+        }
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wm_settings_{tag}_{}", std::process::id()));
@@ -721,8 +912,8 @@ mod tests {
 
     #[test]
     fn original_shipped_cfg_imports_as_default() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../original/game-1.6/wurmiemania.cfg");
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../original/game-1.6/wurmiemania.cfg");
         let Ok(bytes) = fs::read(&path) else {
             return; // the archive is not part of the public tree
         };
@@ -757,7 +948,11 @@ mod tests {
         assert_eq!(loaded.volume, 70);
         loaded.save(&save_target(Some(&toml))).unwrap();
         assert!(Settings::from_toml(&fs::read_to_string(&toml).unwrap()).is_ok());
-        assert_eq!(fs::read(&cfg).unwrap(), old.encode(), "legacy file untouched");
+        assert_eq!(
+            fs::read(&cfg).unwrap(),
+            old.encode(),
+            "legacy file untouched"
+        );
         // Once the TOML exists it wins.
         fs::write(&toml, "[sound]\nvolume = 9\n").unwrap();
         assert_eq!(load_user_or_shipped_with(Some(&toml)).volume, 9);
@@ -804,5 +999,25 @@ mod tests {
         settings.cycle_volume();
         assert_eq!(settings.volume, 70);
         assert_eq!(Settings::decode(&settings.encode()).unwrap().volume, 70);
+    }
+
+    #[test]
+    fn cpu_style_lives_in_the_key_bytes_and_falls_back_to_defaults() {
+        let mut p = PlayerSetup::new(PlayerKind::Cpu, 1, 65, 68, 32, 1);
+        // Leftover key codes are not a style: balanced, normal.
+        assert_eq!(p.cpu_style(), CpuStyle::new(Personality::Balanced, 3));
+        p.set_cpu_style(CpuStyle::new(Personality::Defender, 5));
+        assert_eq!((p.key_left, p.key_right), (2, 5));
+        assert_eq!(p.cpu_style().personality, Personality::Defender);
+        assert_eq!(p.cpu_style().difficulty_label(), "expert");
+        assert_eq!(Personality::Defender.next(), Personality::Balanced);
+        assert_eq!(CpuStyle::new(Personality::Attacker, 5).next_difficulty(), 1);
+        assert_eq!(CpuStyle::difficulty_from_name("Hard"), Some(4));
+        assert_eq!(CpuStyle::difficulty_from_name("2"), Some(2));
+        assert_eq!(CpuStyle::difficulty_from_name("9"), None);
+        assert_eq!(
+            Personality::from_name("ATTACKER"),
+            Some(Personality::Attacker)
+        );
     }
 }

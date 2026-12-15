@@ -235,7 +235,9 @@ pub fn poll_macroquad_snapshot() -> InputSnapshot {
 }
 
 pub fn first_pressed(snap: &InputSnapshot) -> Option<u8> {
-    (0..256u16).find(|&vk| snap.pressed[vk as usize]).map(|vk| vk as u8)
+    (0..256u16)
+        .find(|&vk| snap.pressed[vk as usize])
+        .map(|vk| vk as u8)
 }
 
 /// Find the key name in `keys.dat` for a VK code, else a numeric fallback.

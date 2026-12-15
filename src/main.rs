@@ -216,7 +216,9 @@ struct FrameStats {
 
 impl FrameStats {
     fn add(&mut self, tick: f64, draw: f64, blit: f64, present: f64) {
-        let since = *self.since.get_or_insert_with(wurmiemania::clock::Instant::now);
+        let since = *self
+            .since
+            .get_or_insert_with(wurmiemania::clock::Instant::now);
         self.frames += 1;
         for (i, v) in [tick, draw, blit, present].into_iter().enumerate() {
             self.sum[i] += v;
@@ -244,7 +246,13 @@ async fn load_web_assets() {
         clear_background(BLACK);
         let size = 32.0;
         let w = macroquad::text::measure_text(text, None, size as u16, 1.0).width;
-        draw_text(text, (screen_width() - w) * 0.5, screen_height() * 0.5, size, WHITE);
+        draw_text(
+            text,
+            (screen_width() - w) * 0.5,
+            screen_height() * 0.5,
+            size,
+            WHITE,
+        );
     };
     message("Loading WurmieMania...");
     // Present one frame first: the fetch below only resolves between frames.

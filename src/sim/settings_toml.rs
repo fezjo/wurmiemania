@@ -11,12 +11,18 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::settings::{
-    Job, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS, MAX_TEAMS,
-    SPEED_OPTIONS,
+    CpuStyle, Job, Personality, PlayerKind, PlayerSetup, Settings, GAME_COUNT_OPTIONS, MAX_PLAYERS,
+    MAX_TEAMS, SPEED_OPTIONS,
 };
 
 /// Names of the `show` list entries, in on-screen order.
-const SHOW_NAMES: [&str; 5] = ["game_number", "game_time", "real_time", "score", "positions"];
+const SHOW_NAMES: [&str; 5] = [
+    "game_number",
+    "game_time",
+    "real_time",
+    "score",
+    "positions",
+];
 
 /// Key names for Windows VK codes (the codes the engine stores). Letters and
 /// digits are handled separately.
@@ -62,11 +68,12 @@ const KEY_NAMES: &[(u8, &str)] = &[
     (192, "Backtick"),
 ];
 
-const KIND_NAMES: [(PlayerKind, &str); 4] = [
+const KIND_NAMES: [(PlayerKind, &str); 5] = [
     (PlayerKind::Off, "off"),
     (PlayerKind::Human, "human"),
     (PlayerKind::CpuIq0, "cpu_iq0"),
     (PlayerKind::CpuIq10, "cpu_iq10"),
+    (PlayerKind::Cpu, "cpu"),
 ];
 
 /// Name of a keyboard VK code, or `None` when it has no readable name.
@@ -75,7 +82,10 @@ pub fn vk_name(vk: u8) -> Option<String> {
         48..=57 | 65..=90 => Some((vk as char).to_string()),
         96..=105 => Some(format!("Num{}", vk - 96)),
         112..=123 => Some(format!("F{}", vk - 111)),
-        _ => KEY_NAMES.iter().find(|(code, _)| *code == vk).map(|(_, n)| n.to_string()),
+        _ => KEY_NAMES
+            .iter()
+            .find(|(code, _)| *code == vk)
+            .map(|(_, n)| n.to_string()),
     }
 }
 
@@ -121,6 +131,18 @@ fn kind_name(kind: PlayerKind) -> &'static str {
         .unwrap_or("off")
 }
 
+/// Difficulty of an earlier version's test opponent (`cpu_easy` ...).
+fn legacy_name_difficulty(compact: &str) -> Option<u8> {
+    match compact {
+        "cpucadet" => Some(1),
+        "cpueasy" | "cpupilot" => Some(2),
+        "cpumedium" | "cpuace" => Some(3),
+        "cpuhard" | "cpumaster" => Some(4),
+        "cpuexpert" | "cpusmart" => Some(5),
+        _ => None,
+    }
+}
+
 fn kind_from_name(name: &str) -> Option<PlayerKind> {
     let lower = name.trim().to_ascii_lowercase();
     let lower = lower.replace('_', "");
@@ -129,6 +151,9 @@ fn kind_from_name(name: &str) -> Option<PlayerKind> {
         "human" => Some(PlayerKind::Human),
         "cpuiq0" => Some(PlayerKind::CpuIq0),
         "cpuiq10" => Some(PlayerKind::CpuIq10),
+        // Test opponents of earlier versions: the `cpu` kind at that level.
+        _ if legacy_name_difficulty(&lower).is_some() => Some(PlayerKind::Cpu),
+        "cpu" => Some(PlayerKind::Cpu),
         _ => None,
     }
 }
@@ -213,6 +238,10 @@ struct PlayerDoc {
     left: Option<KeyDoc>,
     right: Option<KeyDoc>,
     fire: Option<KeyDoc>,
+    /// `kind = "cpu"` only: balanced | attacker | defender.
+    personality: Option<String>,
+    /// `kind = "cpu"` only: 1..5 or novice | easy | normal | hard | expert.
+    difficulty: Option<KeyDoc>,
     keyboard_id: Option<i64>,
     device_tag: Option<i64>,
 }
@@ -221,6 +250,13 @@ impl PlayerDoc {
     fn apply(&self, p: &mut PlayerSetup) {
         if let Some(kind) = self.kind.as_deref().and_then(kind_from_name) {
             p.kind = kind;
+            let compact = self
+                .kind
+                .as_deref()
+                .map(|k| k.trim().to_ascii_lowercase().replace('_', ""));
+            if let Some(d) = compact.as_deref().and_then(legacy_name_difficulty) {
+                p.set_cpu_style(CpuStyle::new(Personality::Balanced, d));
+            }
         }
         if let Some(job) = self.job.as_deref().and_then(job_from_name) {
             p.job = job;
@@ -242,6 +278,22 @@ impl PlayerDoc {
         }
         if let Some(k) = self.fire.as_ref().and_then(|k| k.resolve(gamepad)) {
             p.key_fire = k;
+        }
+        if p.kind == PlayerKind::Cpu {
+            // The two cells that hold a human's left and right key.
+            let mut style = p.cpu_style();
+            if let Some(name) = self.personality.as_deref() {
+                style.personality = Personality::from_name(name).unwrap_or(style.personality);
+            }
+            match &self.difficulty {
+                Some(KeyDoc::Num(n)) => style.difficulty = (*n).clamp(1, 5) as u8,
+                Some(KeyDoc::Name(name)) => {
+                    style.difficulty =
+                        CpuStyle::difficulty_from_name(name).unwrap_or(style.difficulty);
+                }
+                None => {}
+            }
+            p.set_cpu_style(CpuStyle::new(style.personality, style.difficulty));
         }
         if let Some(id) = self.keyboard_id {
             p.set_keyboard_id(id.clamp(0, u32::MAX as i64) as u32);
@@ -332,15 +384,31 @@ impl Settings {
         o.push_str("# values fall back to the defaults.\n\n[game]\n");
         let _ = writeln!(o, "bonuses = {}", b(self.bonuses));
         let _ = writeln!(o, "constant_speed = {}", b(self.constant_speed));
-        let _ = writeln!(o, "start_position = {}   # 0..5", self.start_position.min(5));
-        let _ = writeln!(o, "games = {}   # one of 3, 10, 21, 50, 100, 1000", self.game_count());
+        let _ = writeln!(
+            o,
+            "start_position = {}   # 0..5",
+            self.start_position.min(5)
+        );
+        let _ = writeln!(
+            o,
+            "games = {}   # one of 3, 10, 21, 50, 100, 1000",
+            self.game_count()
+        );
         let _ = writeln!(
             o,
             "speed = {}   # constant speed: 30 40 50 60 70 80 90 100 120 150",
             self.constant_speed()
         );
-        let _ = writeln!(o, "speed_from = {}   # varying speed, first value", self.from_speed());
-        let _ = writeln!(o, "speed_to = {}   # varying speed, last value", self.to_speed());
+        let _ = writeln!(
+            o,
+            "speed_from = {}   # varying speed, first value",
+            self.from_speed()
+        );
+        let _ = writeln!(
+            o,
+            "speed_to = {}   # varying speed, last value",
+            self.to_speed()
+        );
         let shown = [
             self.show_game_number,
             self.show_game_time,
@@ -354,7 +422,11 @@ impl Settings {
             .filter(|(_, on)| *on)
             .map(|(n, _)| format!("\"{n}\""))
             .collect();
-        let _ = writeln!(o, "show = [{}]   # info shown on the playfield", list.join(", "));
+        let _ = writeln!(
+            o,
+            "show = [{}]   # info shown on the playfield",
+            list.join(", ")
+        );
         let _ = writeln!(
             o,
             "infernal_follows_heading = {}   # true: the orbiting flames also turn with the worm; false: original (they keep their own angle)",
@@ -378,10 +450,16 @@ impl Settings {
         let _ = writeln!(o, "stereo_swap = {}", b(self.stereo_swap));
         let _ = writeln!(o, "volume = {}   # 0..100", self.volume.min(100));
         o.push_str("\n[input]\n");
-        let _ = writeln!(o, "per_keyboard = {}   # one player set per physical keyboard", b(self.per_keyboard));
+        let _ = writeln!(
+            o,
+            "per_keyboard = {}   # one player set per physical keyboard",
+            b(self.per_keyboard)
+        );
         o.push_str(
             "\n# One [[player]] entry per slot, in slot order.\n\
-             # kind: off | human | cpu_iq0 | cpu_iq10\n\
+             # kind: off | human | cpu_iq0 | cpu_iq10 | cpu\n\
+             # kind cpu: personality = balanced | attacker | defender,\n\
+             #           difficulty = novice | easy | normal | hard | expert (or 1..5)\n\
              # job: a job name or \"random\"; input: keyboard | gamepad\n\
              # Keys are names (A-Z, 0-9, Left, Space, F1, Num0, ...) or raw VK numbers;\n\
              # gamepad controls are numbers.\n",
@@ -392,8 +470,24 @@ impl Settings {
             let _ = writeln!(o, "kind = \"{}\"", kind_name(p.kind));
             let _ = writeln!(o, "job = \"{}\"", job_name(p.job));
             let _ = writeln!(o, "team = {}", p.team);
-            let _ = writeln!(o, "input = \"{}\"", if gamepad { "gamepad" } else { "keyboard" });
-            for (field, code) in [("left", p.key_left), ("right", p.key_right), ("fire", p.key_fire)] {
+            let _ = writeln!(
+                o,
+                "input = \"{}\"",
+                if gamepad { "gamepad" } else { "keyboard" }
+            );
+            if p.kind == PlayerKind::Cpu {
+                let style = p.cpu_style();
+                let _ = writeln!(o, "personality = \"{}\"", style.personality.label());
+                let _ = writeln!(o, "difficulty = \"{}\"", style.difficulty_label());
+            }
+            for (field, code) in [
+                ("left", p.key_left),
+                ("right", p.key_right),
+                ("fire", p.key_fire),
+            ] {
+                if p.kind == PlayerKind::Cpu && field != "fire" {
+                    continue; // these two cells hold the style
+                }
                 match (gamepad, vk_name(code)) {
                     (false, Some(name)) => {
                         let _ = writeln!(o, "{field} = \"{name}\"");
@@ -434,6 +528,8 @@ mod tests {
         s.volume = 77;
         s.per_keyboard = true;
         s.players[0].kind = PlayerKind::CpuIq10;
+        s.players[3].kind = PlayerKind::CpuIq0;
+        s.players[4].kind = PlayerKind::Human;
         s.players[0].job = 0xff;
         s.players[0].team = 9;
         s.players[0].set_keyboard_id(0xdead_beef);
@@ -458,6 +554,28 @@ mod tests {
     fn default_round_trips() {
         let s = Settings::default();
         assert_eq!(Settings::from_toml(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn test_opponents_of_earlier_versions_load_as_cpu_levels() {
+        for (name, difficulty) in [
+            ("cpu_cadet", 1),
+            ("cpu_easy", 2),
+            ("cpu_pilot", 2),
+            ("cpu_medium", 3),
+            ("cpu_ace", 3),
+            ("cpu_hard", 4),
+            ("cpu_master", 4),
+            ("cpu_expert", 5),
+            ("Cpu_Smart", 5),
+        ] {
+            let s = Settings::from_toml(&format!("[[player]]\nkind = \"{name}\"\n")).unwrap();
+            assert_eq!(s.players[0].kind, PlayerKind::Cpu, "{name}");
+            assert_eq!(s.players[0].cpu_style().difficulty, difficulty, "{name}");
+        }
+        // An explicit difficulty wins over the old name's level.
+        let s = Settings::from_toml("[[player]]\nkind = \"cpu_easy\"\ndifficulty = 5\n").unwrap();
+        assert_eq!(s.players[0].cpu_style().difficulty, 5);
     }
 
     #[test]
@@ -486,7 +604,10 @@ mod tests {
         assert_eq!(s.volume, 100);
         assert_eq!(s.players[0].team, MAX_TEAMS as u8);
         assert_eq!(s.players[0].key_left, 255);
-        assert_eq!(s.players[0].key_fire, Settings::default().players[0].key_fire);
+        assert_eq!(
+            s.players[0].key_fire,
+            Settings::default().players[0].key_fire
+        );
         assert_eq!(s.players[0].job, Settings::default().players[0].job);
     }
 
@@ -505,5 +626,33 @@ mod tests {
         }
         assert_eq!(vk_from_name("left"), Some(37));
         assert_eq!(vk_from_name("num3"), Some(99));
+    }
+
+    #[test]
+    fn cpu_personality_and_difficulty_have_readable_names_and_survive_a_round_trip() {
+        let mut s = Settings::default();
+        s.players[1].kind = PlayerKind::Cpu;
+        s.players[1].set_cpu_style(CpuStyle::new(Personality::Attacker, 4));
+        let text = s.to_toml();
+        assert!(text.contains("kind = \"cpu\""), "{text}");
+        assert!(text.contains("personality = \"attacker\""), "{text}");
+        assert!(text.contains("difficulty = \"hard\""), "{text}");
+        let back = Settings::from_toml(&text).unwrap();
+        assert_eq!(back.players[1].kind, PlayerKind::Cpu);
+        assert_eq!(
+            back.players[1].cpu_style(),
+            CpuStyle::new(Personality::Attacker, 4)
+        );
+        // Numbers work, unknown names keep the default, a bare `cpu` is balanced/normal.
+        let doc = "[[player]]\nkind = \"cpu\"\ndifficulty = 5\n[[player]]\nkind = \"cpu\"\npersonality = \"nonsense\"\n";
+        let s = Settings::from_toml(doc).unwrap();
+        assert_eq!(
+            s.players[0].cpu_style(),
+            CpuStyle::new(Personality::Balanced, 5)
+        );
+        assert_eq!(
+            s.players[1].cpu_style(),
+            CpuStyle::new(Personality::Balanced, 3)
+        );
     }
 }

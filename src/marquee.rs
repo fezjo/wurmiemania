@@ -127,4 +127,3 @@ mod tests {
         assert_eq!(m.offset, 0.0);
     }
 }
-

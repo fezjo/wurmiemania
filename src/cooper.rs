@@ -311,7 +311,10 @@ mod tests {
             }
         }
         eprintln!("{stem}: best shift {best_shift:?}");
-        assert!(best_shift.0 == 0 && best_shift.1.abs() <= 1, "{stem}: misaligned {best_shift:?}");
+        assert!(
+            best_shift.0 == 0 && best_shift.1.abs() <= 1,
+            "{stem}: misaligned {best_shift:?}"
+        );
         best
     }
 
@@ -356,7 +359,10 @@ mod tests {
         let w = lab.width as usize;
         let alpha = |x: usize, y: usize| lab.rgba[(y * w + x) * 4 + 3];
         assert!(alpha(0, 5) < 8, "column 0 is (almost) empty");
-        assert!((1..8).any(|x| alpha(x, 6) == 255), "stem should be solid ink");
+        assert!(
+            (1..8).any(|x| alpha(x, 6) == 255),
+            "stem should be solid ink"
+        );
         assert!((0..w).any(|x| alpha(x, 2) > 100), "cap top on row 2");
         assert!((0..w).all(|x| alpha(x, 0) < 8), "row 0 is empty");
     }

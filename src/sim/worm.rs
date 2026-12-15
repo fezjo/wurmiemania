@@ -192,6 +192,11 @@ pub struct Worm {
 }
 
 impl Worm {
+    /// Personality and difficulty when this is a [`PlayerKind::Cpu`] worm.
+    pub fn cpu_style(&self) -> crate::sim::settings::CpuStyle {
+        crate::sim::settings::CpuStyle::from_codes(self.key_left, self.key_right)
+    }
+
     pub fn from_setup(index: usize, setup: &PlayerSetup, color_t: u32) -> Self {
         Self {
             index,
@@ -483,7 +488,13 @@ impl Worm {
         // moved by an earlier promotion.
         if !skip_head {
             for probe in 0..5 {
-                let (px, py) = probe_point(self.x, self.y, self.heading.to_radians(), self.probe_origin, probe);
+                let (px, py) = probe_point(
+                    self.x,
+                    self.y,
+                    self.heading.to_radians(),
+                    self.probe_origin,
+                    probe,
+                );
                 if !probe_lethal(grid, self.index as u8, probe, px, py) {
                     continue;
                 }

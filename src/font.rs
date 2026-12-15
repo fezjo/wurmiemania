@@ -155,7 +155,14 @@ impl Font {
             .map(|(stem, text, c)| {
                 (
                     *stem,
-                    (*text, [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0]),
+                    (
+                        *text,
+                        [
+                            c[0] as f32 / 255.0,
+                            c[1] as f32 / 255.0,
+                            c[2] as f32 / 255.0,
+                        ],
+                    ),
                 )
             })
             .collect();
@@ -188,21 +195,42 @@ impl Font {
     /// Like [`Font::draw_named_dynamic`] but ignores the dynamic-font toggle:
     /// the last resort for a label whose image is missing. Still needs the
     /// font file and a text entry for the label.
-    pub fn draw_named_dynamic_any(&self, name: &str, x: f32, y: f32, scale: f32, color: Color) -> bool {
+    pub fn draw_named_dynamic_any(
+        &self,
+        name: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+    ) -> bool {
         let Some((text, ink)) = self.label_text.get(name) else {
             return false;
         };
-        let tint = Color::new(color.r * ink[0], color.g * ink[1], color.b * ink[2], color.a);
+        let tint = Color::new(
+            color.r * ink[0],
+            color.g * ink[1],
+            color.b * ink[2],
+            color.a,
+        );
         // `Nc` (cyan team digits) sit on the normal baseline; other digit
         // labels (white `1`..`12`, `50b`...) are raised.
         let raise = text.chars().all(|c| c.is_ascii_digit()) && !name.ends_with('c');
-        self.draw_dynamic_forced(text, x, y, scale, tint, raise).is_some()
+        self.draw_dynamic_forced(text, x, y, scale, tint, raise)
+            .is_some()
     }
 
     /// Composed-text replacement used by the `draw_text*` family when the
     /// dynamic font is on: uppercase, one line per `\n`. `cyan` tints like
     /// the original cyan glyph sprites (non-white variants).
-    fn draw_composed_dynamic(&self, text: &str, x: f32, y: f32, scale: f32, color: Color, cyan: bool) -> f32 {
+    fn draw_composed_dynamic(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+        cyan: bool,
+    ) -> f32 {
         let tint = if cyan {
             Color::new(color.r * 0.0, color.g, color.b, color.a)
         } else {
@@ -211,7 +239,13 @@ impl Font {
         let mut widest = 0.0_f32;
         for (i, line) in text.split('\n').enumerate() {
             let w = self
-                .draw_dynamic(&line.to_uppercase(), x, y + LINE_HEIGHT * scale * i as f32, scale, tint)
+                .draw_dynamic(
+                    &line.to_uppercase(),
+                    x,
+                    y + LINE_HEIGHT * scale * i as f32,
+                    scale,
+                    tint,
+                )
                 .unwrap_or(0.0);
             widest = widest.max(w);
         }
@@ -238,7 +272,14 @@ impl Font {
     /// (which the setup screen draws at 1.1x), so both look equally soft.
     /// Returns the advance width, or `None` when the font file is missing
     /// (caller should fall back to composed glyphs).
-    pub fn draw_dynamic(&self, text: &str, x: f32, y: f32, scale: f32, color: Color) -> Option<f32> {
+    pub fn draw_dynamic(
+        &self,
+        text: &str,
+        x: f32,
+        y: f32,
+        scale: f32,
+        color: Color,
+    ) -> Option<f32> {
         let raise = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
         self.draw_dynamic_opts(text, x, y, scale, color, raise)
     }
@@ -300,7 +341,7 @@ impl Font {
         if text.is_empty() {
             return Some(0.0);
         }
-                let mut cache = self.dynamic_cache.borrow_mut();
+        let mut cache = self.dynamic_cache.borrow_mut();
         if cache.len() >= DYNAMIC_CACHE_LIMIT {
             cache.clear();
         }
@@ -415,16 +456,7 @@ impl Font {
         x_scale: f32,
         color: Color,
     ) -> f32 {
-        self.draw_text_impl(
-            text,
-            x,
-            y,
-            scale,
-            x_scale,
-            COMPOSED_TRACKING,
-            false,
-            color,
-        )
+        self.draw_text_impl(text, x, y, scale, x_scale, COMPOSED_TRACKING, false, color)
     }
 
     /// White-mask version of [`Font::draw_text_condensed`].
@@ -486,10 +518,7 @@ impl Font {
                 // 16-high punctuation lines up with the letters.
                 let y_offset = meta.y as f32;
                 let dest = Vec2::new(pen, line_y + y_offset * scale);
-                let dest_size = Vec2::new(
-                    meta.w as f32 * scale * x_scale,
-                    meta.h as f32 * scale,
-                );
+                let dest_size = Vec2::new(meta.w as f32 * scale * x_scale, meta.h as f32 * scale);
                 let texture = if white {
                     &glyph.white
                 } else {
@@ -536,7 +565,9 @@ impl Font {
     /// Advance width of composed text with the same horizontal condense.
     pub fn measure_text_condensed(&self, text: &str, scale: f32, x_scale: f32) -> f32 {
         if self.dynamic_all {
-            return self.measure_dynamic(&text.to_uppercase(), scale).unwrap_or(0.0);
+            return self
+                .measure_dynamic(&text.to_uppercase(), scale)
+                .unwrap_or(0.0);
         }
         let mut width = 0.0_f32;
         for raw in text.chars() {
@@ -554,7 +585,9 @@ impl Font {
 
     pub fn measure_text(&self, text: &str, scale: f32) -> f32 {
         if self.dynamic_all {
-            return self.measure_dynamic(&text.to_uppercase(), scale).unwrap_or(0.0);
+            return self
+                .measure_dynamic(&text.to_uppercase(), scale)
+                .unwrap_or(0.0);
         }
         let mut width = 0.0_f32;
         for raw in text.chars() {

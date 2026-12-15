@@ -20,8 +20,8 @@
 //! 164/188-byte file size. The three key bytes store either VK codes (keyboard)
 //! or logical gamepad control codes; the assigned device kind decides which.
 
-use std::path::PathBuf;
 use crate::clock::Instant;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::sim::settings::Settings;
@@ -77,11 +77,7 @@ pub const PAD_LEFT_STICK_RIGHT: u8 = 0xc1; // ABS_X positive
 
 /// Default controls when a player is switched to a gamepad.
 pub fn default_gamepad_controls() -> (u8, u8, u8) {
-    (
-        PAD_LEFT_STICK_LEFT,
-        PAD_LEFT_STICK_RIGHT,
-        PAD_SOUTH,
-    )
+    (PAD_LEFT_STICK_LEFT, PAD_LEFT_STICK_RIGHT, PAD_SOUTH)
 }
 
 /// Default controls when a player is switched back to a keyboard.
@@ -397,10 +393,16 @@ impl KeyboardManager {
     pub fn short_status(&self) -> String {
         if !self.devices.is_empty() {
             if self.xwayland_merged() {
-                return format!("{} input device(s); XWayland merges them", self.devices.len());
+                return format!(
+                    "{} input device(s); XWayland merges them",
+                    self.devices.len()
+                );
             }
             if self.keyd_detected() {
-                return format!("{} input device(s); keyd merges devices", self.devices.len());
+                return format!(
+                    "{} input device(s); keyd merges devices",
+                    self.devices.len()
+                );
             }
             return format!(
                 "{} input device(s) via {}",
@@ -486,7 +488,8 @@ impl KeyboardManager {
                         });
                     }
                 }
-                DeviceKind::Gamepad => {
+                DeviceKind::Gamepad =>
+                {
                     #[cfg(target_os = "linux")]
                     if let Some(gamepad) = &device.gamepad {
                         for control in (0..256u16).filter(|&code| gamepad.pressed[code as usize]) {
@@ -591,11 +594,8 @@ impl KeyboardManager {
                 if device.kind == DeviceKind::Gamepad {
                     #[cfg(target_os = "linux")]
                     if let Some(gamepad) = &device.gamepad {
-                        snap.player_pad[index] = gamepad.pads(
-                            player.key_left,
-                            player.key_right,
-                            player.key_fire,
-                        );
+                        snap.player_pad[index] =
+                            gamepad.pads(player.key_left, player.key_right, player.key_fire);
                     }
                 }
             }
@@ -764,8 +764,10 @@ impl KeyboardManager {
             self.xi2 = None;
             self.backend = BackendKind::Evdev;
             self.sort_devices();
-            self.status =
-                self.keyd_aware(format!("{} evdev input device(s) detected", self.devices.len()));
+            self.status = self.keyd_aware(format!(
+                "{} evdev input device(s) detected",
+                self.devices.len()
+            ));
             return;
         }
 

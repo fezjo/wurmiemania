@@ -192,7 +192,11 @@ mod tests {
         assert!(fx.particles.len() <= MAX_PARTICLES);
         // One particle per 60 Hz frame, lifetime 1.5..3 sim seconds at 9x:
         // roughly 10..30 live particles.
-        assert!((8..=40).contains(&fx.particles.len()), "{}", fx.particles.len());
+        assert!(
+            (8..=40).contains(&fx.particles.len()),
+            "{}",
+            fx.particles.len()
+        );
     }
 
     #[test]

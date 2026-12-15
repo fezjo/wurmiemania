@@ -35,7 +35,10 @@ pub fn pan_from_x(x: f64, stereo_swap: bool) -> i32 {
 /// Per-channel linear gains for a BASS pan value: the far side is attenuated.
 pub fn pan_gains(pan: i32) -> (f32, f32) {
     let p = pan.clamp(-100, 100) as f32;
-    (((100.0 - p) / 100.0).min(1.0), ((100.0 + p) / 100.0).min(1.0))
+    (
+        ((100.0 - p) / 100.0).min(1.0),
+        ((100.0 + p) / 100.0).min(1.0),
+    )
 }
 
 /// Browser backend: Web Audio through the JS plugin (`src/web.rs`).
@@ -68,7 +71,11 @@ mod backend {
         }
 
         pub fn play_file(&mut self, path: &Path, volume: f32, pan: i32) -> Result<bool> {
-            Ok(web::sfx_play(path, volume, pan.clamp(-100, 100) as f32 / 100.0))
+            Ok(web::sfx_play(
+                path,
+                volume,
+                pan.clamp(-100, 100) as f32 / 100.0,
+            ))
         }
     }
 }
@@ -295,7 +302,10 @@ mod backend {
 
         #[test]
         fn stereo_keeps_channels_and_scales_far_side() {
-            assert_eq!(panned(2, vec![0.2, 0.8, 0.4, 0.6], 50), vec![0.1, 0.8, 0.2, 0.6]);
+            assert_eq!(
+                panned(2, vec![0.2, 0.8, 0.4, 0.6], 50),
+                vec![0.1, 0.8, 0.2, 0.6]
+            );
         }
     }
 }
