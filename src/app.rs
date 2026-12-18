@@ -725,6 +725,14 @@ impl App {
             self.save_settings();
         }
         self.keyboards.poll(&mut self.snap, &self.settings);
+        // Typed characters queue up until somebody reads them. Only a text box
+        // that is open right now may read them; everything typed while playing
+        // or in menus is thrown away, so it cannot pour into a box later.
+        let wants_text = self.palette.is_open()
+            || (self.screen == Screen::Online && self.online.focus != OnlineFocus::None);
+        if !wants_text {
+            while get_char_pressed().is_some() {}
+        }
         (self.mouse_x, self.mouse_y) = logical_mouse();
         self.snap.mouse_x = self.mouse_x;
         self.snap.mouse_y = self.mouse_y;
