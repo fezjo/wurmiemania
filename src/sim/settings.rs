@@ -441,8 +441,7 @@ impl PlayerSetup {
         setup
     }
 
-    #[cfg(test)]
-    fn encode(self, out: &mut [u8]) {
+    pub fn encode(self, out: &mut [u8]) {
         out[0] = self.kind as u8;
         out[1] = self.job;
         out[2..8].copy_from_slice(&self.reserved);
@@ -651,8 +650,7 @@ impl Settings {
         })
     }
 
-    /// Test-only legacy writer, used to build binary fixtures.
-    #[cfg(test)]
+    /// Legacy binary writer, used by binary fixtures and the online config.
     pub fn encode(&self) -> [u8; CFG_SIZE] {
         let mut out = [0u8; CFG_SIZE];
         for (index, player) in self.players.iter().enumerate() {

@@ -51,8 +51,36 @@ fn frame_cap_setting() -> Option<f64> {
     }
 }
 
-#[macroquad::main(window_conf)]
-async fn main() -> anyhow::Result<()> {
+fn main() {
+    // Dedicated signalling server: no window, no assets.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(at) = args.iter().position(|a| a == "--signal-server") {
+            let bind = args.get(at + 1).filter(|a| !a.starts_with("--"));
+            let bind = bind.map(String::as_str).unwrap_or("0.0.0.0:8787");
+            let addr: std::net::SocketAddr = match bind.parse() {
+                Ok(addr) => addr,
+                Err(_) => {
+                    eprintln!("--signal-server takes host:port, e.g. 0.0.0.0:8787");
+                    std::process::exit(2);
+                }
+            };
+            if let Err(err) = wurmiemania::signal_server::run_dedicated(addr) {
+                eprintln!("signalling server failed: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+    macroquad::Window::from_config(window_conf(), async {
+        if let Err(err) = game_main().await {
+            eprintln!("{err:#}");
+        }
+    });
+}
+
+async fn game_main() -> anyhow::Result<()> {
     let target = render_target(config::FRAME_WIDTH, config::FRAME_HEIGHT);
     target.texture.set_filter(FilterMode::Linear);
 
@@ -80,7 +108,7 @@ async fn main() -> anyhow::Result<()> {
             "--sandbox" => sandbox = true,
             "--help" | "-h" => {
                 println!(
-                    "wurmiemania [--config PATH] [--sandbox]\n\n  --config PATH   read/write settings at PATH instead of the default user config location\n  --sandbox       start in the debug test level (also F9 on the main menu)\n\nEnvironment:\n  WURMIEMANIA_FPS=N   disable vsync and cap at N fps (0 = uncapped)\n  WURMIEMANIA_PROF=1  print per-second frame timing"
+                    "wurmiemania [--config PATH] [--sandbox] [--signal-server [HOST:PORT]]\n\n  --signal-server run only the online signalling server (default 0.0.0.0:8787), no window\n  --config PATH   read/write settings at PATH instead of the default user config location\n  --sandbox       start in the debug test level (also F9 on the main menu)\n\nEnvironment:\n  WURMIEMANIA_FPS=N   disable vsync and cap at N fps (0 = uncapped)\n  WURMIEMANIA_PROF=1  print per-second frame timing"
                 );
                 return Ok(());
             }
@@ -107,10 +135,14 @@ async fn main() -> anyhow::Result<()> {
         let screen = std::env::var("WURMIEMANIA_SCREENSHOT_SCREEN").unwrap_or_default();
         if screen == "about" {
             app.debug_open_about();
+        } else if screen == "palette" {
+            app.debug_open_palette();
         } else if screen == "pause" {
             app.debug_open_pause();
         } else if screen == "match" {
             app.debug_open_match();
+        } else if screen == "online" || screen == "online_client" {
+            app.debug_open_online(screen == "online");
         } else if screen == "join" {
             app.debug_open_join();
         } else {

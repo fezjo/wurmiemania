@@ -37,6 +37,7 @@ pub struct Share {
 impl Lattice {
     /// Copy the map of `other` (same cell size), keeping this lattice's own
     /// scratch: the workers of a parallel batch share one rebuild.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn copy_map_from(&mut self, other: &Lattice) {
         self.solid.clone_from(&other.solid);
         self.clear.clone_from(&other.clear);

@@ -38,5 +38,9 @@ cp "$(dirname "$mq_manifest")/js/gl.js" "$dist/"
 python3 "$here/pack_bundle.py" "$crate/assets" "$dist/assets/bundle.bin"
 cp -r "$crate/assets/snd" "$crate/assets/music" "$dist/assets/"
 
+# Browsers cache static files with no headers; stamp the URLs so a new build is always fetched.
+stamp="$(date +%s)"
+sed -i "s|gl.js\"|gl.js?v=$stamp\"|; s|wurmiemania.js\"|wurmiemania.js?v=$stamp\"|; s|load(\"wurmiemania.wasm\")|load(\"wurmiemania.wasm?v=$stamp\")|" "$dist/index.html"
+
 echo "web build ready in $dist"
 du -sh "$dist"

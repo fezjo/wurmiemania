@@ -6,13 +6,16 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use macroquad::input::get_char_pressed;
 use macroquad::prelude::{
-    clear_background, draw_rectangle, draw_texture_ex, get_frame_time, is_mouse_button_pressed,
-    mouse_position, screen_height, screen_width, Color, MouseButton, Rect, Vec2, BLACK, WHITE,
+    clear_background, draw_line, draw_rectangle, draw_rectangle_lines, draw_texture_ex,
+    get_frame_time, is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color,
+    MouseButton, Rect, Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
 use crate::audio::{self, AudioEngine};
+use crate::command_palette::{self, CommandPalette, Item};
 use crate::config;
 use crate::dat::DatBundle;
 use crate::firefx::{self, FireFx};
@@ -23,6 +26,9 @@ use crate::keyboard::{
 use crate::keymap;
 use crate::marquee::Marquee;
 use crate::music::{MusicCmd, MusicEngine, MusicSequencer, Track};
+use crate::net::{self, ClientMessage, HostMessage, BTN_FIRE, BTN_LEFT, BTN_RIGHT, TICK_SECONDS};
+use crate::net_bridge::{self, NetEvent};
+use crate::online::{self, OnlineFocus, OnlinePhase, OnlineState, Peer};
 use crate::previews::PreviewAssets;
 use crate::render::GameView;
 use crate::sim::sandbox::SandboxSpeedTarget;
@@ -40,6 +46,8 @@ enum Screen {
     /// Auto-join: everybody presses their keys, the game deduces the setup.
     Join,
     About,
+    /// Browser online lobby and room setup.
+    Online,
     Match,
 }
 
@@ -121,6 +129,11 @@ pub struct App {
     quick_bind_device: Option<u32>,
 
     screen: Screen,
+    online: OnlineState,
+    /// F12 command palette. It pauses whatever screen is underneath while open.
+    palette: CommandPalette,
+    /// Index of the last palette command that ran, promoted on the next open.
+    palette_recent: Option<usize>,
     snap: InputSnapshot,
     keyboards: KeyboardManager,
     mouse_x: f32,
@@ -180,8 +193,80 @@ const VK_6: u8 = b'6';
 /// level: x, y, w, h in logical pixels (`menu_items.dat`: 116x48).
 const SANDBOX_LOGO: (f32, f32, f32, f32) = (480.0, 420.0, 116.0, 48.0);
 
+const PALETTE_ITEMS: [Item; 2] = [
+    Item {
+        title: "Start sandbox",
+        keywords: "debug test level",
+    },
+    Item {
+        title: "Quit game",
+        keywords: "exit close",
+    },
+];
+const OL_SERVER_ROW: (f32, f32, f32, f32) = (55.0, 68.0, 530.0, 30.0);
+const OL_HOST_BTN: (f32, f32, f32, f32) = (65.0, 112.0, 225.0, 44.0);
+const OL_CODE_BOX: (f32, f32, f32, f32) = (305.0, 112.0, 185.0, 44.0);
+const OL_JOIN_BTN: (f32, f32, f32, f32) = (505.0, 112.0, 95.0, 44.0);
+const OL_BACK_BTN: (f32, f32, f32, f32) = (55.0, 420.0, 120.0, 34.0);
+
+const OL_ROOM_LIST_Y: f32 = 244.0;
+const OL_ROOM_ROWS: usize = 5;
+
+const PALETTE_X: f32 = 70.0;
+const PALETTE_Y: f32 = 112.0;
+const PALETTE_W: f32 = 500.0;
+const PALETTE_INPUT_H: f32 = 34.0;
+const PALETTE_ROW_H: f32 = 26.0;
+const PALETTE_ROWS: usize = 2;
+const PALETTE_LIST_Y: f32 = PALETTE_Y + PALETTE_INPUT_H + 4.0;
+const PALETTE_H: f32 = PALETTE_INPUT_H + 4.0 + PALETTE_ROW_H * PALETTE_ROWS as f32 + 22.0;
+
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
+    /// Screenshot hook: a populated online lobby without a server.
+    pub fn debug_open_online(&mut self, host: bool) {
+        self.online.clear_lobby();
+        self.online.room = Some("WORM".into());
+        self.online.self_peer = if host { 0 } else { 3 };
+        self.online.phase = if host {
+            OnlinePhase::HostLobby
+        } else {
+            OnlinePhase::ClientLobby
+        };
+        self.online.client_connected = true;
+        let claim = |owner, job, team| {
+            Some(online::LobbyClaim {
+                owner,
+                job,
+                team,
+                cpu: None,
+            })
+        };
+        self.online.claims[0] = claim(0, 6, 1);
+        self.online.claims[1] = claim(2, 3, 2);
+        self.online.claims[2] = claim(2, 0xff, 2);
+        self.online.claims[4] = claim(3, 6, 1);
+        self.online.claims[5] = Some(online::LobbyClaim {
+            owner: 0,
+            job: 9,
+            team: 2,
+            cpu: Some(CpuStyle::new(
+                crate::sim::settings::Personality::Attacker,
+                4,
+            )),
+        });
+        for (id, ready) in [(2u32, true), (3, false)] {
+            self.online.peers.push(Peer {
+                id,
+                connected: true,
+                ready,
+                since: 0.0,
+            });
+        }
+        self.online.settings = online::compose_settings(self.settings, &self.online.claims);
+        self.screen = Screen::Online;
+    }
+
     /// `main.rs`; see `WURMIEMANIA_SCREENSHOT`).
     pub fn debug_open_setup(&mut self) {
         self.screen = Screen::Setup;
@@ -211,6 +296,12 @@ impl App {
         self.screen = Screen::About;
     }
 
+    /// Screenshot hook: the command palette over the sandbox.
+    pub fn debug_open_palette(&mut self) {
+        self.start_sandbox();
+        self.palette.open();
+    }
+
     /// Screenshot hook: the pause overlay over a running match.
     pub fn debug_open_pause(&mut self) {
         self.debug_open_match();
@@ -226,6 +317,86 @@ impl App {
         self.game.set_settings(self.settings);
         self.game.start_match(MatchMode::Deathmatch);
         self.screen = Screen::Match;
+    }
+
+    fn palette_results(&self) -> Vec<usize> {
+        command_palette::filter(self.palette.query(), &PALETTE_ITEMS, self.palette_recent)
+            .into_iter()
+            .filter(|&index| index != 0 || self.screen != Screen::Match)
+            .collect()
+    }
+
+    fn close_palette(&mut self) {
+        self.palette.close();
+    }
+
+    fn run_palette_command(&mut self, index: usize) {
+        if index == 0 && self.screen == Screen::Match {
+            return;
+        }
+        self.palette_recent = Some(index);
+        self.close_palette();
+        self.sound("menuclick.mp3");
+        match index {
+            0 => self.start_sandbox(),
+            1 => self.quit = true,
+            _ => {}
+        }
+    }
+
+    fn tick_command_palette(&mut self) {
+        if self.snap.key_pressed(27) {
+            self.close_palette();
+            self.sound("menuclick.mp3");
+            return;
+        }
+        if self.snap.key_pressed(8) {
+            self.palette.backspace();
+        }
+        if self.snap.keys[17] && self.snap.key_pressed(85) {
+            self.palette.clear_query();
+        }
+        while let Some(ch) = get_char_pressed() {
+            self.palette.insert_char(ch);
+        }
+        let results = self.palette_results();
+        self.palette.clamp_selection(results.len());
+        if self.snap.key_pressed(38) {
+            self.palette.move_selection(-1, results.len());
+        }
+        if self.snap.key_pressed(40) {
+            self.palette.move_selection(1, results.len());
+        }
+
+        if self.snap.key_pressed(13) && !results.is_empty() {
+            let index = results[self.palette.selected()];
+            self.run_palette_command(index);
+            return;
+        }
+
+        if self.clicked {
+            let row = ((self.mouse_y - PALETTE_LIST_Y) / PALETTE_ROW_H) as i32;
+            let inside_rows = row >= 0
+                && (row as usize) < PALETTE_ROWS
+                && self.mouse_x >= PALETTE_X
+                && self.mouse_x <= PALETTE_X + PALETTE_W;
+            if inside_rows {
+                let first = palette_visible_start(self.palette.selected(), results.len());
+                let position = first + row as usize;
+                if position < results.len() {
+                    let index = results[position];
+                    self.run_palette_command(index);
+                    return;
+                }
+            }
+            let outside = self.mouse_x < PALETTE_X
+                || self.mouse_x > PALETTE_X + PALETTE_W
+                || self.mouse_y < PALETTE_Y
+                || self.mouse_y > PALETTE_Y + PALETTE_H;
+            if outside {
+                self.close_palette();
+            }
+        }
     }
 
     /// Enter the sandbox test level (`--sandbox`, F9 on the main menu, or a
@@ -500,6 +671,9 @@ impl App {
             quick_bind: false,
             quick_bind_device: None,
             screen: Screen::MainMenu,
+            online: OnlineState::default(),
+            palette: CommandPalette::new(),
+            palette_recent: None,
             snap: InputSnapshot::default(),
             keyboards,
             mouse_x: 0.0,
@@ -566,6 +740,21 @@ impl App {
         if self.warning_timer == 0.0 {
             self.warning = None;
         }
+        self.poll_online_events();
+
+        if self.snap.key_pressed(123) {
+            if self.palette.is_open() {
+                self.close_palette();
+            } else {
+                self.palette.open();
+            }
+            self.sound("menuclick.mp3");
+            return;
+        }
+        if self.palette.is_open() {
+            self.tick_command_palette();
+            return;
+        }
 
         // Escape during a match only pauses (people hit it by accident). The
         // match is dropped solely by clicking ABORT on the pause overlay. Only
@@ -590,11 +779,19 @@ impl App {
                     self.abort_match();
                     return;
                 }
+                if self.online.in_match() {
+                    // Online: the match keeps running under the pause menu.
+                    self.tick_online_match_step(dt);
+                }
                 if self.snap.key_pressed(113) || clicked == Some(PortButton::PauseSetup) {
                     // Setup from the pause menu: keys swap at once, the
                     // roster changes from the next round.
-                    self.abort_confirm = false;
-                    self.open_setup_between_rounds();
+                    if self.online.in_match() {
+                        self.open_roster_editor();
+                    } else {
+                        self.abort_confirm = false;
+                        self.open_setup_between_rounds();
+                    }
                     return;
                 }
                 if clicked == Some(PortButton::PauseResume) {
@@ -614,6 +811,7 @@ impl App {
             Screen::MainMenu => self.tick_main_menu(),
             Screen::Setup => self.tick_setup(),
             Screen::Join => self.tick_join(),
+            Screen::Online => self.tick_online(dt),
             Screen::About => {
                 if self.snap.key_pressed(113) {
                     self.open_setup_from_menu();
@@ -791,7 +989,64 @@ impl App {
         self.sound("menuclick.mp3");
     }
 
+    /// Host: end the match for everybody and return to the lobby with the
+    /// same room, players and rules, ready to start again.
+    fn host_back_to_lobby(&mut self) {
+        let bytes = HostMessage::ToLobby.encode();
+        for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+            net_bridge::send(peer.id, &bytes);
+        }
+        net_bridge::lock_room(false);
+        // Players of computers that left during the match are gone.
+        let present: Vec<u32> = self
+            .online
+            .peers
+            .iter()
+            .filter(|peer| peer.connected)
+            .map(|peer| peer.id)
+            .collect();
+        for claim in &mut self.online.claims {
+            if claim.is_some_and(|c| c.owner != 0 && !present.contains(&c.owner)) {
+                *claim = None;
+            }
+        }
+        self.online.peers.retain(|peer| peer.connected);
+        self.online.host_session = None;
+        self.online.incoming_ticks.clear();
+        self.online.last_lobby_sent.clear();
+        self.online.local_ready = false;
+        self.online.phase = OnlinePhase::HostLobby;
+        self.online.match_owners = [255; MAX_PLAYERS];
+        self.abort_confirm = false;
+        self.modal = None;
+        self.screen = Screen::Online;
+        self.game.phase = Phase::MainMenu;
+        self.refresh_host_lobby_settings();
+        self.sound("menuclick.mp3");
+        self.play_music("dlz-i1rm.xm");
+    }
+
+    /// Client: the host went back to the lobby.
+    fn client_to_lobby(&mut self) {
+        self.online.client_session = None;
+        self.online.incoming_ticks.clear();
+        self.online.local_ready = false;
+        self.online.match_owners = [255; MAX_PLAYERS];
+        self.online.phase = OnlinePhase::ClientLobby;
+        self.online.status = "Back in the lobby".into();
+        self.abort_confirm = false;
+        self.modal = None;
+        self.screen = Screen::Online;
+        self.game.phase = Phase::MainMenu;
+        self.play_music("dlz-i1rm.xm");
+    }
+
     fn enter_main_menu(&mut self) {
+        self.restore_borrowed();
+        if self.online.phase != OnlinePhase::Menu {
+            net_bridge::disconnect();
+            self.online.clear_lobby();
+        }
         self.screen = Screen::MainMenu;
         self.marquee = Marquee::new();
     }
@@ -833,6 +1088,1129 @@ impl App {
         self.keyboards.rescan();
         self.setup_return = Screen::MainMenu;
         self.screen = Screen::Setup;
+    }
+
+    fn open_online(&mut self) {
+        self.sound("menuclick.mp3");
+        self.modal = None;
+        self.quick_bind = false;
+        net_bridge::disconnect();
+        self.online.clear_lobby();
+        self.online.room = None;
+        self.online.settings = online::normalized(self.settings);
+        self.online.phase = OnlinePhase::Menu;
+        self.screen = Screen::Online;
+        net_bridge::connect(self.online.server_url.trim());
+    }
+
+    fn reconnect_browse(&mut self) {
+        net_bridge::disconnect();
+        self.online.clear_lobby();
+        self.online.error = None;
+        self.online.status = "Connecting to server...".into();
+        self.screen = Screen::Online;
+        net_bridge::connect(self.online.server_url.trim());
+    }
+
+    fn leave_online_to_main(&mut self) {
+        self.restore_borrowed();
+        self.modal = None;
+        self.quick_bind = false;
+        net_bridge::disconnect();
+        self.online.clear_lobby();
+        self.screen = Screen::MainMenu;
+        self.game.phase = Phase::MainMenu;
+        self.sound("menuclick.mp3");
+        self.play_music("dlz-i1rm.xm");
+    }
+
+    fn fail_online(&mut self, message: &str) {
+        self.modal = None;
+        self.quick_bind = false;
+        net_bridge::disconnect();
+        self.online.clear_lobby();
+        self.online.error = Some(message.to_string());
+        self.screen = Screen::Online;
+        self.game.phase = Phase::MainMenu;
+        self.play_music("dlz-i1rm.xm");
+        // Reopen the room browser so the player can retry without backing out.
+        net_bridge::connect(self.online.server_url.trim());
+    }
+
+    /// Hosting with no server reachable: run the signalling server inside
+    /// this game, so a LAN needs no setup. Only for the automatic address; a
+    /// server the player typed is never replaced.
+    fn start_local_server_if_needed(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.online.browse_connected
+                || !self.online.server_url.trim().is_empty()
+                || std::env::var_os("WURMIEMANIA_SIGNAL").is_some()
+                || self.online.local_server.is_some()
+            {
+                return;
+            }
+            let addr = std::net::SocketAddr::from(([0, 0, 0, 0], 8787));
+            // A port already in use is fine: another copy is serving.
+            if let Ok(bound) = crate::signal_server::spawn(addr) {
+                self.online.local_server = Some(bound);
+            }
+        }
+    }
+
+    fn start_host_connect(&mut self) {
+        self.online.error = None;
+        self.online.focus = OnlineFocus::None;
+        self.online.phase = OnlinePhase::ConnectingHost;
+        self.start_local_server_if_needed();
+        if self.online.browse_connected {
+            self.online.status = "Creating room...".into();
+            net_bridge::create_room();
+        } else {
+            self.online.status = "Connecting to signalling server...".into();
+            net_bridge::connect(self.online.server_url.trim());
+        }
+    }
+
+    fn start_join_connect(&mut self) {
+        let code = self.online.code_input.trim().to_ascii_uppercase();
+        if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+            self.online.error = Some("Enter the four-letter room code".into());
+            self.online.focus = OnlineFocus::Code;
+            return;
+        }
+        self.online.code_input = code.clone();
+        self.online.error = None;
+        self.online.focus = OnlineFocus::None;
+        self.online.phase = OnlinePhase::ConnectingJoin;
+        if self.online.browse_connected {
+            self.online.status = "Joining room...".into();
+            net_bridge::join_room(&code);
+        } else {
+            self.online.status = "Connecting to signalling server...".into();
+            net_bridge::connect(self.online.server_url.trim());
+        }
+    }
+
+    fn send_client_ready(&self) {
+        let msg = ClientMessage::Ready {
+            ready: self.online.local_ready,
+        };
+        net_bridge::send(0, &msg.encode());
+    }
+
+    fn local_match_slots(&self) -> Vec<usize> {
+        (0..MAX_PLAYERS)
+            .filter(|&slot| self.online.match_owners[slot] == self.online.self_peer as u8)
+            .collect()
+    }
+
+    fn refresh_host_lobby_settings(&mut self) {
+        self.online.settings = online::compose_settings(self.settings, &self.online.claims);
+        // Any rule/roster change invalidates previous READY acknowledgements.
+        for peer in &mut self.online.peers {
+            peer.ready = false;
+        }
+        self.online.lobby_dirty = true;
+    }
+
+    fn send_client_roster(&self) {
+        let claims: Vec<crate::net::SlotClaim> = self
+            .online
+            .claims
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, claim)| {
+                let claim = (*claim)?;
+                (claim.owner == self.online.self_peer).then_some(crate::net::SlotClaim {
+                    slot: slot as u8,
+                    job: claim.job,
+                    team: claim.team,
+                })
+            })
+            .collect();
+        let message = ClientMessage::Roster { claims };
+        net_bridge::send(0, &message.encode());
+    }
+
+    fn local_roster_changed(&mut self) {
+        if self.online.local_ready {
+            self.online.local_ready = false;
+            if self.online.phase == OnlinePhase::ClientLobby {
+                self.send_client_ready();
+            }
+        }
+        if self.online.phase == OnlinePhase::HostLobby {
+            self.refresh_host_lobby_settings();
+        } else if matches!(
+            self.online.phase,
+            OnlinePhase::ClientLobby | OnlinePhase::ClientMatch
+        ) {
+            self.send_client_roster();
+        } else if self.online.phase == OnlinePhase::HostMatch {
+            self.host_apply_roster_change();
+        }
+    }
+
+    fn host_can_start(&self) -> bool {
+        if self.online.phase != OnlinePhase::HostLobby || self.online.peers.is_empty() {
+            return false;
+        }
+        if self
+            .online
+            .peers
+            .iter()
+            .any(|peer| !peer.connected || !peer.ready)
+        {
+            return false;
+        }
+        let mut players = 0;
+        let mut teams = [false; MAX_TEAMS + 1];
+        for claim in self.online.claims.iter().flatten() {
+            players += 1;
+            if (1..=MAX_TEAMS as u8).contains(&claim.team) {
+                teams[claim.team as usize] = true;
+            }
+        }
+        if players < 2 {
+            return false;
+        }
+        if self.online.mode == MatchMode::TeamDeathmatch
+            && teams.iter().filter(|&&present| present).count() < 2
+        {
+            return false;
+        }
+        true
+    }
+
+    fn send_lobby_updates(&mut self) {
+        let settings = self.online.settings.encode();
+        let mode = net::mode_code(self.online.mode);
+        let mut owners = [255u8; MAX_PLAYERS];
+        for (slot, claim) in self.online.claims.iter().enumerate() {
+            if let Some(claim) = claim {
+                owners[slot] = claim.owner as u8;
+            }
+        }
+        let peers = self.online.peers.clone();
+        let mut last = Vec::new();
+        for peer in peers.into_iter().filter(|peer| peer.connected) {
+            let bytes = HostMessage::Lobby {
+                settings,
+                mode,
+                owners,
+            }
+            .encode();
+            let unchanged = self
+                .online
+                .last_lobby_sent
+                .iter()
+                .any(|(id, old)| *id == peer.id && *old == bytes);
+            if unchanged {
+                last.push((peer.id, bytes));
+            } else if net_bridge::send(peer.id, &bytes) {
+                last.push((peer.id, bytes));
+            }
+        }
+        self.online.last_lobby_sent = last;
+        self.online.lobby_dirty = false;
+    }
+
+    fn start_host_match(&mut self) {
+        if !self.host_can_start() {
+            return;
+        }
+        let settings = online::compose_settings(self.settings, &self.online.claims);
+        let mode = self.online.mode;
+        let seed =
+            ((macroquad::prelude::get_time() * 1_000_000.0) as u64 ^ 0x9e37_79b9_7f4a_7c15) as u32;
+        let mut occupied = 0u16;
+        let mut match_owners = [255u8; MAX_PLAYERS];
+        for (slot, claim) in self.online.claims.iter().enumerate() {
+            // Computer opponents are played by the simulation: nobody sends
+            // input for them.
+            if let Some(claim) = claim.filter(|claim| claim.cpu.is_none()) {
+                occupied |= 1 << slot;
+                match_owners[slot] = claim.owner as u8;
+            }
+        }
+        let mut session = crate::net::HostSession::new(occupied);
+        let start = session.start_match(settings, mode, seed, match_owners);
+        net_bridge::lock_room(true);
+        let bytes = start.encode();
+        for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+            net_bridge::send(peer.id, &bytes);
+        }
+        self.game = Game::with_seed(settings, seed);
+        self.game.start_match(mode);
+        self.online.settings = settings;
+        self.online.host_session = Some(session);
+        self.online.match_owners = match_owners;
+        self.online.local_ready = true;
+        self.online.phase = OnlinePhase::HostMatch;
+        self.modal = None;
+        self.online.incoming_ticks.clear();
+        self.online.tick_accumulator = 0.0;
+        self.online.prev_fire = [false; MAX_PLAYERS];
+        self.online.last_sent_input = None;
+        self.online.peer_input_seq.clear();
+        self.screen = Screen::Match;
+        self.last_countdown = None;
+        self.last_phase = Phase::MainMenu;
+        self.sound("menuclick.mp3");
+    }
+
+    fn start_client_match(&mut self, message: &HostMessage) -> Result<(), String> {
+        let match_owners = match message {
+            HostMessage::StartMatch { owners, .. } => *owners,
+            _ => [255u8; MAX_PLAYERS],
+        };
+        let mut session = crate::net::ClientSession::new(0);
+        let game = session
+            .receive_start(message)
+            .map_err(|err| format!("could not start online match: {err:?}"))?;
+        self.online.settings = game.settings;
+        self.online.client_session = Some(session);
+        self.online.match_owners = match_owners;
+        self.online.local_ready = false;
+        self.online.phase = OnlinePhase::ClientMatch;
+        self.modal = None;
+        self.online.incoming_ticks.clear();
+        self.online.prev_fire = [false; MAX_PLAYERS];
+        self.online.last_sent_input = None;
+        self.online.input_seq = 0;
+        self.game = game;
+        self.screen = Screen::Match;
+        self.last_countdown = None;
+        self.last_phase = Phase::MainMenu;
+        self.sound("menuclick.mp3");
+        Ok(())
+    }
+
+    /// Rebuild the claim table from the settings and owner map the host sent.
+    fn claims_from_wire(
+        settings: &Settings,
+        owners: &[u8; MAX_PLAYERS],
+    ) -> [Option<online::LobbyClaim>; MAX_PLAYERS] {
+        let mut claims = [None; MAX_PLAYERS];
+        for (slot, &owner) in owners.iter().enumerate() {
+            let setup = settings.players[slot];
+            if owner == 255 && setup.kind != PlayerKind::Cpu {
+                continue;
+            }
+            claims[slot] = Some(online::LobbyClaim {
+                owner: if owner == 255 { 0 } else { owner as u32 },
+                job: setup.job,
+                team: setup.team,
+                cpu: (setup.kind == PlayerKind::Cpu).then(|| setup.cpu_style()),
+            });
+        }
+        claims
+    }
+
+    /// Validate and apply one computer's full roster. Returns whether the
+    /// claim table changed.
+    fn apply_peer_roster(&mut self, peer: u32, claims: Vec<crate::net::SlotClaim>) -> bool {
+        let member = self
+            .online
+            .peers
+            .iter()
+            .any(|p| p.id == peer && p.connected);
+        if !member {
+            return false;
+        }
+        let mut seen = [false; MAX_PLAYERS];
+        let valid = claims.iter().all(|claim| {
+            let slot = claim.slot as usize;
+            let okay_job = claim.job == 0xff || (1..=20).contains(&claim.job);
+            let okay_team = (1..=MAX_TEAMS as u8).contains(&claim.team);
+            if slot >= MAX_PLAYERS || !okay_job || !okay_team || seen[slot] {
+                return false;
+            }
+            seen[slot] = true;
+            true
+        });
+        if !valid {
+            return false;
+        }
+        let mut next = self.online.claims;
+        for slot in next.iter_mut() {
+            if slot.is_some_and(|claim| claim.owner == peer) {
+                *slot = None;
+            }
+        }
+        for claim in claims {
+            let slot = claim.slot as usize;
+            if next[slot].is_some() {
+                // Somebody else holds it: the sender learns from the next
+                // roster/lobby update.
+                self.online.lobby_dirty = true;
+                return false;
+            }
+            next[slot] = Some(online::LobbyClaim {
+                owner: peer,
+                job: claim.job,
+                team: claim.team,
+                cpu: None,
+            });
+        }
+        let changed = next != self.online.claims;
+        self.online.claims = next;
+        changed
+    }
+
+    /// Host, mid-match: take the current claims as the roster, apply them to
+    /// the simulation and tell every computer at the same point of the tick
+    /// stream.
+    fn host_apply_roster_change(&mut self) {
+        let settings = online::compose_settings(self.game.settings, &self.online.claims);
+        let mut occupied = 0u16;
+        let mut owners = [255u8; MAX_PLAYERS];
+        for (slot, claim) in self.online.claims.iter().enumerate() {
+            if let Some(claim) = claim.filter(|claim| claim.cpu.is_none()) {
+                occupied |= 1 << slot;
+                owners[slot] = claim.owner as u8;
+            }
+        }
+        if let Some(session) = self.online.host_session.as_mut() {
+            session.set_occupied(occupied);
+        }
+        self.online.match_owners = owners;
+        net::apply_roster(&mut self.game, &settings);
+        let bytes = HostMessage::Roster {
+            settings: settings.encode(),
+            owners,
+        }
+        .encode();
+        for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+            net_bridge::send(peer.id, &bytes);
+        }
+        self.online.settings = settings;
+    }
+
+    fn handle_online_message(&mut self, peer: u32, bytes: &[u8]) {
+        match self.online.phase {
+            OnlinePhase::HostLobby => match ClientMessage::decode(bytes) {
+                Ok(ClientMessage::Ready { ready }) => {
+                    if let Some(info) = self.online.peers.iter_mut().find(|p| p.id == peer) {
+                        info.ready = ready;
+                        self.online.lobby_dirty = true;
+                    }
+                }
+                Ok(ClientMessage::Roster { claims }) => {
+                    if self.apply_peer_roster(peer, claims) {
+                        self.refresh_host_lobby_settings();
+                    }
+                }
+                _ => {}
+            },
+            OnlinePhase::HostMatch => {
+                let Ok(message) = ClientMessage::decode(bytes) else {
+                    return;
+                };
+                match message {
+                    ClientMessage::Input { seq, inputs } => {
+                        let last = self
+                            .online
+                            .peer_input_seq
+                            .iter()
+                            .find_map(|&(id, seq)| (id == peer).then_some(seq));
+                        if last.is_some_and(|last| seq <= last) {
+                            return;
+                        }
+                        if let Some(entry) = self
+                            .online
+                            .peer_input_seq
+                            .iter_mut()
+                            .find(|(id, _)| *id == peer)
+                        {
+                            entry.1 = seq;
+                        } else {
+                            self.online.peer_input_seq.push((peer, seq));
+                        }
+                        if let Some(session) = self.online.host_session.as_mut() {
+                            for (slot, input) in inputs {
+                                let slot = slot as usize;
+                                if slot < MAX_PLAYERS
+                                    && self.online.match_owners[slot] == peer as u8
+                                {
+                                    let _ = session.set_input(slot, input);
+                                }
+                            }
+                        }
+                    }
+                    ClientMessage::Roster { claims } => {
+                        // Always answer, so a refused claim is corrected on the
+                        // sender's screen too.
+                        self.apply_peer_roster(peer, claims);
+                        self.host_apply_roster_change();
+                    }
+                    ClientMessage::Leave => {
+                        if let Some(session) = self.online.host_session.as_mut() {
+                            for (slot, owner) in self.online.match_owners.iter_mut().enumerate() {
+                                if *owner == peer as u8 {
+                                    session.clear_slot(slot);
+                                    *owner = 255;
+                                }
+                            }
+                        }
+                        self.online.peer_input_seq.retain(|(id, _)| *id != peer);
+                        if let Some(info) = self.online.peers.iter_mut().find(|p| p.id == peer) {
+                            info.connected = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            OnlinePhase::ClientLobby => {
+                let Ok(message) = HostMessage::decode(bytes) else {
+                    return;
+                };
+                match message {
+                    HostMessage::Lobby {
+                        settings,
+                        mode,
+                        owners,
+                    } => {
+                        let Ok(settings) = Settings::decode(&settings) else {
+                            return;
+                        };
+                        let Ok(mode) = net::mode_from_code(mode) else {
+                            return;
+                        };
+                        let mut claims = [None; MAX_PLAYERS];
+                        for (slot, &owner) in owners.iter().enumerate() {
+                            if owner == 255 {
+                                continue;
+                            }
+                            let setup = settings.players[slot];
+                            claims[slot] = Some(online::LobbyClaim {
+                                owner: owner as u32,
+                                job: setup.job,
+                                team: setup.team,
+                                cpu: (setup.kind == PlayerKind::Cpu).then(|| setup.cpu_style()),
+                            });
+                        }
+                        let changed = settings != self.online.settings
+                            || mode != self.online.mode
+                            || claims != self.online.claims;
+                        self.online.settings = settings;
+                        self.online.mode = mode;
+                        self.online.claims = claims;
+                        if changed && self.online.local_ready {
+                            self.online.local_ready = false;
+                            self.send_client_ready();
+                        }
+                    }
+                    message @ HostMessage::StartMatch { .. } => {
+                        if let Err(err) = self.start_client_match(&message) {
+                            self.online.error = Some(err);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            OnlinePhase::ClientMatch => match HostMessage::decode(bytes) {
+                Ok(message @ (HostMessage::Tick { .. } | HostMessage::Roster { .. })) => {
+                    self.online.incoming_ticks.push(message);
+                }
+                Ok(HostMessage::ToLobby) => self.client_to_lobby(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn handle_online_event(&mut self, event: NetEvent) {
+        match event {
+            NetEvent::Server(url) => self.online.server_display = url,
+            NetEvent::Open => match self.online.phase {
+                OnlinePhase::Menu => {
+                    self.online.browse_connected = true;
+                    self.online.status.clear();
+                    self.online.last_room_refresh = 0.0;
+                    net_bridge::list_rooms();
+                }
+                OnlinePhase::ConnectingHost => {
+                    net_bridge::create_room();
+                    self.online.status = "Creating room...".into();
+                }
+                OnlinePhase::ConnectingJoin => {
+                    net_bridge::join_room(self.online.code_input.trim());
+                    self.online.status = "Joining room...".into();
+                }
+                _ => {}
+            },
+            NetEvent::Closed => {
+                // Established WebRTC channels keep working without signalling.
+                if self.online.phase == OnlinePhase::Menu {
+                    self.online.browse_connected = false;
+                    self.online.rooms.clear();
+                    if self.online.status.is_empty() {
+                        self.online.status = "Could not connect to the signalling server".into();
+                    }
+                } else if !self.online.in_match() {
+                    self.fail_online("Disconnected from the signalling server");
+                }
+            }
+            NetEvent::Room { code, peer } => {
+                if !matches!(
+                    self.online.phase,
+                    OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin
+                ) {
+                    return;
+                }
+                self.online.room = Some(code);
+                self.online.self_peer = peer;
+                self.online.rooms.clear();
+                self.online.client_connected = false;
+                if self.online.phase == OnlinePhase::ConnectingHost {
+                    self.online.phase = OnlinePhase::HostLobby;
+                    self.online.peers.clear();
+                    self.online.claims = [None; MAX_PLAYERS];
+                    self.online.self_peer = 0;
+                    self.online.mode = MatchMode::Deathmatch;
+                    self.refresh_host_lobby_settings();
+                    self.online.status = "Waiting for computers to join".into();
+                } else {
+                    self.online.phase = OnlinePhase::ClientLobby;
+                    self.online.claims = [None; MAX_PLAYERS];
+                    self.online.local_ready = false;
+                    self.online.status = "Connected. Waiting for host settings...".into();
+                }
+            }
+            NetEvent::PeerJoined(peer) => {
+                if self.online.phase == OnlinePhase::HostLobby
+                    && !self.online.peers.iter().any(|p| p.id == peer)
+                {
+                    self.online.peers.push(Peer {
+                        id: peer,
+                        connected: false,
+                        ready: false,
+                        since: macroquad::prelude::get_time(),
+                    });
+                    self.online.status = format!("Peer {peer} connected to the room");
+                }
+            }
+            NetEvent::PeerReady(peer) => {
+                if self.online.phase == OnlinePhase::HostLobby {
+                    if let Some(info) = self.online.peers.iter_mut().find(|p| p.id == peer) {
+                        info.connected = true;
+                        self.online.lobby_dirty = true;
+                    }
+                } else if self.online.phase == OnlinePhase::ClientLobby && peer == 0 {
+                    self.online.client_connected = true;
+                    self.online.local_ready = false;
+                    self.online.status = "Connected to the host".into();
+                    self.send_client_roster();
+                    self.send_client_ready();
+                }
+            }
+            NetEvent::PeerLeft(peer) => match self.online.phase {
+                OnlinePhase::HostLobby => {
+                    self.online.peers.retain(|p| p.id != peer);
+                    for claim in &mut self.online.claims {
+                        if claim.map(|c| c.owner) == Some(peer) {
+                            *claim = None;
+                        }
+                    }
+                    self.refresh_host_lobby_settings();
+                }
+                OnlinePhase::HostMatch => {
+                    if let Some(session) = self.online.host_session.as_mut() {
+                        for (slot, owner) in self.online.match_owners.iter().enumerate() {
+                            if *owner == peer as u8 {
+                                session.clear_slot(slot);
+                            }
+                        }
+                    }
+                    self.online.peers.retain(|p| p.id != peer);
+                }
+                OnlinePhase::ClientLobby | OnlinePhase::ClientMatch if peer == 0 => {
+                    self.fail_online("The host left the game");
+                }
+                _ => {}
+            },
+            NetEvent::RoomClosed => {
+                if matches!(
+                    self.online.phase,
+                    OnlinePhase::ClientLobby | OnlinePhase::ClientMatch
+                ) {
+                    self.fail_online("The room was closed");
+                }
+            }
+            NetEvent::Rooms(rooms) => {
+                if self.online.phase == OnlinePhase::Menu {
+                    self.online.rooms = rooms;
+                }
+            }
+            NetEvent::Error(message) => {
+                if self.online.phase == OnlinePhase::Menu {
+                    self.online.status = message;
+                } else if matches!(
+                    self.online.phase,
+                    OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin
+                ) {
+                    self.fail_online(&message);
+                } else {
+                    self.online.error = Some(message);
+                }
+            }
+            NetEvent::Message { peer, bytes } => self.handle_online_message(peer, &bytes),
+        }
+    }
+
+    fn poll_online_events(&mut self) {
+        for event in net_bridge::poll() {
+            self.handle_online_event(event);
+        }
+    }
+
+    fn tick_online_text(&mut self) {
+        if self.online.focus == OnlineFocus::None {
+            return;
+        }
+        if self.snap.key_pressed(27) {
+            self.online.focus = OnlineFocus::None;
+            return;
+        }
+        if self.snap.key_pressed(8) {
+            match self.online.focus {
+                OnlineFocus::Code => {
+                    self.online.code_input.pop();
+                }
+                OnlineFocus::Server => {
+                    self.online.server_url.pop();
+                }
+                OnlineFocus::None => {}
+            }
+        }
+        while let Some(ch) = get_char_pressed() {
+            if !(ch.is_ascii_graphic() || ch == ' ') {
+                continue;
+            }
+            match self.online.focus {
+                OnlineFocus::Code => {
+                    let upper = ch.to_ascii_uppercase();
+                    if upper.is_ascii_alphabetic() && self.online.code_input.len() < 4 {
+                        self.online.code_input.push(upper);
+                    }
+                }
+                OnlineFocus::Server => {
+                    if self.online.server_url.len() < 120 {
+                        self.online.server_url.push(ch);
+                    }
+                }
+                OnlineFocus::None => {}
+            }
+        }
+        if self.snap.key_pressed(13) {
+            match self.online.focus {
+                OnlineFocus::Code => self.start_join_connect(),
+                OnlineFocus::Server => {
+                    self.online.focus = OnlineFocus::None;
+                    self.reconnect_browse();
+                }
+                OnlineFocus::None => {}
+            }
+        }
+    }
+
+    /// Who holds each colour, as the local computer shows it in the table.
+    fn lobby_roster(&self) -> [ui::RowOwner; MAX_PLAYERS] {
+        let me = self.online.self_peer;
+        std::array::from_fn(|slot| match self.online.claims[slot] {
+            None => ui::RowOwner::Free,
+            Some(claim) if claim.owner == me => ui::RowOwner::Mine,
+            Some(claim) => ui::RowOwner::Other {
+                name: if claim.cpu.is_some() {
+                    "cpu".to_string()
+                } else if claim.owner == 0 {
+                    "host".to_string()
+                } else {
+                    format!("pc_{}", claim.owner.min(14))
+                },
+                team: claim.team,
+                job: Job::from_code(claim.job).label().to_string(),
+            },
+        })
+    }
+
+    /// Rules the lobby shows: the host edits its own, everybody else sees the
+    /// host's.
+    fn lobby_rules(&self) -> &Settings {
+        if self.online.phase == OnlinePhase::HostLobby {
+            &self.settings
+        } else {
+            &self.online.settings
+        }
+    }
+
+    /// The lobby reuses the setup screen's popups. Team and job live in the
+    /// local player records of the colours this computer owns, so after a
+    /// popup closes they are copied into the claims that go to the host.
+    fn sync_claims_from_local(&mut self) {
+        let me = self.online.self_peer;
+        let mut changed = false;
+        for slot in 0..MAX_PLAYERS {
+            let Some(claim) = self.online.claims[slot].as_mut() else {
+                continue;
+            };
+            if claim.owner != me {
+                continue;
+            }
+            let setup = self.settings.players[slot];
+            let team = setup.team.clamp(1, MAX_TEAMS as u8);
+            if claim.job != setup.job || claim.team != team {
+                claim.job = setup.job;
+                claim.team = team;
+                changed = true;
+            }
+        }
+        if changed {
+            self.local_roster_changed();
+        }
+        if self.online.phase == OnlinePhase::HostLobby
+            && online::compose_settings(self.settings, &self.online.claims) != self.online.settings
+        {
+            self.refresh_host_lobby_settings();
+        }
+    }
+
+    /// Take the difficulty chosen in the popup back into the claim and give
+    /// the local player record back.
+    fn finish_cpu_edit(&mut self) {
+        let Some((slot, original)) = self.online.cpu_edit.take() else {
+            return;
+        };
+        let style = self.settings.players[slot].cpu_style();
+        if let Some(claim) = self.online.claims[slot].as_mut() {
+            claim.cpu = Some(style);
+        }
+        self.settings.players[slot] = original;
+        self.save_settings();
+        self.local_roster_changed();
+    }
+
+    fn tick_lobby_input(&mut self) {
+        if let Some(modal) = self.modal {
+            self.tick_setup_modal(modal);
+            if self.modal.is_none() {
+                self.finish_cpu_edit();
+            }
+            self.sync_claims_from_local();
+            return;
+        }
+        let roster = self.lobby_roster();
+        let host = self.online.phase == OnlinePhase::HostLobby;
+        let rules = *self.lobby_rules();
+        let local = self.settings;
+        self.setup.hover_online(
+            &rules,
+            &local,
+            &self.sizes,
+            &roster,
+            host,
+            self.online.is_host(),
+            self.mouse_x,
+            self.mouse_y,
+        );
+    }
+
+    /// Give back every local record that was borrowed for this room.
+    fn restore_borrowed(&mut self) {
+        let mut changed = false;
+        if let Some((slot, original)) = self.online.cpu_edit.take() {
+            self.settings.players[slot] = original;
+            changed = true;
+        }
+        for slot in 0..MAX_PLAYERS {
+            if let Some(original) = self.online.borrowed[slot].take() {
+                self.settings.players[slot] = original;
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_settings();
+        }
+    }
+
+    fn claim_color(&mut self, slot: usize) {
+        // A local computer opponent keeps its style in the key bytes, so the
+        // record is borrowed as a human for this room and given back when the
+        // colour is released or the lobby ends. Keys bound meanwhile stay.
+        if self.settings.players[slot].kind == PlayerKind::Cpu {
+            self.online.borrowed[slot] = Some(self.settings.players[slot]);
+            ui::ModalChoice::PlayerKind(ui::ModalTarget::Player(slot), PlayerKind::Human)
+                .apply(&mut self.settings);
+        }
+        let setup = self.settings.players[slot];
+        self.online.claims[slot] = Some(online::LobbyClaim {
+            owner: self.online.self_peer,
+            job: setup.job,
+            team: setup.team.clamp(1, MAX_TEAMS as u8),
+            cpu: None,
+        });
+        self.online.error = None;
+        self.local_roster_changed();
+        // Same quick bind as the setup screen: left, fire, right in one go.
+        self.quick_bind = true;
+        self.quick_bind_device = None;
+        self.modal = Some(ui::Modal::rebind_at(
+            slot,
+            KeySlot::Left,
+            self.mouse_x,
+            self.mouse_y,
+        ));
+        self.modal_anim = ui::HoverState::new();
+    }
+
+    fn lobby_click(&mut self) {
+        let Some(hit) = self.setup.click() else {
+            return;
+        };
+        let host = self.online.phase == OnlinePhase::HostLobby;
+        let me = self.online.self_peer;
+        let editing = self.online.in_match();
+        if self.online.phase == OnlinePhase::ClientLobby
+            && !self.online.client_connected
+            && hit != SetupHit::Back
+        {
+            return;
+        }
+        match hit {
+            SetupHit::Back => {
+                if editing {
+                    self.back_to_match();
+                } else {
+                    self.leave_online_to_main();
+                }
+                return;
+            }
+            SetupHit::OnlineAction => {
+                if editing {
+                    self.back_to_match();
+                } else if host {
+                    if self.host_can_start() {
+                        self.start_host_match();
+                    } else {
+                        self.online.error = Some("Everyone must be ready; 2+ players".into());
+                    }
+                } else {
+                    self.online.local_ready = !self.online.local_ready;
+                    self.send_client_ready();
+                    self.online.error = None;
+                    self.sound("menuclick.mp3");
+                }
+                return;
+            }
+            SetupHit::OnlineMode => {
+                self.online.mode = match self.online.mode {
+                    MatchMode::Deathmatch => MatchMode::TeamDeathmatch,
+                    MatchMode::TeamDeathmatch => MatchMode::Deathmatch,
+                };
+                self.refresh_host_lobby_settings();
+                self.sound("menuclick.mp3");
+                return;
+            }
+            SetupHit::OnlineAddCpu(slot) => {
+                if self.online.claims[slot].is_some() {
+                    return;
+                }
+                let setup = self.settings.players[slot];
+                self.online.claims[slot] = Some(online::LobbyClaim {
+                    owner: me,
+                    job: setup.job,
+                    team: setup.team.clamp(1, MAX_TEAMS as u8),
+                    cpu: Some(CpuStyle::new(
+                        crate::sim::settings::Personality::Balanced,
+                        CpuStyle::DEFAULT_DIFFICULTY,
+                    )),
+                });
+                self.local_roster_changed();
+                self.sound("menuclick.mp3");
+                return;
+            }
+            SetupHit::LeftKey(slot) | SetupHit::RightKey(slot)
+                if self.online.claims[slot].is_some_and(|claim| claim.cpu.is_some()) =>
+            {
+                let Some(style) = self.online.claims[slot].and_then(|claim| claim.cpu) else {
+                    return;
+                };
+                if matches!(hit, SetupHit::RightKey(_)) {
+                    // The setup screen's difficulty popup edits the local
+                    // player record, so lend it this opponent while it is open.
+                    self.online.cpu_edit = Some((slot, self.settings.players[slot]));
+                    let player = &mut self.settings.players[slot];
+                    player.kind = PlayerKind::Cpu;
+                    player.set_cpu_style(style);
+                    self.modal = Some(ui::Modal::difficulty_at(slot, self.mouse_x, self.mouse_y));
+                    self.modal_anim = ui::HoverState::new();
+                    return;
+                }
+                if let Some(claim) = self.online.claims[slot].as_mut() {
+                    claim.cpu = Some(CpuStyle::new(style.personality.next(), style.difficulty));
+                }
+                self.local_roster_changed();
+                self.sound("menuclick.mp3");
+                return;
+            }
+            SetupHit::FireKey(slot)
+                if self.online.claims[slot].is_some_and(|claim| claim.cpu.is_some()) =>
+            {
+                return;
+            }
+            SetupHit::Active(slot) => {
+                match self.online.claims[slot] {
+                    None => self.claim_color(slot),
+                    Some(claim) if claim.owner == me => {
+                        self.online.claims[slot] = None;
+                        if let Some(original) = self.online.borrowed[slot].take() {
+                            self.settings.players[slot] = original;
+                            self.save_settings();
+                        }
+                        self.local_roster_changed();
+                    }
+                    Some(_) => return,
+                }
+                self.sound("menuclick.mp3");
+                return;
+            }
+            _ => {}
+        }
+        if self.toggle_setup_flag(hit) {
+            self.save_settings();
+            self.sync_claims_from_local();
+            return;
+        }
+        if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
+            self.quick_bind = matches!(hit, SetupHit::LeftKey(_));
+            self.quick_bind_device = None;
+            self.modal = Some(modal);
+            self.modal_anim = ui::HoverState::new();
+        }
+    }
+    fn online_click(&mut self) {
+        let m = (self.mouse_x, self.mouse_y);
+        let hit = |r: (f32, f32, f32, f32)| hit_rect(r.0, r.1, r.2, r.3, m.0, m.1);
+        match self.online.phase {
+            OnlinePhase::Menu | OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin => {
+                if hit(OL_BACK_BTN) {
+                    self.leave_online_to_main();
+                } else if self.online.phase == OnlinePhase::Menu {
+                    if hit(OL_SERVER_ROW) {
+                        self.online.focus = OnlineFocus::Server;
+                        self.online.error = None;
+                        self.sound("menuclick.mp3");
+                    } else if hit(OL_CODE_BOX) {
+                        self.online.focus = OnlineFocus::Code;
+                        self.online.error = None;
+                        self.sound("menuclick.mp3");
+                    } else if hit(OL_HOST_BTN) {
+                        self.start_host_connect();
+                    } else if hit(OL_JOIN_BTN) {
+                        self.start_join_connect();
+                    } else {
+                        let row = ((self.mouse_y - OL_ROOM_LIST_Y) / 26.0) as i32;
+                        if self.mouse_x >= 70.0
+                            && self.mouse_x <= 570.0
+                            && row >= 0
+                            && (row as usize) < OL_ROOM_ROWS
+                        {
+                            if let Some(room) = self.online.rooms.get(row as usize) {
+                                self.online.code_input = room.code.clone();
+                                self.start_join_connect();
+                                self.sound("menuclick.mp3");
+                            }
+                        }
+                    }
+                }
+            }
+            OnlinePhase::HostLobby | OnlinePhase::ClientLobby => self.lobby_click(),
+            OnlinePhase::HostMatch | OnlinePhase::ClientMatch => self.lobby_click(),
+        }
+    }
+
+    /// The roster editor opened from a running online match: the lobby
+    /// screen, drawn over a match that keeps ticking.
+    fn roster_editing(&self) -> bool {
+        self.online.in_match() && self.screen == Screen::Online
+    }
+
+    fn open_roster_editor(&mut self) {
+        self.abort_confirm = false;
+        self.modal = None;
+        self.screen = Screen::Online;
+        self.sound("menuclick.mp3");
+    }
+
+    fn back_to_match(&mut self) {
+        self.modal = None;
+        self.screen = Screen::Match;
+        self.sound("menuclick.mp3");
+    }
+
+    /// One frame of the online match without the match screen's own extras.
+    fn tick_online_match_step(&mut self, dt: f64) {
+        match self.online.phase {
+            OnlinePhase::HostMatch => self.tick_host_match(dt),
+            OnlinePhase::ClientMatch => self.tick_client_match(dt),
+            _ => {}
+        }
+    }
+
+    fn tick_online(&mut self, dt: f64) {
+        if self.online.in_match() {
+            self.tick_online_match_step(dt);
+        }
+        if !self.online.in_lobby() && !self.online.in_match() {
+            // The lobby ended (host left, connection lost): give back any
+            // borrowed local record, also one lent to an open popup.
+            self.restore_borrowed();
+        }
+        if self.online.in_lobby() || self.roster_editing() {
+            self.tick_lobby_input();
+            if self.modal.is_some() {
+                return;
+            }
+        }
+        self.tick_online_text();
+        if self.online.phase == OnlinePhase::Menu {
+            let now = macroquad::prelude::get_time();
+            if self.online.browse_connected && now - self.online.last_room_refresh >= 2.0 {
+                self.online.last_room_refresh = now;
+                net_bridge::list_rooms();
+            }
+        }
+        if self.online.phase == OnlinePhase::HostLobby {
+            let now = macroquad::prelude::get_time();
+            let mut removed = Vec::new();
+            self.online.peers.retain(|peer| {
+                let keep = peer.connected || now - peer.since < 15.0;
+                if !keep {
+                    removed.push(peer.id);
+                }
+                keep
+            });
+            if !removed.is_empty() {
+                for id in &removed {
+                    net_bridge::kick_peer(*id);
+                }
+                for claim in &mut self.online.claims {
+                    if claim.is_some_and(|c| removed.contains(&c.owner)) {
+                        *claim = None;
+                    }
+                }
+                self.refresh_host_lobby_settings();
+                self.online.status = "Removed a computer that could not connect".into();
+            }
+            if self.online.lobby_dirty {
+                self.send_lobby_updates();
+            }
+        }
+        if self.clicked {
+            self.online_click();
+        }
     }
 
     fn tick_main_menu(&mut self) {
@@ -920,6 +2298,7 @@ impl App {
                     self.last_countdown = None;
                 }
             }
+            Some(MenuAction::Online) => self.open_online(),
             Some(MenuAction::Setup) => self.open_setup_from_menu(),
             Some(MenuAction::About) => {
                 self.sound("menuclick.mp3");
@@ -933,126 +2312,210 @@ impl App {
         }
     }
 
+    /// Toggle one of the on/off rule rows of the setup screen. Returns false
+    /// when `hit` is not such a row.
+    fn toggle_setup_flag(&mut self, hit: SetupHit) -> bool {
+        match hit {
+            SetupHit::Bonus => {
+                let on = !self.settings.bonuses;
+                self.flag_sound(on);
+                self.settings.bonuses = on;
+            }
+            SetupHit::SpeedMode => {
+                self.settings.constant_speed = !self.settings.constant_speed;
+                self.sound("menuclick.mp3");
+            }
+            SetupHit::GameNumberFlag => {
+                let on = !self.settings.show_game_number;
+                self.flag_sound(on);
+                self.settings.show_game_number = on;
+            }
+            SetupHit::GameTimeFlag => {
+                let on = !self.settings.show_game_time;
+                self.flag_sound(on);
+                self.settings.show_game_time = on;
+            }
+            SetupHit::RealTimeFlag => {
+                let on = !self.settings.show_real_time;
+                self.flag_sound(on);
+                self.settings.show_real_time = on;
+            }
+            SetupHit::ScoreFlag => {
+                let on = !self.settings.show_score;
+                self.flag_sound(on);
+                self.settings.show_score = on;
+            }
+            SetupHit::PositionsFlag => {
+                let on = !self.settings.show_positions;
+                self.flag_sound(on);
+                self.settings.show_positions = on;
+            }
+            SetupHit::Background => {
+                let on = !self.settings.background_effect;
+                self.flag_sound(on);
+                self.settings.background_effect = on;
+            }
+            SetupHit::Sounds => {
+                // The flag changes before the clip, so it is heard when
+                // turning sounds on (`off.mp3`) and not when turning them off.
+                let on = !self.settings.sounds;
+                self.settings.sounds = on;
+                self.flag_sound(on);
+            }
+            SetupHit::Speech => {
+                let on = !self.settings.speech;
+                self.flag_sound(on);
+                self.settings.speech = on;
+            }
+            SetupHit::Music => {
+                let on = !self.settings.music;
+                self.flag_sound(on);
+                self.settings.music = on;
+                if !on {
+                    self.stop_music_now();
+                }
+            }
+            SetupHit::Volume => {
+                self.settings.cycle_volume();
+                self.apply_volume();
+                self.save_settings();
+                self.sound("menuclick.mp3");
+            }
+            SetupHit::Stereo => {
+                self.settings.stereo_swap = !self.settings.stereo_swap;
+                self.sound("menuclick.mp3");
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Hover, typed shortcuts, clicks and key capture for the setup popups.
+    /// Shared by the local setup screen and the online lobby.
+    fn tick_setup_modal(&mut self, modal: ui::Modal) {
+        let hovered = match modal.modal_hit(self.mouse_x, self.mouse_y) {
+            Some(ui::ModalChoice::Cancel) | None => None,
+            other => other,
+        };
+        self.modal_anim.update(hovered, get_frame_time());
+        if let ui::Modal::Difficulty { player, .. } = modal {
+            // Typing a digit picks that level directly.
+            let level = (49u8..=53u8)
+                .find(|&vk| self.snap.key_pressed(vk))
+                .map(|vk| vk - 48)
+                .or_else(|| {
+                    (97u8..=101u8)
+                        .find(|&vk| self.snap.key_pressed(vk))
+                        .map(|vk| vk - 96)
+                });
+            if let Some(level) = level {
+                ui::ModalChoice::Difficulty(player, level).apply(&mut self.settings);
+                self.save_settings();
+                self.sound("menuclick.mp3");
+                self.modal = None;
+                return;
+            }
+        }
+        let team_target = match modal {
+            ui::Modal::Team { player, .. } => Some(Some(player)),
+            ui::Modal::TeamAll { .. } => Some(None),
+            _ => None,
+        };
+        if let Some(player) = team_target {
+            // Typing a digit selects that team directly. `0` is team 10;
+            // 11..=MAX_TEAMS remain clickable in the popup. `TeamAll`
+            // writes the choice to every active player.
+            let top_row = (49u8..=57u8)
+                .find(|&vk| self.snap.key_pressed(vk))
+                .map(|vk| vk - 48);
+            let keypad = (97u8..=105u8)
+                .find(|&vk| self.snap.key_pressed(vk))
+                .map(|vk| vk - 96);
+            let zero = if self.snap.key_pressed(48) || self.snap.key_pressed(96) {
+                Some(10)
+            } else {
+                None
+            };
+            if let Some(team) = top_row.or(keypad).or(zero) {
+                if (1..=MAX_TEAMS as u8).contains(&team) {
+                    match player {
+                        Some(index) => self.settings.players[index].team = team,
+                        None => {
+                            for player in &mut self.settings.players {
+                                if player.kind.is_active() {
+                                    player.team = team;
+                                }
+                            }
+                        }
+                    }
+                    self.save_settings();
+                    self.sound("menuclick.mp3");
+                    self.modal = None;
+                }
+                return;
+            }
+        }
+        if self.snap.key_pressed(27) {
+            self.modal = None;
+            return;
+        }
+        if self.clicked {
+            if let Some(choice) = ui::modal_hit(&modal, self.mouse_x, self.mouse_y) {
+                if !choice.is_cancel() {
+                    choice.apply(&mut self.settings);
+                    self.save_settings();
+                    self.sound("menuclick.mp3");
+                }
+                self.modal = None;
+                return;
+            }
+        }
+        if let Some((player, slot)) = modal.key_slot() {
+            // Prefer the evdev edge so the physical device is recorded.
+            // The macroquad fallback keeps single-keyboard play working
+            // when /dev/input is not readable.
+            if let Some(captured) = self.capture_setup_input() {
+                // During a quick bind only the device that pressed the
+                // first key may continue, so a neighbour cannot hijack it.
+                if self.quick_bind {
+                    if let Some(device) = self.quick_bind_device {
+                        if captured.device != device {
+                            return;
+                        }
+                    } else if captured.device != 0 {
+                        self.quick_bind_device = Some(captured.device);
+                    }
+                }
+                self.apply_captured_binding(player, slot, captured);
+                let next = if self.quick_bind {
+                    quick_bind_next(slot)
+                } else {
+                    None
+                };
+                self.modal = match (next, modal) {
+                    (Some(next), ui::Modal::Rebind { anchor, .. }) => Some(ui::Modal::Rebind {
+                        player,
+                        slot: next,
+                        anchor,
+                    }),
+                    _ => {
+                        self.quick_bind = false;
+                        None
+                    }
+                };
+                self.save_settings();
+                self.sound("key.mp3");
+            }
+            return;
+        }
+    }
+
     fn tick_setup(&mut self) {
         self.setup
             .hover(&self.settings, &self.sizes, self.mouse_x, self.mouse_y);
 
         if let Some(modal) = self.modal {
-            let hovered = match modal.modal_hit(self.mouse_x, self.mouse_y) {
-                Some(ui::ModalChoice::Cancel) | None => None,
-                other => other,
-            };
-            self.modal_anim.update(hovered, get_frame_time());
-            if let ui::Modal::Difficulty { player, .. } = modal {
-                // Typing a digit picks that level directly.
-                let level = (49u8..=53u8)
-                    .find(|&vk| self.snap.key_pressed(vk))
-                    .map(|vk| vk - 48)
-                    .or_else(|| {
-                        (97u8..=101u8)
-                            .find(|&vk| self.snap.key_pressed(vk))
-                            .map(|vk| vk - 96)
-                    });
-                if let Some(level) = level {
-                    ui::ModalChoice::Difficulty(player, level).apply(&mut self.settings);
-                    self.save_settings();
-                    self.sound("menuclick.mp3");
-                    self.modal = None;
-                    return;
-                }
-            }
-            let team_target = match modal {
-                ui::Modal::Team { player, .. } => Some(Some(player)),
-                ui::Modal::TeamAll { .. } => Some(None),
-                _ => None,
-            };
-            if let Some(player) = team_target {
-                // Typing a digit selects that team directly. `0` is team 10;
-                // 11..=MAX_TEAMS remain clickable in the popup. `TeamAll`
-                // writes the choice to every active player.
-                let top_row = (49u8..=57u8)
-                    .find(|&vk| self.snap.key_pressed(vk))
-                    .map(|vk| vk - 48);
-                let keypad = (97u8..=105u8)
-                    .find(|&vk| self.snap.key_pressed(vk))
-                    .map(|vk| vk - 96);
-                let zero = if self.snap.key_pressed(48) || self.snap.key_pressed(96) {
-                    Some(10)
-                } else {
-                    None
-                };
-                if let Some(team) = top_row.or(keypad).or(zero) {
-                    if (1..=MAX_TEAMS as u8).contains(&team) {
-                        match player {
-                            Some(index) => self.settings.players[index].team = team,
-                            None => {
-                                for player in &mut self.settings.players {
-                                    if player.kind.is_active() {
-                                        player.team = team;
-                                    }
-                                }
-                            }
-                        }
-                        self.save_settings();
-                        self.sound("menuclick.mp3");
-                        self.modal = None;
-                    }
-                    return;
-                }
-            }
-            if self.snap.key_pressed(27) {
-                self.modal = None;
-                return;
-            }
-            if self.clicked {
-                if let Some(choice) = ui::modal_hit(&modal, self.mouse_x, self.mouse_y) {
-                    if !choice.is_cancel() {
-                        choice.apply(&mut self.settings);
-                        self.save_settings();
-                        self.sound("menuclick.mp3");
-                    }
-                    self.modal = None;
-                    return;
-                }
-            }
-            if let Some((player, slot)) = modal.key_slot() {
-                // Prefer the evdev edge so the physical device is recorded.
-                // The macroquad fallback keeps single-keyboard play working
-                // when /dev/input is not readable.
-                if let Some(captured) = self.capture_setup_input() {
-                    // During a quick bind only the device that pressed the
-                    // first key may continue, so a neighbour cannot hijack it.
-                    if self.quick_bind {
-                        if let Some(device) = self.quick_bind_device {
-                            if captured.device != device {
-                                return;
-                            }
-                        } else if captured.device != 0 {
-                            self.quick_bind_device = Some(captured.device);
-                        }
-                    }
-                    self.apply_captured_binding(player, slot, captured);
-                    let next = if self.quick_bind {
-                        quick_bind_next(slot)
-                    } else {
-                        None
-                    };
-                    self.modal = match (next, modal) {
-                        (Some(next), ui::Modal::Rebind { anchor, .. }) => Some(ui::Modal::Rebind {
-                            player,
-                            slot: next,
-                            anchor,
-                        }),
-                        _ => {
-                            self.quick_bind = false;
-                            None
-                        }
-                    };
-                    self.save_settings();
-                    self.sound("key.mp3");
-                }
-                return;
-            }
+            self.tick_setup_modal(modal);
             return;
         }
 
@@ -1124,6 +2587,10 @@ impl App {
             self.modal_anim = ui::HoverState::new();
             return;
         }
+        if self.toggle_setup_flag(hit) {
+            self.save_settings();
+            return;
+        }
         match hit {
             SetupHit::Back => {
                 self.leave_setup();
@@ -1143,81 +2610,26 @@ impl App {
             | SetupHit::ConstantSpeed
             | SetupHit::FromSpeed
             | SetupHit::ToSpeed => unreachable!("these open a modal"),
+            SetupHit::OnlineAction | SetupHit::OnlineMode | SetupHit::OnlineAddCpu(_) => return,
             SetupHit::Color(player) => {
                 // Next key pressed on any device takes the player over.
                 self.transfer_player = Some(player);
                 self.sound("menuclick.mp3");
                 return;
             }
-            SetupHit::Bonus => {
-                let on = !self.settings.bonuses;
-                self.flag_sound(on);
-                self.settings.bonuses = on;
-            }
-            SetupHit::SpeedMode => {
-                self.settings.constant_speed = !self.settings.constant_speed;
-                self.sound("menuclick.mp3");
-            }
-            SetupHit::GameNumberFlag => {
-                let on = !self.settings.show_game_number;
-                self.flag_sound(on);
-                self.settings.show_game_number = on;
-            }
-            SetupHit::GameTimeFlag => {
-                let on = !self.settings.show_game_time;
-                self.flag_sound(on);
-                self.settings.show_game_time = on;
-            }
-            SetupHit::RealTimeFlag => {
-                let on = !self.settings.show_real_time;
-                self.flag_sound(on);
-                self.settings.show_real_time = on;
-            }
-            SetupHit::ScoreFlag => {
-                let on = !self.settings.show_score;
-                self.flag_sound(on);
-                self.settings.show_score = on;
-            }
-            SetupHit::PositionsFlag => {
-                let on = !self.settings.show_positions;
-                self.flag_sound(on);
-                self.settings.show_positions = on;
-            }
-            SetupHit::Background => {
-                let on = !self.settings.background_effect;
-                self.flag_sound(on);
-                self.settings.background_effect = on;
-            }
-            SetupHit::Sounds => {
-                // The flag changes before the clip, so it is heard when
-                // turning sounds on (`off.mp3`) and not when turning them off.
-                let on = !self.settings.sounds;
-                self.settings.sounds = on;
-                self.flag_sound(on);
-            }
-            SetupHit::Speech => {
-                let on = !self.settings.speech;
-                self.flag_sound(on);
-                self.settings.speech = on;
-            }
-            SetupHit::Music => {
-                let on = !self.settings.music;
-                self.flag_sound(on);
-                self.settings.music = on;
-                if !on {
-                    self.stop_music_now();
-                }
-            }
-            SetupHit::Volume => {
-                self.settings.cycle_volume();
-                self.apply_volume();
-                self.save_settings();
-                self.sound("menuclick.mp3");
-            }
-            SetupHit::Stereo => {
-                self.settings.stereo_swap = !self.settings.stereo_swap;
-                self.sound("menuclick.mp3");
-            }
+            SetupHit::Bonus
+            | SetupHit::SpeedMode
+            | SetupHit::GameNumberFlag
+            | SetupHit::GameTimeFlag
+            | SetupHit::RealTimeFlag
+            | SetupHit::ScoreFlag
+            | SetupHit::PositionsFlag => unreachable!("handled by toggle_setup_flag"),
+            SetupHit::Background
+            | SetupHit::Sounds
+            | SetupHit::Speech
+            | SetupHit::Music
+            | SetupHit::Volume
+            | SetupHit::Stereo => unreachable!("handled by toggle_setup_flag"),
             SetupHit::PerKeyboard => {
                 self.settings.per_keyboard = !self.settings.per_keyboard;
                 self.keyboards.rescan();
@@ -1251,6 +2663,115 @@ impl App {
         }
     }
 
+    fn sample_online_buttons(&mut self, slot: usize) -> crate::net::WireInput {
+        // Each computer uses its own local controls for every player it owns.
+        let setup = self.settings.players[slot];
+        let pad = self.snap.pad_for(slot);
+        let left = if setup.input_is_gamepad() {
+            pad.left
+        } else {
+            self.snap.key_for(slot, setup.key_left)
+        };
+        let right = if setup.input_is_gamepad() {
+            pad.right
+        } else {
+            self.snap.key_for(slot, setup.key_right)
+        };
+        let fire = if setup.input_is_gamepad() {
+            pad.fire
+        } else {
+            self.snap.key_for(slot, setup.key_fire)
+        };
+        let mut held = 0;
+        if left {
+            held |= BTN_LEFT;
+        }
+        if right {
+            held |= BTN_RIGHT;
+        }
+        if fire {
+            held |= BTN_FIRE;
+        }
+        let pressed = if fire && !self.online.prev_fire[slot] {
+            BTN_FIRE
+        } else {
+            0
+        };
+        self.online.prev_fire[slot] = fire;
+        crate::net::WireInput { held, pressed }
+    }
+
+    fn tick_host_match(&mut self, dt: f64) {
+        let local_slots = self.local_match_slots();
+        self.online.tick_accumulator += dt;
+        let mut steps = 0;
+        while self.online.tick_accumulator >= TICK_SECONDS && steps < 6 {
+            self.online.tick_accumulator -= TICK_SECONDS;
+            let local_inputs: Vec<(usize, crate::net::WireInput)> = local_slots
+                .iter()
+                .map(|&slot| (slot, self.sample_online_buttons(slot)))
+                .collect();
+            let tick_message = {
+                let Some(session) = self.online.host_session.as_mut() else {
+                    return;
+                };
+                for (slot, input) in local_inputs {
+                    let _ = session.set_input(slot, input);
+                }
+                session.next_tick()
+            };
+            if let HostMessage::Tick { inputs, .. } = &tick_message {
+                let snap = net::input_snapshot(&self.game.settings, inputs);
+                self.game.update(TICK_SECONDS, &snap);
+            }
+            let bytes = tick_message.encode();
+            for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+                net_bridge::send(peer.id, &bytes);
+            }
+            steps += 1;
+        }
+        if steps == 6 {
+            self.online.tick_accumulator = 0.0;
+        }
+    }
+
+    fn tick_client_match(&mut self, _dt: f64) {
+        let owned = self.local_match_slots();
+        let mut inputs = Vec::with_capacity(owned.len());
+        for &slot in &owned {
+            let input = self.sample_online_buttons(slot);
+            inputs.push((slot as u8, input));
+        }
+        if self.online.last_sent_input != Some(inputs.clone()) {
+            self.online.input_seq = self.online.input_seq.wrapping_add(1);
+            let message = ClientMessage::Input {
+                seq: self.online.input_seq,
+                inputs: inputs.clone(),
+            };
+            net_bridge::send(0, &message.encode());
+            self.online.last_sent_input = Some(inputs);
+        }
+        let ticks = std::mem::take(&mut self.online.incoming_ticks);
+        for message in ticks {
+            let Some(session) = self.online.client_session.as_mut() else {
+                return;
+            };
+            if let Err(err) = session.receive_tick(&mut self.game, &message) {
+                self.online.error = Some(format!("online tick error: {err:?}"));
+                self.fail_online("Lost sync with the host");
+                return;
+            }
+            if let HostMessage::Roster { settings, owners } = &message {
+                if let Ok(settings) = Settings::decode(settings) {
+                    self.online.claims = Self::claims_from_wire(&settings, owners);
+                    self.online.settings = settings;
+                }
+                self.online.match_owners = *owners;
+                self.online.prev_fire = [false; MAX_PLAYERS];
+            }
+        }
+    }
+
     fn tick_match(&mut self, dt: f64) {
         // Countdown sounds are triggered on state transitions.
         if let Phase::Countdown { index } = self.game.phase {
@@ -1266,8 +2787,14 @@ impl App {
             }
         }
 
-        self.sandbox_keys();
-        self.game.update(dt, &self.snap);
+        match self.online.phase {
+            OnlinePhase::HostMatch => self.tick_host_match(dt),
+            OnlinePhase::ClientMatch => self.tick_client_match(dt),
+            _ => {
+                self.sandbox_keys();
+                self.game.update(dt, &self.snap);
+            }
+        }
         self.update_fire(dt as f32);
         if self.game.phase == Phase::RoundOver {
             self.round_over_time += dt;
@@ -1386,7 +2913,11 @@ impl App {
             && (self.snap.key_pressed(113) || (self.clicked && setup_hovered))
         {
             // F2 or the Setup button: change players and keys between rounds.
-            self.open_setup_between_rounds();
+            if self.online.in_match() {
+                self.open_roster_editor();
+            } else {
+                self.open_setup_between_rounds();
+            }
             return;
         }
 
@@ -1401,6 +2932,14 @@ impl App {
                 self.mouse_x,
                 self.mouse_y,
             ) {
+                if self.online.in_match() && self.game.phase == Phase::MatchOver {
+                    if self.online.phase == OnlinePhase::HostMatch {
+                        self.host_back_to_lobby();
+                    } else {
+                        self.client_to_lobby();
+                    }
+                    return;
+                }
                 self.enter_main_menu();
                 self.game.phase = Phase::MainMenu;
                 self.sound("menuclick.mp3");
@@ -1470,6 +3009,7 @@ impl App {
                 }
             }
             Screen::Join => self.draw_join(),
+            Screen::Online => self.draw_online(),
             Screen::About => {
                 self.menu
                     .draw(&self.font, &self.sizes, &self.assets, &self.marquee, None);
@@ -1485,6 +3025,456 @@ impl App {
                 self.draw_abort_confirm();
             }
         }
+        self.draw_command_palette();
+    }
+
+    fn online_button(&self, label: &str, rect: (f32, f32, f32, f32), enabled: bool, active: bool) {
+        let accent = ui::YELLOW;
+        let fill = if !enabled {
+            Color::new(0.08, 0.08, 0.1, 1.0)
+        } else if active {
+            Color::new(0.20, 0.20, 0.10, 1.0)
+        } else {
+            Color::new(0.12, 0.12, 0.16, 1.0)
+        };
+        let border = if enabled {
+            accent
+        } else {
+            Color::new(0.3, 0.3, 0.35, 1.0)
+        };
+        draw_rectangle(rect.0, rect.1, rect.2, rect.3, fill);
+        draw_rectangle_lines(rect.0, rect.1, rect.2, rect.3, 1.0, border);
+        let w = self.font.measure_text_dyn(label, 0.68);
+        self.font.draw_text_dyn(
+            label,
+            rect.0 + (rect.2 - w) * 0.5,
+            rect.1 + 7.0,
+            0.68,
+            if enabled {
+                accent
+            } else {
+                Color::new(0.45, 0.45, 0.5, 1.0)
+            },
+        );
+    }
+
+    fn online_title(&self, text: &str) {
+        let w = self.font.measure_text_dyn(text, 1.05);
+        self.font
+            .draw_text_dyn(text, (640.0 - w) * 0.5, 10.0, 1.05, ui::YELLOW);
+    }
+
+    fn draw_online_lobby(&self, host: bool) {
+        let grey = Color::new(0.65, 0.65, 0.7, 1.0);
+        let green = Color::new(0.55, 1.0, 0.6, 1.0);
+        let roster = self.lobby_roster();
+        let rules = self.lobby_rules();
+        let (action, enabled) = if self.online.in_match() {
+            ("resume", true)
+        } else if host {
+            ("start_match", self.host_can_start())
+        } else if !self.online.client_connected {
+            ("connecting", false)
+        } else if self.online.local_ready {
+            ("cancel_ready", true)
+        } else {
+            ("ready", true)
+        };
+        let mode = match self.online.mode {
+            MatchMode::Deathmatch => "mode_dm",
+            MatchMode::TeamDeathmatch => "mode_tdm",
+        };
+        // Computer opponents are not in the local setup; show them as such.
+        let mut view = self.settings;
+        for (slot, claim) in self.online.claims.iter().enumerate() {
+            if let Some(style) = claim.and_then(|claim| claim.cpu) {
+                view.players[slot].kind = PlayerKind::Cpu;
+                view.players[slot].set_cpu_style(style);
+                if let Some(claim) = claim {
+                    view.players[slot].job = claim.job;
+                    view.players[slot].team = claim.team;
+                }
+            }
+        }
+        self.setup.draw_online(
+            &view,
+            rules,
+            &self.settings,
+            &roster,
+            &self.font,
+            &self.sizes,
+            &self.assets,
+            &|vk| keymap::key_name(vk, &self.data.keys),
+            &self.keyboards,
+            (action, enabled),
+            (mode, self.online.phase == OnlinePhase::HostLobby),
+            self.online.is_host(),
+        );
+
+        // Room and readiness, top left; the computers in the room, top right.
+        let code = self.online.room.clone().unwrap_or_default();
+        self.font
+            .draw_text_dyn(&format!("ROOM {code}"), 8.0, 4.0, 0.95, ui::YELLOW);
+        let total = self.online.claims.iter().flatten().count();
+        let (status, color) = if self.online.in_match() {
+            ("Changes apply next round".to_string(), WHITE)
+        } else if host {
+            let ready = self
+                .online
+                .peers
+                .iter()
+                .filter(|p| p.connected && p.ready)
+                .count();
+            (
+                format!("{} of {} computers ready", ready, self.online.peers.len()),
+                if self.online.peers.is_empty() {
+                    grey
+                } else {
+                    WHITE
+                },
+            )
+        } else if !self.online.client_connected {
+            ("Connecting to the host...".to_string(), grey)
+        } else if self.online.in_match() {
+            ("Changes apply from the next round".to_string(), WHITE)
+        } else if self.online.local_ready {
+            ("You are ready".to_string(), green)
+        } else {
+            ("Press ready when set".to_string(), WHITE)
+        };
+        if let Some(error) = &self.online.error {
+            self.font
+                .draw_text_dyn(error, 8.0, 28.0, 0.5, Color::new(1.0, 0.35, 0.35, 1.0));
+        } else {
+            self.font.draw_text_dyn(&status, 8.0, 28.0, 0.6, color);
+        }
+        self.font.draw_text_dyn(
+            &format!("{total} players in the match"),
+            8.0,
+            44.0,
+            0.52,
+            grey,
+        );
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (true, Some(server)) = (host, self.online.local_server) {
+            if let Some(ip) = crate::signal_server::lan_address() {
+                self.font.draw_text_dyn(
+                    &format!("Others: SERVER {ip}:{}", server.port()),
+                    8.0,
+                    58.0,
+                    0.45,
+                    ui::YELLOW,
+                );
+            }
+        }
+
+        let mut lines: Vec<(String, Color)> = Vec::new();
+        if host {
+            lines.push(("Host (you)".into(), WHITE));
+            for peer in &self.online.peers {
+                let state = if !peer.connected {
+                    "connecting"
+                } else if peer.ready {
+                    "ready"
+                } else {
+                    "not ready"
+                };
+                lines.push((
+                    format!("PC {}: {}", peer.id, state),
+                    if peer.connected && peer.ready {
+                        green
+                    } else {
+                        grey
+                    },
+                ));
+            }
+        } else {
+            lines.push(("Host".into(), WHITE));
+            lines.push((format!("You: PC {}", self.online.self_peer), WHITE));
+        }
+        let extra = lines.len().saturating_sub(5);
+        for (row, (text, color)) in lines.iter().take(5).enumerate() {
+            let text = if row == 4 && extra > 0 {
+                format!("+{} more", extra + 1)
+            } else {
+                text.clone()
+            };
+            self.font
+                .draw_text_dyn(&text, 470.0, 4.0 + 13.0 * row as f32, 0.5, *color);
+        }
+
+        if let Some(modal) = &self.modal {
+            ui::draw_modal(
+                modal,
+                &self.font,
+                &self.sizes,
+                &self.settings,
+                (self.mouse_x, self.mouse_y),
+                &self.modal_anim,
+                &self.previews,
+            );
+        }
+    }
+
+    fn draw_online(&self) {
+        let accent = ui::YELLOW;
+        let white = WHITE;
+        let grey = Color::new(0.65, 0.65, 0.7, 1.0);
+        let dim = Color::new(0.10, 0.10, 0.13, 1.0);
+
+        match self.online.phase {
+            OnlinePhase::Menu | OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin => {
+                self.online_title("ONLINE PLAY");
+                let server = if self.online.focus == OnlineFocus::Server {
+                    format!("SERVER: {}_", self.online.server_url)
+                } else if self.online.server_url.is_empty() {
+                    format!("SERVER: {}  (click to change)", self.online.server_display)
+                } else {
+                    format!("SERVER: {}  (click to change)", self.online.server_url)
+                };
+                draw_rectangle(
+                    OL_SERVER_ROW.0,
+                    OL_SERVER_ROW.1,
+                    OL_SERVER_ROW.2,
+                    OL_SERVER_ROW.3,
+                    dim,
+                );
+                draw_rectangle_lines(
+                    OL_SERVER_ROW.0,
+                    OL_SERVER_ROW.1,
+                    OL_SERVER_ROW.2,
+                    OL_SERVER_ROW.3,
+                    1.0,
+                    Color::new(0.5, 0.5, 0.55, 1.0),
+                );
+                self.font.draw_text_dyn(&server, 64.0, 75.0, 0.62, white);
+
+                let connecting = self.online.phase != OnlinePhase::Menu;
+                self.online_button("HOST GAME", OL_HOST_BTN, !connecting, false);
+                draw_rectangle(
+                    OL_CODE_BOX.0,
+                    OL_CODE_BOX.1,
+                    OL_CODE_BOX.2,
+                    OL_CODE_BOX.3,
+                    dim,
+                );
+                let border = if self.online.focus == OnlineFocus::Code {
+                    accent
+                } else {
+                    Color::new(0.45, 0.45, 0.5, 1.0)
+                };
+                draw_rectangle_lines(
+                    OL_CODE_BOX.0,
+                    OL_CODE_BOX.1,
+                    OL_CODE_BOX.2,
+                    OL_CODE_BOX.3,
+                    1.0,
+                    border,
+                );
+                let code = if self.online.code_input.is_empty() {
+                    "4 LETTERS".to_string()
+                } else if self.online.focus == OnlineFocus::Code {
+                    format!("{}_", self.online.code_input)
+                } else {
+                    self.online.code_input.clone()
+                };
+                let w = self.font.measure_text_dyn(&code, 0.74);
+                self.font.draw_text_dyn(
+                    &code,
+                    OL_CODE_BOX.0 + (OL_CODE_BOX.2 - w) * 0.5,
+                    OL_CODE_BOX.1 + 10.0,
+                    0.74,
+                    if self.online.code_input.is_empty() {
+                        grey
+                    } else {
+                        white
+                    },
+                );
+                self.online_button("JOIN", OL_JOIN_BTN, !connecting, false);
+
+                if self.online.phase == OnlinePhase::ConnectingHost {
+                    self.font
+                        .draw_text_dyn("Creating a room...", 60.0, 176.0, 0.64, white);
+                } else if self.online.phase == OnlinePhase::ConnectingJoin {
+                    self.font
+                        .draw_text_dyn("Joining the room...", 60.0, 176.0, 0.64, white);
+                } else {
+                    self.font.draw_text_dyn(
+                        "Host a room, or click an open room to join.",
+                        60.0,
+                        176.0,
+                        0.60,
+                        grey,
+                    );
+                }
+                if let Some(error) = &self.online.error {
+                    self.font.draw_text_dyn(
+                        error,
+                        60.0,
+                        202.0,
+                        0.60,
+                        Color::new(1.0, 0.35, 0.35, 1.0),
+                    );
+                }
+                self.font
+                    .draw_text_dyn("OPEN ROOMS  (click to join)", 60.0, 226.0, 0.60, accent);
+                if self.online.rooms.is_empty() {
+                    let line = if self.online.browse_connected {
+                        "No open rooms yet."
+                    } else if self.online.status.is_empty() {
+                        "Connecting to the server..."
+                    } else {
+                        self.online.status.as_str()
+                    };
+                    self.font
+                        .draw_text_dyn(line, 70.0, OL_ROOM_LIST_Y + 4.0, 0.62, grey);
+                } else {
+                    for (row, room) in self.online.rooms.iter().take(OL_ROOM_ROWS).enumerate() {
+                        let y = OL_ROOM_LIST_Y + row as f32 * 26.0;
+                        draw_rectangle(
+                            60.0,
+                            y - 2.0,
+                            520.0,
+                            24.0,
+                            Color::new(0.10, 0.10, 0.14, 0.9),
+                        );
+                        draw_rectangle_lines(
+                            60.0,
+                            y - 2.0,
+                            520.0,
+                            24.0,
+                            1.0,
+                            Color::new(0.4, 0.4, 0.45, 1.0),
+                        );
+                        let line = format!(
+                            "{}    {} computer{}",
+                            room.code,
+                            room.players,
+                            if room.players == 1 { "" } else { "s" }
+                        );
+                        self.font.draw_text_dyn(&line, 72.0, y + 2.0, 0.68, white);
+                    }
+                }
+                self.online_button("BACK", OL_BACK_BTN, true, false);
+            }
+            OnlinePhase::HostLobby | OnlinePhase::HostMatch => self.draw_online_lobby(true),
+            OnlinePhase::ClientLobby | OnlinePhase::ClientMatch => self.draw_online_lobby(false),
+        }
+    }
+
+    fn draw_command_palette(&self) {
+        if !self.palette.is_open() {
+            return;
+        }
+        let accent = ui::YELLOW;
+        let dim = Color::new(0.0, 0.0, 0.0, 0.45);
+        draw_rectangle(0.0, 0.0, 640.0, 480.0, dim);
+        draw_rectangle(
+            PALETTE_X,
+            PALETTE_Y,
+            PALETTE_W,
+            PALETTE_H,
+            Color::new(0.045, 0.045, 0.06, 0.96),
+        );
+        draw_rectangle_lines(PALETTE_X, PALETTE_Y, PALETTE_W, PALETTE_H, 1.0, accent);
+        draw_rectangle(
+            PALETTE_X + 1.0,
+            PALETTE_Y + 1.0,
+            PALETTE_W - 2.0,
+            PALETTE_INPUT_H - 1.0,
+            Color::new(0.0, 0.0, 0.0, 0.5),
+        );
+        self.font
+            .draw_text_dyn(">", PALETTE_X + 10.0, PALETTE_Y + 7.0, 0.72, accent);
+        let text_x = PALETTE_X + 30.0;
+        let query = self.palette.query();
+        if query.is_empty() {
+            self.font.draw_text_dyn(
+                "Search commands...",
+                text_x,
+                PALETTE_Y + 7.0,
+                0.66,
+                Color::new(0.55, 0.55, 0.6, 1.0),
+            );
+        } else {
+            let w = self
+                .font
+                .draw_text_dyn(query, text_x, PALETTE_Y + 7.0, 0.66, WHITE);
+            draw_line(
+                text_x + w + 1.0,
+                PALETTE_Y + 7.0,
+                text_x + w + 1.0,
+                PALETTE_Y + 25.0,
+                1.2,
+                accent,
+            );
+        }
+        draw_line(
+            PALETTE_X + 6.0,
+            PALETTE_LIST_Y - 3.0,
+            PALETTE_X + PALETTE_W - 6.0,
+            PALETTE_LIST_Y - 3.0,
+            1.0,
+            Color::new(1.0, 0.85, 0.2, 0.3),
+        );
+
+        let results = self.palette_results();
+        let selected = if results.is_empty() {
+            0
+        } else {
+            self.palette.selected().min(results.len() - 1)
+        };
+        if results.is_empty() {
+            self.font.draw_text_dyn(
+                "No matching commands",
+                PALETTE_X + 14.0,
+                PALETTE_LIST_Y + 5.0,
+                0.56,
+                Color::new(0.7, 0.7, 0.7, 1.0),
+            );
+        } else {
+            let first = palette_visible_start(selected, results.len());
+            for (row, &index) in results.iter().skip(first).take(PALETTE_ROWS).enumerate() {
+                let y = PALETTE_LIST_Y + row as f32 * PALETTE_ROW_H;
+                let is_selected = first + row == selected;
+                if is_selected {
+                    draw_rectangle(
+                        PALETTE_X + 5.0,
+                        y,
+                        PALETTE_W - 10.0,
+                        PALETTE_ROW_H - 2.0,
+                        Color::new(1.0, 0.85, 0.2, 0.16),
+                    );
+                    draw_rectangle(PALETTE_X + 5.0, y, 3.0, PALETTE_ROW_H - 2.0, accent);
+                }
+                let color = if is_selected { accent } else { WHITE };
+                self.font.draw_text_dyn(
+                    PALETTE_ITEMS[index].title,
+                    PALETTE_X + 16.0,
+                    y + 4.0,
+                    0.62,
+                    color,
+                );
+            }
+        }
+
+        let footer_y = PALETTE_Y + PALETTE_H - 20.0;
+        draw_line(
+            PALETTE_X + 6.0,
+            footer_y - 4.0,
+            PALETTE_X + PALETTE_W - 6.0,
+            footer_y - 4.0,
+            1.0,
+            Color::new(1.0, 0.85, 0.2, 0.18),
+        );
+        self.font.draw_text_dyn(
+            "Up/Down select   Enter run   Esc close",
+            PALETTE_X + 12.0,
+            footer_y,
+            0.4,
+            Color::new(0.65, 0.65, 0.7, 1.0),
+        );
     }
 
     fn draw_mana_bars(&self) {
@@ -2105,7 +4095,7 @@ impl App {
                 ui::label_scaled_from_centre(
                     font,
                     sizes,
-                    "main_menu",
+                    self.main_menu_label(),
                     380.0,
                     370.0,
                     1.1,
@@ -2429,7 +4419,7 @@ impl App {
         ui::label_scaled_from_centre(
             &self.font,
             &self.sizes,
-            "main_menu",
+            self.main_menu_label(),
             350.0,
             350.0,
             base,
@@ -2579,7 +4569,7 @@ impl App {
         let autostart = match self.screen {
             Screen::MainMenu => true,
             Screen::Match => self.game.phase == Phase::Playing,
-            Screen::Setup | Screen::Join | Screen::About => false,
+            Screen::Setup | Screen::Join | Screen::About | Screen::Online => false,
         };
         if self.settings.music
             && self.music.available()
@@ -2616,6 +4606,16 @@ impl App {
     /// Setup feedback for an on/off flag: `on.mp3` when it turns on, `off.mp3`
     /// when it turns off (B12: the original,
     /// `ProcessGamestate, Unit1.pas 4868-5109`, played them the other way round).
+    /// The result screens' leave button: after an online match it goes back
+    /// to the lobby instead of the main menu.
+    fn main_menu_label(&self) -> &'static str {
+        if self.online.in_match() && self.game.phase == Phase::MatchOver {
+            "back_to_lobby"
+        } else {
+            "main_menu"
+        }
+    }
+
     fn flag_sound(&mut self, new_value: bool) {
         self.sound(if new_value { "on.mp3" } else { "off.mp3" });
     }
@@ -2775,6 +4775,16 @@ pub fn clear_frame() {
 }
 
 /// Unused helper reserved for the debug browser / future overlays.
+fn palette_visible_start(selected: usize, count: usize) -> usize {
+    if count <= PALETTE_ROWS {
+        0
+    } else {
+        selected
+            .saturating_sub(PALETTE_ROWS - 1)
+            .min(count - PALETTE_ROWS)
+    }
+}
+
 pub fn draw_border(rect: Rect, color: Color) {
     draw_rectangle(rect.x, rect.y, rect.w, rect.h, color);
     crate::ui::draw_frame(rect.x, rect.y, rect.w, rect.h, 1.0, color);

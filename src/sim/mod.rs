@@ -235,6 +235,59 @@ impl Game {
         self.pending_sounds.push(SoundCue { name, x: None });
     }
 
+    /// FNV-1a digest of the semantic state that peers must keep identical.
+    pub fn state_digest(&self) -> u64 {
+        fn mix(hash: &mut u64, value: u64) {
+            *hash ^= value;
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        mix(&mut hash, self.rng.seed() as u64);
+        mix(&mut hash, self.game_time.to_bits());
+        mix(&mut hash, self.phase_timer.to_bits());
+        mix(&mut hash, self.remaining_games as u64);
+        for &score in &self.scores {
+            mix(&mut hash, score as u64);
+        }
+        for &score in &self.team_scores {
+            mix(&mut hash, score as u64);
+        }
+        for worm in &self.worms {
+            mix(&mut hash, worm.active as u64);
+            mix(&mut hash, worm.alive as u64);
+            mix(&mut hash, worm.job.code() as u64);
+            mix(&mut hash, worm.x.to_bits());
+            mix(&mut hash, worm.y.to_bits());
+            mix(&mut hash, worm.heading.to_bits());
+            mix(&mut hash, worm.mana.to_bits());
+        }
+        for slot in &self.bonus.slots {
+            mix(&mut hash, slot.phase.code() as u64);
+            mix(&mut hash, slot.kind as u64);
+            mix(&mut hash, slot.x as i64 as u64);
+            mix(&mut hash, slot.y as i64 as u64);
+            mix(&mut hash, slot.timer.to_bits());
+        }
+        let counts = [
+            self.entities.killer_fireballs.len(),
+            self.entities.fireballs.len(),
+            self.entities.bullets.len(),
+            self.entities.shooter_volleys.len(),
+            self.entities.lasers.len(),
+            self.entities.rockets.len(),
+            self.entities.atomics.len(),
+            self.entities.bombs.len(),
+            self.entities.diggers.len(),
+            self.entities.xonixes.len(),
+            self.entities.viruses.len(),
+            self.entities.rips.len(),
+        ];
+        for count in counts {
+            mix(&mut hash, count as u64);
+        }
+        hash
+    }
+
     /// Build a game with an explicit RNG seed. The normal constructor mirrors
     /// the original's clock-derived startup seed; tests and replays use this
     /// so the same inputs produce the same match.
@@ -570,6 +623,13 @@ impl Game {
                 self.record_graves();
             }
             Phase::RoundOver => {
+                // Roster changes made during the round take effect now, so
+                // nobody who left is waited for and whoever joined can ready up.
+                for (index, setup) in std::mem::take(&mut self.pending_roster) {
+                    self.settings.players[index] = setup;
+                    self.job_rolled[index] = false;
+                    self.ready[index] = false;
+                }
                 // Each human latches ready independently when their own fire
                 // key is pressed. CPU players are ready immediately.
                 for i in self.active_indices() {
@@ -1209,60 +1269,6 @@ mod tests {
         assert!(spawned, "no bonus slot left the cooldown phase");
     }
 
-    /// FNV-1a over the semantic state a replay must preserve.
-    fn mix(hash: &mut u64, value: u64) {
-        *hash ^= value;
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-
-    fn replay_digest(game: &Game) -> u64 {
-        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        mix(&mut hash, game.rng.seed() as u64);
-        mix(&mut hash, game.game_time.to_bits());
-        mix(&mut hash, game.phase_timer.to_bits());
-        mix(&mut hash, game.remaining_games as u64);
-        for &score in &game.scores {
-            mix(&mut hash, score as u64);
-        }
-        for &score in &game.team_scores {
-            mix(&mut hash, score as u64);
-        }
-        for worm in &game.worms {
-            mix(&mut hash, worm.active as u64);
-            mix(&mut hash, worm.alive as u64);
-            mix(&mut hash, worm.job.code() as u64);
-            mix(&mut hash, worm.x.to_bits());
-            mix(&mut hash, worm.y.to_bits());
-            mix(&mut hash, worm.heading.to_bits());
-            mix(&mut hash, worm.mana.to_bits());
-        }
-        for slot in &game.bonus.slots {
-            mix(&mut hash, slot.phase.code() as u64);
-            mix(&mut hash, slot.kind as u64);
-            mix(&mut hash, slot.x as i64 as u64);
-            mix(&mut hash, slot.y as i64 as u64);
-            mix(&mut hash, slot.timer.to_bits());
-        }
-        let counts = [
-            game.entities.killer_fireballs.len(),
-            game.entities.fireballs.len(),
-            game.entities.bullets.len(),
-            game.entities.shooter_volleys.len(),
-            game.entities.lasers.len(),
-            game.entities.rockets.len(),
-            game.entities.atomics.len(),
-            game.entities.bombs.len(),
-            game.entities.diggers.len(),
-            game.entities.xonixes.len(),
-            game.entities.viruses.len(),
-            game.entities.rips.len(),
-        ];
-        for count in counts {
-            mix(&mut hash, count as u64);
-        }
-        hash
-    }
-
     /// Drive a fixed six-second replay with scripted turning and fire. Round
     /// start, bonus spawns, projectiles and death all consume the seeded RNG.
     fn run_replay(seed: u32) -> (u64, usize) {
@@ -1289,7 +1295,7 @@ mod tests {
                 break;
             }
         }
-        (replay_digest(&game), frames)
+        (game.state_digest(), frames)
     }
 
     #[test]
