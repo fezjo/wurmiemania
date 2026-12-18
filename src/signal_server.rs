@@ -405,6 +405,26 @@ pub fn run_dedicated(addr: SocketAddr) -> std::io::Result<()> {
     }
 }
 
+/// [`lan_address`], looked up once (the answer does not change while playing).
+pub fn lan_address_cached() -> Option<std::net::IpAddr> {
+    static ADDRESS: std::sync::OnceLock<Option<std::net::IpAddr>> = std::sync::OnceLock::new();
+    *ADDRESS.get_or_init(lan_address)
+}
+
+/// `ws://localhost:8787/ws` shown with this computer's network address, which
+/// is what other computers have to type. Anything else is returned as is.
+pub fn shown_address(url: &str) -> String {
+    let local = ["localhost", "127.0.0.1", "[::1]"];
+    for name in local {
+        if let Some(rest) = url.strip_prefix("ws://").and_then(|r| r.strip_prefix(name)) {
+            if let Some(ip) = lan_address_cached() {
+                return format!("ws://{ip}{rest}");
+            }
+        }
+    }
+    url.to_string()
+}
+
 /// Best guess of this computer's address on the local network.
 pub fn lan_address() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -528,5 +548,19 @@ mod tests {
         let mut reply = String::new();
         stream.read_to_string(&mut reply).unwrap();
         assert!(reply.contains("\"ok\":true"), "{reply}");
+    }
+
+    #[test]
+    fn only_local_addresses_are_replaced_for_display() {
+        assert_eq!(
+            shown_address("wss://wurmiemania.koniky.xyz/ws"),
+            "wss://wurmiemania.koniky.xyz/ws"
+        );
+        assert_eq!(
+            shown_address("ws://10.1.2.3:9000/ws"),
+            "ws://10.1.2.3:9000/ws"
+        );
+        let shown = shown_address("ws://localhost:8787/ws");
+        assert!(shown.ends_with(":8787/ws"));
     }
 }

@@ -130,6 +130,7 @@ pub struct App {
 
     screen: Screen,
     online: OnlineState,
+    online_menu: ui::OnlineMenu,
     /// F12 command palette. It pauses whatever screen is underneath while open.
     palette: CommandPalette,
     /// Index of the last palette command that ran, promoted on the next open.
@@ -203,14 +204,6 @@ const PALETTE_ITEMS: [Item; 2] = [
         keywords: "exit close",
     },
 ];
-const OL_SERVER_ROW: (f32, f32, f32, f32) = (55.0, 68.0, 530.0, 30.0);
-const OL_HOST_BTN: (f32, f32, f32, f32) = (65.0, 112.0, 225.0, 44.0);
-const OL_CODE_BOX: (f32, f32, f32, f32) = (305.0, 112.0, 185.0, 44.0);
-const OL_JOIN_BTN: (f32, f32, f32, f32) = (505.0, 112.0, 95.0, 44.0);
-const OL_BACK_BTN: (f32, f32, f32, f32) = (55.0, 420.0, 120.0, 34.0);
-
-const OL_ROOM_LIST_Y: f32 = 244.0;
-const OL_ROOM_ROWS: usize = 5;
 
 const PALETTE_X: f32 = 70.0;
 const PALETTE_Y: f32 = 112.0;
@@ -223,6 +216,24 @@ const PALETTE_H: f32 = PALETTE_INPUT_H + 4.0 + PALETTE_ROW_H * PALETTE_ROWS as f
 
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
+    /// Screenshot hook: the online menu with a few open rooms.
+    pub fn debug_open_online_menu(&mut self) {
+        self.online.clear_lobby();
+        self.online.browse_connected = true;
+        self.online.server_display = "ws://localhost:8787/ws".into();
+        self.online.rooms = vec![
+            net_bridge::RoomInfo {
+                code: "ATHH".into(),
+                players: 1,
+            },
+            net_bridge::RoomInfo {
+                code: "QWRZ".into(),
+                players: 3,
+            },
+        ];
+        self.screen = Screen::Online;
+    }
+
     /// Screenshot hook: a populated online lobby without a server.
     pub fn debug_open_online(&mut self, host: bool) {
         self.online.clear_lobby();
@@ -672,6 +683,7 @@ impl App {
             quick_bind_device: None,
             screen: Screen::MainMenu,
             online: OnlineState::default(),
+            online_menu: ui::OnlineMenu::new(),
             palette: CommandPalette::new(),
             palette_recent: None,
             snap: InputSnapshot::default(),
@@ -2099,39 +2111,34 @@ impl App {
         }
     }
     fn online_click(&mut self) {
-        let m = (self.mouse_x, self.mouse_y);
-        let hit = |r: (f32, f32, f32, f32)| hit_rect(r.0, r.1, r.2, r.3, m.0, m.1);
         match self.online.phase {
             OnlinePhase::Menu | OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin => {
-                if hit(OL_BACK_BTN) {
-                    self.leave_online_to_main();
-                } else if self.online.phase == OnlinePhase::Menu {
-                    if hit(OL_SERVER_ROW) {
+                let Some(hit) = self.online_menu.click() else {
+                    return;
+                };
+                let in_menu = self.online.phase == OnlinePhase::Menu;
+                match hit {
+                    ui::OnlineMenuHit::Back => self.leave_online_to_main(),
+                    ui::OnlineMenuHit::Server if in_menu => {
                         self.online.focus = OnlineFocus::Server;
                         self.online.error = None;
                         self.sound("menuclick.mp3");
-                    } else if hit(OL_CODE_BOX) {
+                    }
+                    ui::OnlineMenuHit::Code if in_menu => {
                         self.online.focus = OnlineFocus::Code;
                         self.online.error = None;
                         self.sound("menuclick.mp3");
-                    } else if hit(OL_HOST_BTN) {
-                        self.start_host_connect();
-                    } else if hit(OL_JOIN_BTN) {
-                        self.start_join_connect();
-                    } else {
-                        let row = ((self.mouse_y - OL_ROOM_LIST_Y) / 26.0) as i32;
-                        if self.mouse_x >= 70.0
-                            && self.mouse_x <= 570.0
-                            && row >= 0
-                            && (row as usize) < OL_ROOM_ROWS
-                        {
-                            if let Some(room) = self.online.rooms.get(row as usize) {
-                                self.online.code_input = room.code.clone();
-                                self.start_join_connect();
-                                self.sound("menuclick.mp3");
-                            }
+                    }
+                    ui::OnlineMenuHit::Host if in_menu => self.start_host_connect(),
+                    ui::OnlineMenuHit::Join if in_menu => self.start_join_connect(),
+                    ui::OnlineMenuHit::Room(row) if in_menu => {
+                        if let Some(room) = self.online.rooms.get(row) {
+                            self.online.code_input = room.code.clone();
+                            self.start_join_connect();
+                            self.sound("menuclick.mp3");
                         }
                     }
+                    _ => {}
                 }
             }
             OnlinePhase::HostLobby | OnlinePhase::ClientLobby => self.lobby_click(),
@@ -2170,6 +2177,14 @@ impl App {
     fn tick_online(&mut self, dt: f64) {
         if self.online.in_match() {
             self.tick_online_match_step(dt);
+        }
+        if matches!(
+            self.online.phase,
+            OnlinePhase::Menu | OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin
+        ) {
+            let busy = self.online.phase != OnlinePhase::Menu;
+            self.online_menu
+                .hover(self.online.rooms.len(), busy, self.mouse_x, self.mouse_y);
         }
         if !self.online.in_lobby() && !self.online.in_match() {
             // The lobby ended (host left, connection lost): give back any
@@ -3036,42 +3051,6 @@ impl App {
         self.draw_command_palette();
     }
 
-    fn online_button(&self, label: &str, rect: (f32, f32, f32, f32), enabled: bool, active: bool) {
-        let accent = ui::YELLOW;
-        let fill = if !enabled {
-            Color::new(0.08, 0.08, 0.1, 1.0)
-        } else if active {
-            Color::new(0.20, 0.20, 0.10, 1.0)
-        } else {
-            Color::new(0.12, 0.12, 0.16, 1.0)
-        };
-        let border = if enabled {
-            accent
-        } else {
-            Color::new(0.3, 0.3, 0.35, 1.0)
-        };
-        draw_rectangle(rect.0, rect.1, rect.2, rect.3, fill);
-        draw_rectangle_lines(rect.0, rect.1, rect.2, rect.3, 1.0, border);
-        let w = self.font.measure_text_dyn(label, 0.68);
-        self.font.draw_text_dyn(
-            label,
-            rect.0 + (rect.2 - w) * 0.5,
-            rect.1 + 7.0,
-            0.68,
-            if enabled {
-                accent
-            } else {
-                Color::new(0.45, 0.45, 0.5, 1.0)
-            },
-        );
-    }
-
-    fn online_title(&self, text: &str) {
-        let w = self.font.measure_text_dyn(text, 1.05);
-        self.font
-            .draw_text_dyn(text, (640.0 - w) * 0.5, 10.0, 1.05, ui::YELLOW);
-    }
-
     fn draw_online_lobby(&self, host: bool) {
         let grey = Color::new(0.65, 0.65, 0.7, 1.0);
         let green = Color::new(0.55, 1.0, 0.6, 1.0);
@@ -3225,146 +3204,65 @@ impl App {
         }
     }
 
-    fn draw_online(&self) {
-        let accent = ui::YELLOW;
-        let white = WHITE;
-        let grey = Color::new(0.65, 0.65, 0.7, 1.0);
-        let dim = Color::new(0.10, 0.10, 0.13, 1.0);
+    fn draw_online_menu(&self) {
+        let busy = self.online.phase != OnlinePhase::Menu;
+        let server_text = if self.online.focus == OnlineFocus::Server {
+            // Editing: exactly what is typed.
+            self.online.server_url.clone()
+        } else {
+            let url = if self.online.server_url.is_empty() {
+                self.online.server_display.as_str()
+            } else {
+                self.online.server_url.as_str()
+            };
+            // localhost means nothing to other computers: show the LAN address.
+            #[cfg(not(target_arch = "wasm32"))]
+            let shown = crate::signal_server::shown_address(url);
+            #[cfg(target_arch = "wasm32")]
+            let shown = url.to_string();
+            shown
+        };
+        let server = server_text.as_str();
+        let message = if let Some(error) = &self.online.error {
+            Some((error.as_str(), true))
+        } else if self.online.phase == OnlinePhase::ConnectingHost {
+            Some(("Creating a room...", false))
+        } else if self.online.phase == OnlinePhase::ConnectingJoin {
+            Some(("Joining the room...", false))
+        } else {
+            None
+        };
+        let empty_note = if self.online.browse_connected {
+            "No open rooms yet."
+        } else if self.online.status.is_empty() {
+            "Connecting to the server..."
+        } else {
+            self.online.status.as_str()
+        };
+        let rooms: Vec<(String, u32)> = self
+            .online
+            .rooms
+            .iter()
+            .map(|room| (room.code.clone(), room.players))
+            .collect();
+        let view = ui::OnlineMenuView {
+            server,
+            editing_server: self.online.focus == OnlineFocus::Server,
+            code: &self.online.code_input,
+            editing_code: self.online.focus == OnlineFocus::Code,
+            busy,
+            message,
+            rooms: &rooms,
+            empty_note,
+        };
+        self.online_menu
+            .draw(&view, &self.font, &self.sizes, &self.assets);
+    }
 
+    fn draw_online(&self) {
         match self.online.phase {
             OnlinePhase::Menu | OnlinePhase::ConnectingHost | OnlinePhase::ConnectingJoin => {
-                self.online_title("ONLINE PLAY");
-                let server = if self.online.focus == OnlineFocus::Server {
-                    format!("SERVER: {}_", self.online.server_url)
-                } else if self.online.server_url.is_empty() {
-                    format!("SERVER: {}  (click to change)", self.online.server_display)
-                } else {
-                    format!("SERVER: {}  (click to change)", self.online.server_url)
-                };
-                draw_rectangle(
-                    OL_SERVER_ROW.0,
-                    OL_SERVER_ROW.1,
-                    OL_SERVER_ROW.2,
-                    OL_SERVER_ROW.3,
-                    dim,
-                );
-                draw_rectangle_lines(
-                    OL_SERVER_ROW.0,
-                    OL_SERVER_ROW.1,
-                    OL_SERVER_ROW.2,
-                    OL_SERVER_ROW.3,
-                    1.0,
-                    Color::new(0.5, 0.5, 0.55, 1.0),
-                );
-                self.font.draw_text_dyn(&server, 64.0, 75.0, 0.62, white);
-
-                let connecting = self.online.phase != OnlinePhase::Menu;
-                self.online_button("HOST GAME", OL_HOST_BTN, !connecting, false);
-                draw_rectangle(
-                    OL_CODE_BOX.0,
-                    OL_CODE_BOX.1,
-                    OL_CODE_BOX.2,
-                    OL_CODE_BOX.3,
-                    dim,
-                );
-                let border = if self.online.focus == OnlineFocus::Code {
-                    accent
-                } else {
-                    Color::new(0.45, 0.45, 0.5, 1.0)
-                };
-                draw_rectangle_lines(
-                    OL_CODE_BOX.0,
-                    OL_CODE_BOX.1,
-                    OL_CODE_BOX.2,
-                    OL_CODE_BOX.3,
-                    1.0,
-                    border,
-                );
-                let code = if self.online.code_input.is_empty() {
-                    "4 LETTERS".to_string()
-                } else if self.online.focus == OnlineFocus::Code {
-                    format!("{}_", self.online.code_input)
-                } else {
-                    self.online.code_input.clone()
-                };
-                let w = self.font.measure_text_dyn(&code, 0.74);
-                self.font.draw_text_dyn(
-                    &code,
-                    OL_CODE_BOX.0 + (OL_CODE_BOX.2 - w) * 0.5,
-                    OL_CODE_BOX.1 + 10.0,
-                    0.74,
-                    if self.online.code_input.is_empty() {
-                        grey
-                    } else {
-                        white
-                    },
-                );
-                self.online_button("JOIN", OL_JOIN_BTN, !connecting, false);
-
-                if self.online.phase == OnlinePhase::ConnectingHost {
-                    self.font
-                        .draw_text_dyn("Creating a room...", 60.0, 176.0, 0.64, white);
-                } else if self.online.phase == OnlinePhase::ConnectingJoin {
-                    self.font
-                        .draw_text_dyn("Joining the room...", 60.0, 176.0, 0.64, white);
-                } else {
-                    self.font.draw_text_dyn(
-                        "Host a room, or click an open room to join.",
-                        60.0,
-                        176.0,
-                        0.60,
-                        grey,
-                    );
-                }
-                if let Some(error) = &self.online.error {
-                    self.font.draw_text_dyn(
-                        error,
-                        60.0,
-                        202.0,
-                        0.60,
-                        Color::new(1.0, 0.35, 0.35, 1.0),
-                    );
-                }
-                self.font
-                    .draw_text_dyn("OPEN ROOMS  (click to join)", 60.0, 226.0, 0.60, accent);
-                if self.online.rooms.is_empty() {
-                    let line = if self.online.browse_connected {
-                        "No open rooms yet."
-                    } else if self.online.status.is_empty() {
-                        "Connecting to the server..."
-                    } else {
-                        self.online.status.as_str()
-                    };
-                    self.font
-                        .draw_text_dyn(line, 70.0, OL_ROOM_LIST_Y + 4.0, 0.62, grey);
-                } else {
-                    for (row, room) in self.online.rooms.iter().take(OL_ROOM_ROWS).enumerate() {
-                        let y = OL_ROOM_LIST_Y + row as f32 * 26.0;
-                        draw_rectangle(
-                            60.0,
-                            y - 2.0,
-                            520.0,
-                            24.0,
-                            Color::new(0.10, 0.10, 0.14, 0.9),
-                        );
-                        draw_rectangle_lines(
-                            60.0,
-                            y - 2.0,
-                            520.0,
-                            24.0,
-                            1.0,
-                            Color::new(0.4, 0.4, 0.45, 1.0),
-                        );
-                        let line = format!(
-                            "{}    {} computer{}",
-                            room.code,
-                            room.players,
-                            if room.players == 1 { "" } else { "s" }
-                        );
-                        self.font.draw_text_dyn(&line, 72.0, y + 2.0, 0.68, white);
-                    }
-                }
-                self.online_button("BACK", OL_BACK_BTN, true, false);
+                self.draw_online_menu();
             }
             OnlinePhase::HostLobby | OnlinePhase::HostMatch => self.draw_online_lobby(true),
             OnlinePhase::ClientLobby | OnlinePhase::ClientMatch => self.draw_online_lobby(false),

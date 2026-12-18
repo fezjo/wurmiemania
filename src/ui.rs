@@ -897,6 +897,209 @@ fn bottom_values(settings: &Settings) -> Vec<(SetupHit, String, f32, f32, f32)> 
     v
 }
 
+// ---------------------------------------------------------------------------
+// Online menu (before the lobby): host, join by code, open rooms
+// ---------------------------------------------------------------------------
+
+/// What the pointer can act on in the online menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OnlineMenuHit {
+    Back,
+    Server,
+    Host,
+    Code,
+    Join,
+    Room(usize),
+}
+
+/// Everything the online menu shows; the app owns the state.
+pub struct OnlineMenuView<'a> {
+    pub server: &'a str,
+    pub editing_server: bool,
+    pub code: &'a str,
+    pub editing_code: bool,
+    /// Host and Join are unavailable while connecting.
+    pub busy: bool,
+    /// One line under the actions: progress, or an error (`true`).
+    pub message: Option<(&'a str, bool)>,
+    pub rooms: &'a [(String, u32)],
+    /// Shown instead of the room list when it is empty.
+    pub empty_note: &'a str,
+}
+
+const OM_X: f32 = 26.0;
+const OM_SERVER: (f32, f32, f32, f32) = (OM_X, 84.0, 590.0, 20.0);
+const OM_HOST: (f32, f32, f32, f32) = (OM_X, 122.0, 130.0, 20.0);
+const OM_CODE: (f32, f32, f32, f32) = (170.0, 154.0, 110.0, 20.0);
+const OM_JOIN: (f32, f32, f32, f32) = (310.0, 154.0, 52.0, 20.0);
+const OM_ROOMS_Y: f32 = 224.0;
+const OM_ROOM_H: f32 = 20.0;
+pub const OM_MAX_ROOMS: usize = 9;
+const OM_MESSAGE_Y: f32 = 198.0;
+
+pub struct OnlineMenu {
+    pub hovered: Option<OnlineMenuHit>,
+    anim: HoverState<OnlineMenuHit>,
+}
+
+impl Default for OnlineMenu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OnlineMenu {
+    pub fn new() -> Self {
+        Self {
+            hovered: None,
+            anim: HoverState::new(),
+        }
+    }
+
+    pub fn hit_test(rooms: usize, busy: bool, mx: f32, my: f32) -> Option<OnlineMenuHit> {
+        if hit((574.0, 454.0, 48.0 * 1.1, 15.0 * 1.1), mx, my) {
+            return Some(OnlineMenuHit::Back);
+        }
+        if hit(OM_SERVER, mx, my) {
+            return Some(OnlineMenuHit::Server);
+        }
+        if busy {
+            return None;
+        }
+        if hit(OM_HOST, mx, my) {
+            return Some(OnlineMenuHit::Host);
+        }
+        if hit(OM_CODE, mx, my) {
+            return Some(OnlineMenuHit::Code);
+        }
+        if hit(OM_JOIN, mx, my) {
+            return Some(OnlineMenuHit::Join);
+        }
+        (0..rooms.min(OM_MAX_ROOMS))
+            .find(|&row| {
+                hit(
+                    (
+                        OM_X + 14.0,
+                        OM_ROOMS_Y + 22.0 + row as f32 * OM_ROOM_H,
+                        360.0,
+                        OM_ROOM_H - 2.0,
+                    ),
+                    mx,
+                    my,
+                )
+            })
+            .map(OnlineMenuHit::Room)
+    }
+
+    pub fn hover(&mut self, rooms: usize, busy: bool, mx: f32, my: f32) {
+        self.hovered = Self::hit_test(rooms, busy, mx, my);
+        self.anim
+            .update(self.hovered, macroquad::prelude::get_frame_time());
+    }
+
+    pub fn click(&self) -> Option<OnlineMenuHit> {
+        self.hovered
+    }
+
+    pub fn draw(&self, view: &OnlineMenuView, font: &Font, sizes: &LabelSizes, assets: &Assets) {
+        if let Some(entry) = assets.find("gfx", "wurmiemania") {
+            if let Some(sprite) = assets.get(entry) {
+                draw_texture_ex(
+                    &sprite.texture,
+                    LOGO_X,
+                    LOGO_SETUP_Y,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(Vec2::new(LOGO_SIZE, LOGO_SIZE)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let anim = &self.anim;
+        let grey = Color::new(0.55, 0.55, 0.6, 1.0);
+        let action = |text: &str, rect: (f32, f32, f32, f32), id: OnlineMenuHit, enabled: bool| {
+            let color = if enabled { MENU_COLOR } else { grey };
+            let scale = if enabled { anim.get(id) } else { 1.0 };
+            text_scaled_from_centre(font, text, rect.0, rect.1, 1.2, 1.2 * scale, color);
+        };
+        let blink = (macroquad::prelude::get_time() * 2.0) as i64 % 2 == 0;
+        let caret = |editing: bool| if editing && blink { "_" } else { "" };
+
+        // Server: label, then the address in the value colour.
+        text_scaled_from_centre(font, "Server:", OM_X, OM_SERVER.1, 1.1, 1.1, MENU_COLOR);
+        let server = format!("{}{}", view.server, caret(view.editing_server));
+        let hovered = anim.get(OnlineMenuHit::Server);
+        text_scaled_from_centre(font, &server, 120.0, OM_SERVER.1, 1.0, hovered, CYAN);
+
+        action("Host game", OM_HOST, OnlineMenuHit::Host, !view.busy);
+
+        text_scaled_from_centre(font, "Join room:", OM_X, OM_CODE.1, 1.2, 1.2, MENU_COLOR);
+        let code = if view.code.is_empty() && !view.editing_code {
+            ("4 letters".to_string(), grey)
+        } else {
+            (format!("{}{}", view.code, caret(view.editing_code)), CYAN)
+        };
+        let code_scale = if view.busy {
+            1.0
+        } else {
+            anim.get(OnlineMenuHit::Code)
+        };
+        text_scaled_from_centre(font, &code.0, OM_CODE.0, OM_CODE.1, 1.0, code_scale, code.1);
+        action("Join", OM_JOIN, OnlineMenuHit::Join, !view.busy);
+
+        if let Some((message, is_error)) = view.message {
+            let color = if is_error { RED } else { MENU_COLOR };
+            text_scaled_from_centre(font, message, OM_X, OM_MESSAGE_Y, 0.9, 0.9, color);
+        }
+
+        text_scaled_from_centre(
+            font,
+            "Open rooms:",
+            OM_X,
+            OM_ROOMS_Y - 4.0 - 2.0,
+            1.1,
+            1.1,
+            MENU_COLOR,
+        );
+        if view.rooms.is_empty() {
+            text_scaled_from_centre(
+                font,
+                view.empty_note,
+                OM_X + 14.0,
+                OM_ROOMS_Y + 22.0,
+                0.9,
+                0.9,
+                grey,
+            );
+        }
+        for (row, (code, players)) in view.rooms.iter().take(OM_MAX_ROOMS).enumerate() {
+            let line = format!(
+                "{code}   {players} {}",
+                if *players == 1 {
+                    "computer"
+                } else {
+                    "computers"
+                }
+            );
+            let y = OM_ROOMS_Y + 22.0 + row as f32 * OM_ROOM_H;
+            let scale = anim.get(OnlineMenuHit::Room(row));
+            text_scaled_from_centre(font, &line, OM_X + 14.0, y, 1.0, scale, CYAN);
+        }
+
+        label_scaled_from_centre(
+            font,
+            sizes,
+            "back",
+            574.0,
+            454.0,
+            1.1,
+            1.1 * anim.get(OnlineMenuHit::Back),
+            MENU_COLOR,
+        );
+    }
+}
+
 /// Online lobby Ready / Start button: x, y, width, height.
 const ONLINE_ACTION: (f32, f32, f32, f32) = (340.0, 346.0, 200.0, 22.0);
 
