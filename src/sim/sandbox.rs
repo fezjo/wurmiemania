@@ -183,6 +183,19 @@ impl Game {
         }
     }
 
+    /// Set the controlled worm's job to one of the 20 real jobs.
+    pub fn sandbox_set_job(&mut self, job: Job) {
+        if job.menu_position().is_none() {
+            return;
+        }
+        let Some(i) = self.sandbox.as_ref().map(|sb| sb.controlled) else {
+            return;
+        };
+        self.worms[i].job = job;
+        self.settings.players[i].job = job as u8;
+        self.cue("menuclick.mp3");
+    }
+
     /// Step the controlled worm's job by `delta` through the 20 real jobs in
     /// the setup menu's order (`Job::MENU_ORDER` without Random).
     pub fn sandbox_cycle_job(&mut self, delta: i32) {
@@ -194,9 +207,7 @@ impl Game {
             .position(|j| *j == self.worms[i].job)
             .unwrap_or(0) as i32;
         let next = order[(pos + delta).rem_euclid(20) as usize];
-        self.worms[i].job = next;
-        self.settings.players[i].job = next as u8;
-        self.cue("menuclick.mp3");
+        self.sandbox_set_job(next);
     }
 
     /// Adjust the sandbox movement speed by one step. Only the sign of
@@ -495,6 +506,24 @@ mod tests {
         g.sandbox_cycle_job(-3);
         assert_eq!(g.worms[0].job, Job::Erector);
         assert_eq!(g.settings.players[0].job, g.worms[0].job as u8);
+    }
+
+    #[test]
+    fn job_numbers_follow_the_setup_order() {
+        assert_eq!(Job::Killer.menu_position(), Some(1));
+        assert_eq!(Job::Shooter.menu_position(), Some(2));
+        assert_eq!(Job::Erector.menu_position(), Some(20));
+        assert_eq!(Job::Random.menu_position(), None);
+    }
+
+    #[test]
+    fn set_job_accepts_only_real_jobs_and_updates_the_saved_slot() {
+        let mut g = game();
+        g.sandbox_set_job(Job::Erector);
+        assert_eq!(g.worms[0].job, Job::Erector);
+        assert_eq!(g.settings.players[0].job, Job::Erector.code());
+        g.sandbox_set_job(Job::Random);
+        assert_eq!(g.worms[0].job, Job::Erector);
     }
 
     #[test]

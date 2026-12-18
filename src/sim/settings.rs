@@ -299,6 +299,16 @@ impl Job {
         }
     }
 
+    /// 1-based position in the setup job picker (`MENU_ORDER` without
+    /// `Random`), used for display numbers.
+    pub fn menu_position(self) -> Option<usize> {
+        Self::MENU_ORDER
+            .iter()
+            .take(Self::MENU_ORDER.len() - 1)
+            .position(|&job| job == self)
+            .map(|index| index + 1)
+    }
+
     /// One-line description shown in the job preview. Every real job uses the
     /// exact wording from the main-menu marquee (`marquee::TEXT`); `Random`
     /// has no marquee line and gets a short port-only one.

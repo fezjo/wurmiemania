@@ -133,6 +133,8 @@ pub struct App {
     online_menu: ui::OnlineMenu,
     /// F12 command palette. It pauses whatever screen is underneath while open.
     palette: CommandPalette,
+    /// Whether the open palette lists commands or the sandbox job picker.
+    palette_mode: PaletteMode,
     /// Index of the last palette command that ran, promoted on the next open.
     palette_recent: Option<usize>,
     snap: InputSnapshot,
@@ -178,6 +180,7 @@ const WINNER_SPEECH_DELAY: f64 = 1.0;
 const VK_TAB: u8 = 9;
 const VK_Q: u8 = b'Q';
 const VK_E: u8 = b'E';
+const VK_W: u8 = b'W';
 const VK_M: u8 = b'M';
 const VK_F: u8 = b'F';
 const VK_R: u8 = b'R';
@@ -193,6 +196,13 @@ const VK_6: u8 = b'6';
 /// (also visible on the About screen). Clicking it opens the sandbox test
 /// level: x, y, w, h in logical pixels (`menu_items.dat`: 116x48).
 const SANDBOX_LOGO: (f32, f32, f32, f32) = (480.0, 420.0, 116.0, 48.0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaletteMode {
+    Commands,
+    /// `W` in the sandbox: pick the controlled worm's job from the setup order.
+    SandboxJob,
+}
 
 const PALETTE_ITEMS: [Item; 2] = [
     Item {
@@ -210,9 +220,9 @@ const PALETTE_Y: f32 = 112.0;
 const PALETTE_W: f32 = 500.0;
 const PALETTE_INPUT_H: f32 = 34.0;
 const PALETTE_ROW_H: f32 = 26.0;
-const PALETTE_ROWS: usize = 2;
+const PALETTE_COMMAND_ROWS: usize = 2;
+const PALETTE_JOB_ROWS: usize = 10;
 const PALETTE_LIST_Y: f32 = PALETTE_Y + PALETTE_INPUT_H + 4.0;
-const PALETTE_H: f32 = PALETTE_INPUT_H + 4.0 + PALETTE_ROW_H * PALETTE_ROWS as f32 + 22.0;
 
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
@@ -310,7 +320,7 @@ impl App {
     /// Screenshot hook: the command palette over the sandbox.
     pub fn debug_open_palette(&mut self) {
         self.start_sandbox();
-        self.palette.open();
+        self.open_command_palette();
     }
 
     /// Screenshot hook: the pause overlay over a running match.
@@ -330,10 +340,64 @@ impl App {
         self.screen = Screen::Match;
     }
 
+    fn open_command_palette(&mut self) {
+        self.palette_mode = PaletteMode::Commands;
+        self.palette.open();
+    }
+
+    fn open_sandbox_job_palette(&mut self) {
+        self.palette_mode = PaletteMode::SandboxJob;
+        self.palette.open();
+        let current = self
+            .game
+            .sandbox
+            .as_ref()
+            .map(|sb| self.game.worms[sb.controlled].job);
+        if let Some(index) = current.and_then(|job| {
+            Job::MENU_ORDER[..20]
+                .iter()
+                .position(|candidate| *candidate == job)
+        }) {
+            self.palette.set_selected(index);
+        }
+    }
+
+    fn palette_items(&self) -> Vec<Item> {
+        match self.palette_mode {
+            PaletteMode::Commands => PALETTE_ITEMS.to_vec(),
+            PaletteMode::SandboxJob => Job::MENU_ORDER[..20]
+                .iter()
+                .map(|&job| Item {
+                    title: crate::sim::sandbox::job_name(job),
+                    keywords: job.description().unwrap_or(""),
+                })
+                .collect(),
+        }
+    }
+
+    fn palette_rows(&self, result_count: usize) -> usize {
+        match self.palette_mode {
+            PaletteMode::Commands => PALETTE_COMMAND_ROWS,
+            PaletteMode::SandboxJob => result_count.clamp(1, PALETTE_JOB_ROWS),
+        }
+    }
+
+    fn palette_height(&self, rows: usize) -> f32 {
+        PALETTE_INPUT_H + 4.0 + PALETTE_ROW_H * rows as f32 + 22.0
+    }
+
     fn palette_results(&self) -> Vec<usize> {
-        command_palette::filter(self.palette.query(), &PALETTE_ITEMS, self.palette_recent)
+        let items = self.palette_items();
+        let recent = match self.palette_mode {
+            PaletteMode::Commands => self.palette_recent,
+            PaletteMode::SandboxJob => None,
+        };
+        command_palette::filter(self.palette.query(), &items, recent)
             .into_iter()
-            .filter(|&index| index != 0 || self.screen != Screen::Match)
+            .filter(|&index| match self.palette_mode {
+                PaletteMode::Commands => index != 0 || self.screen != Screen::Match,
+                PaletteMode::SandboxJob => index < Job::MENU_ORDER.len() - 1,
+            })
             .collect()
     }
 
@@ -342,16 +406,27 @@ impl App {
     }
 
     fn run_palette_command(&mut self, index: usize) {
-        if index == 0 && self.screen == Screen::Match {
-            return;
-        }
-        self.palette_recent = Some(index);
-        self.close_palette();
-        self.sound("menuclick.mp3");
-        match index {
-            0 => self.start_sandbox(),
-            1 => self.quit = true,
-            _ => {}
+        match self.palette_mode {
+            PaletteMode::SandboxJob => {
+                let Some(&job) = Job::MENU_ORDER[..20].get(index) else {
+                    return;
+                };
+                self.close_palette();
+                self.game.sandbox_set_job(job);
+            }
+            PaletteMode::Commands => {
+                if index == 0 && self.screen == Screen::Match {
+                    return;
+                }
+                self.palette_recent = Some(index);
+                self.close_palette();
+                self.sound("menuclick.mp3");
+                match index {
+                    0 => self.start_sandbox(),
+                    1 => self.quit = true,
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -371,6 +446,8 @@ impl App {
             self.palette.insert_char(ch);
         }
         let results = self.palette_results();
+        let rows = self.palette_rows(results.len());
+        let palette_h = self.palette_height(rows);
         self.palette.clamp_selection(results.len());
         if self.snap.key_pressed(38) {
             self.palette.move_selection(-1, results.len());
@@ -388,11 +465,11 @@ impl App {
         if self.clicked {
             let row = ((self.mouse_y - PALETTE_LIST_Y) / PALETTE_ROW_H) as i32;
             let inside_rows = row >= 0
-                && (row as usize) < PALETTE_ROWS
+                && (row as usize) < rows
                 && self.mouse_x >= PALETTE_X
                 && self.mouse_x <= PALETTE_X + PALETTE_W;
             if inside_rows {
-                let first = palette_visible_start(self.palette.selected(), results.len());
+                let first = palette_visible_start(self.palette.selected(), results.len(), rows);
                 let position = first + row as usize;
                 if position < results.len() {
                     let index = results[position];
@@ -403,7 +480,7 @@ impl App {
             let outside = self.mouse_x < PALETTE_X
                 || self.mouse_x > PALETTE_X + PALETTE_W
                 || self.mouse_y < PALETTE_Y
-                || self.mouse_y > PALETTE_Y + PALETTE_H;
+                || self.mouse_y > PALETTE_Y + palette_h;
             if outside {
                 self.close_palette();
             }
@@ -521,6 +598,11 @@ impl App {
         if self.snap.key_pressed(VK_E) {
             self.game.sandbox_cycle_job(1);
         }
+        if self.snap.key_pressed(VK_W) {
+            self.open_sandbox_job_palette();
+            self.sound("menuclick.mp3");
+            return;
+        }
         if self.snap.key_pressed(VK_M) {
             self.game.sandbox_toggle_mana();
         }
@@ -583,12 +665,12 @@ impl App {
             "SANDBOX  WORM {}/{}  JOB {} - {}   MANA {}  OTHERS {}",
             sb.controlled + 1,
             crate::sim::sandbox::SANDBOX_WORMS,
-            ctl.job as u8,
+            ctl.job.menu_position().unwrap_or(0),
             crate::sim::sandbox::job_name(ctl.job).to_uppercase(),
             if sb.infinite_mana { "INF" } else { "NORMAL" },
             if sb.all_move { "MOVE" } else { "FROZEN" },
         );
-        let line2 = "TAB WORM  Q/E JOB  M MANA  F OTHERS MOVE  R RESET  T RESPAWN  ESC ESC EXIT";
+        let line2 = "TAB WORM  Q/E JOB  W JOB LIST  M MANA  F OTHERS MOVE  R RESET  T RESPAWN  ESC ESC EXIT";
         let line3 = format!(
             "SPEED: SELF {}%   OTHERS {}%   1/2 SELF  3/4 OTHERS  5/6 ALL",
             pct(sb.speed_self),
@@ -685,6 +767,7 @@ impl App {
             online: OnlineState::default(),
             online_menu: ui::OnlineMenu::new(),
             palette: CommandPalette::new(),
+            palette_mode: PaletteMode::Commands,
             palette_recent: None,
             snap: InputSnapshot::default(),
             keyboards,
@@ -766,7 +849,7 @@ impl App {
             if self.palette.is_open() {
                 self.close_palette();
             } else {
-                self.palette.open();
+                self.open_command_palette();
             }
             self.sound("menuclick.mp3");
             return;
@@ -3275,15 +3358,19 @@ impl App {
         }
         let accent = ui::YELLOW;
         let dim = Color::new(0.0, 0.0, 0.0, 0.45);
+        let items = self.palette_items();
+        let results = self.palette_results();
+        let rows = self.palette_rows(results.len());
+        let palette_h = self.palette_height(rows);
         draw_rectangle(0.0, 0.0, 640.0, 480.0, dim);
         draw_rectangle(
             PALETTE_X,
             PALETTE_Y,
             PALETTE_W,
-            PALETTE_H,
+            palette_h,
             Color::new(0.045, 0.045, 0.06, 0.96),
         );
-        draw_rectangle_lines(PALETTE_X, PALETTE_Y, PALETTE_W, PALETTE_H, 1.0, accent);
+        draw_rectangle_lines(PALETTE_X, PALETTE_Y, PALETTE_W, palette_h, 1.0, accent);
         draw_rectangle(
             PALETTE_X + 1.0,
             PALETTE_Y + 1.0,
@@ -3325,7 +3412,6 @@ impl App {
             Color::new(1.0, 0.85, 0.2, 0.3),
         );
 
-        let results = self.palette_results();
         let selected = if results.is_empty() {
             0
         } else {
@@ -3340,8 +3426,8 @@ impl App {
                 Color::new(0.7, 0.7, 0.7, 1.0),
             );
         } else {
-            let first = palette_visible_start(selected, results.len());
-            for (row, &index) in results.iter().skip(first).take(PALETTE_ROWS).enumerate() {
+            let first = palette_visible_start(selected, results.len(), rows);
+            for (row, &index) in results.iter().skip(first).take(rows).enumerate() {
                 let y = PALETTE_LIST_Y + row as f32 * PALETTE_ROW_H;
                 let is_selected = first + row == selected;
                 if is_selected {
@@ -3355,17 +3441,12 @@ impl App {
                     draw_rectangle(PALETTE_X + 5.0, y, 3.0, PALETTE_ROW_H - 2.0, accent);
                 }
                 let color = if is_selected { accent } else { WHITE };
-                self.font.draw_text_dyn(
-                    PALETTE_ITEMS[index].title,
-                    PALETTE_X + 16.0,
-                    y + 4.0,
-                    0.62,
-                    color,
-                );
+                self.font
+                    .draw_text_dyn(items[index].title, PALETTE_X + 16.0, y + 4.0, 0.62, color);
             }
         }
 
-        let footer_y = PALETTE_Y + PALETTE_H - 20.0;
+        let footer_y = PALETTE_Y + palette_h - 20.0;
         draw_line(
             PALETTE_X + 6.0,
             footer_y - 4.0,
@@ -4680,14 +4761,11 @@ pub fn clear_frame() {
     clear_background(BLACK);
 }
 
-/// Unused helper reserved for the debug browser / future overlays.
-fn palette_visible_start(selected: usize, count: usize) -> usize {
-    if count <= PALETTE_ROWS {
+fn palette_visible_start(selected: usize, count: usize, rows: usize) -> usize {
+    if rows == 0 || count <= rows {
         0
     } else {
-        selected
-            .saturating_sub(PALETTE_ROWS - 1)
-            .min(count - PALETTE_ROWS)
+        selected.saturating_sub(rows - 1).min(count - rows)
     }
 }
 
