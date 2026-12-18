@@ -713,7 +713,7 @@ impl MainMenu {
                 16.0,
                 1.2,
             ),
-            (MenuAction::Online, "", 240.0, 211.0, 60.0, 20.0, 1.0),
+            (MenuAction::Online, "online", 270.0, 215.0, 56.0, 16.0, 1.2),
             (MenuAction::Setup, "set_up", 270.0, 240.0, 56.0, 19.0, 1.2),
             (MenuAction::About, "about", 270.0, 290.0, 60.0, 16.0, 1.2),
             (MenuAction::Quit, "quit", 270.0, 340.0, 45.0, 18.0, 1.2),
@@ -764,6 +764,7 @@ impl MainMenu {
                 190.0,
                 1.2,
             ),
+            (MenuAction::Online, "online", 270.0, 215.0, 1.2),
             (MenuAction::Setup, "set_up", 270.0, 240.0, 1.2),
             (MenuAction::About, "about", 270.0, 290.0, 1.2),
             (MenuAction::Quit, "quit", 270.0, 340.0, 1.2),
@@ -772,16 +773,6 @@ impl MainMenu {
             let scale = base * self.anim.get(action);
             label_scaled_from_centre(font, sizes, name, x, y, base, scale, MENU_COLOR);
         }
-        let online_scale = 0.85 * self.anim.get(MenuAction::Online);
-        let online_w = font.measure_text_dyn("ONLINE", online_scale);
-        font.draw_text_dyn(
-            "ONLINE",
-            270.0 - online_w * 0.5,
-            212.0,
-            online_scale,
-            MENU_COLOR,
-        );
-
         // Credit labels.
         label(font, sizes, "ultimately", 10.0, 420.0, 1.0, WHITE);
         label(font, sizes, "glscene", 480.0, 420.0, 1.0, WHITE);

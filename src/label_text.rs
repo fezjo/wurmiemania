@@ -223,6 +223,7 @@ pub const LABELS: &[(&str, &str, [u8; 3])] = &[
     ("volume", "Volume:", [255, 255, 255]),
     ("devices", "Devices:", [255, 255, 255]),
     // Port-only labels of the online lobby (no original texture).
+    ("online", "Online", [255, 255, 255]),
     ("mode", "Mode:", [255, 255, 255]),
     ("mode_dm", "Deathmatch", [0, 255, 255]),
     ("mode_tdm", "Team Deathmatch", [0, 255, 255]),

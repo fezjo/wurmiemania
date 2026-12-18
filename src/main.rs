@@ -143,6 +143,8 @@ async fn game_main() -> anyhow::Result<()> {
             app.debug_open_match();
         } else if screen == "online" || screen == "online_client" {
             app.debug_open_online(screen == "online");
+        } else if screen == "menu" {
+            // The main menu is where the app starts.
         } else if screen == "join" {
             app.debug_open_join();
         } else {
