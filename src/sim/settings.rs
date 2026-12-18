@@ -299,6 +299,36 @@ impl Job {
         }
     }
 
+    /// One-line description shown in the job preview. Every real job uses the
+    /// exact wording from the main-menu marquee (`marquee::TEXT`); `Random`
+    /// has no marquee line and gets a short port-only one.
+    pub fn description(self) -> Option<&'static str> {
+        Some(match self {
+            Self::None => return None,
+            Self::Traveller => "can go through another worms",
+            Self::Speeder => "can go faster",
+            Self::Stopper => "can stop other players",
+            Self::Warper => "can teleport itself from the edge of the screen",
+            Self::Reverser => "can move from its tail",
+            Self::Killer => "can shoot a fireball",
+            Self::LaserShooter => "can shoot four laser fires",
+            Self::Multiplier => "can multiply themselves",
+            Self::VirusInfester => "can unleash viruses",
+            Self::Repeller => "can repell other players",
+            Self::RocketLauncher => "can launch a rocket which pursues the enemy",
+            Self::AtomicBomber => "can fire an atomic bomb",
+            Self::Reproducer => "can multiply themselves",
+            Self::Erector => "can interconnect the starting position with the current position",
+            Self::Teleporter => "can teleport itself to a random location",
+            Self::Shooter => "can fire seven shots",
+            Self::Infernal => "can use infernal fire",
+            Self::Thicker => "can become thick",
+            Self::Pauser => "can stop itself",
+            Self::VirusController => "can unleash and control viruses",
+            Self::Random => "picks a random job",
+        })
+    }
+
     /// Job-menu order. This is intentionally **not** the original order: the
     /// user asked for offensive abilities first, then movement, then defensive
     /// and structural abilities, with `Random` last. Job ids and cfg encoding

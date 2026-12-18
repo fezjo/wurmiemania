@@ -467,9 +467,33 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     }
 }
 
-/// Port-only ability preview pane. The image is letterboxed inside the frame
-/// and the job name is drawn beneath it. Jobs without a mirrored web-site
-/// screenshot use a neutral "NO PREVIEW" panel.
+/// Greedy word-wrap using the same measurement as the dynamic text draw.
+fn wrap_text(font: &Font, text: &str, max_width: f32, scale: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if line.is_empty() {
+            line.push_str(word);
+            continue;
+        }
+        let candidate = format!("{line} {word}");
+        if font.measure_text_dyn(&candidate, scale) <= max_width {
+            line = candidate;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line.push_str(word);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Port-only ability preview pane. The image is letterboxed in the top part,
+/// with the job name and the marquee's description of the job beneath it.
+/// Jobs without a mirrored web-site screenshot use a neutral "NO PREVIEW"
+/// panel.
 fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, job: Job) {
     let (x, y, w, h) = (JOB_PREVIEW_X, JOB_PREVIEW_Y, JOB_PREVIEW_W, JOB_PREVIEW_H);
     draw_rectangle(x, y, w, h, MODAL_BG);
@@ -479,8 +503,8 @@ fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, j
     draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
     draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
 
-    // Leave room for the caption along the bottom.
-    let area = (x + 5.0, y + 5.0, w - 10.0, h - 26.0);
+    // Leave room below the image for the caption and the wrapped description.
+    let area = (x + 5.0, y + 5.0, w - 10.0, 130.0);
     match previews.get(job) {
         Some(texture) => {
             let (iw, ih) = (texture.width(), texture.height());
@@ -514,10 +538,27 @@ fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, j
         sizes,
         job.label(),
         x + w * 0.5,
-        y + h - 12.0,
+        y + 145.0,
         0.9,
         MENU_COLOR,
     );
+    if let Some(description) = job.description() {
+        const DESCRIPTION_SCALE: f32 = 0.55;
+        const DESCRIPTION_LINE_H: f32 = 12.0;
+        const MAX_DESCRIPTION_LINES: usize = 3;
+        let upper = description.to_uppercase();
+        let lines = wrap_text(font, &upper, w - 14.0, DESCRIPTION_SCALE);
+        for (index, line) in lines.iter().take(MAX_DESCRIPTION_LINES).enumerate() {
+            let line_width = font.measure_text_dyn(line, DESCRIPTION_SCALE);
+            font.draw_text_dyn(
+                line,
+                x + (w - line_width) * 0.5,
+                y + 157.0 + index as f32 * DESCRIPTION_LINE_H,
+                DESCRIPTION_SCALE,
+                CYAN,
+            );
+        }
+    }
 }
 
 pub fn item_rect(
@@ -2075,7 +2116,7 @@ const JOB_PANEL_H: f32 = 368.0;
 const JOB_PREVIEW_X: f32 = 246.0;
 const JOB_PREVIEW_Y: f32 = 8.0;
 const JOB_PREVIEW_W: f32 = 182.0;
-const JOB_PREVIEW_H: f32 = 188.0;
+const JOB_PREVIEW_H: f32 = 208.0;
 const JOB_CHOICE_X: f32 = 456.0;
 /// First row is 16 px below the panel top (`prepare_deathmatchsetup_nested_6, Unit1.pas 3829-3859`).
 const JOB_CHOICE_TOP: f32 = 16.0;
