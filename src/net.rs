@@ -1192,4 +1192,48 @@ mod tests {
         eprintln!("largest step of the local worm: {worst:.2} px over {samples} frames, alive until {last_alive}");
         assert!(worst < 3.0, "the local worm jumped {worst} px in one frame");
     }
+
+    /// While the host is paused no ticks flow and the client plays nothing
+    /// ahead; after the resume both simulations are identical again.
+    #[test]
+    fn host_pause_keeps_client_in_sync_after_resume() {
+        use crate::online::Prediction;
+        let mut settings = two_player_settings();
+        settings.game_count_index = 8;
+        let mut host = HostSession::new(0b11);
+        let start = host.start_match(settings, MatchMode::Deathmatch, 5, [255; MAX_PLAYERS]);
+        let mut host_game = Game::with_seed(settings, 5);
+        host_game.start_match(MatchMode::Deathmatch);
+        let mut client = ClientSession::new(1);
+        let mut confirmed = client.receive_start(&start).unwrap();
+        let mut pred = Prediction::default();
+        let mut shown_while_paused = None;
+        let mut paused_digest = None;
+        for frame in 0..600usize {
+            let paused = (200..300).contains(&frame);
+            let held = if (frame / 10) % 2 == 0 { BTN_LEFT } else { BTN_RIGHT };
+            let input = WireInput { held, pressed: 0 };
+            host.set_input(0, WireInput { held: BTN_RIGHT, pressed: 0 }).unwrap();
+            host.set_input(1, input).unwrap();
+            if !paused {
+                let mut message = host.next_tick();
+                host_tick(&mut host_game, &mut message);
+                client.receive_tick(&mut confirmed, &message).unwrap();
+                if let HostMessage::Tick { inputs, .. } = &message {
+                    pred.on_confirmed_tick(inputs);
+                }
+            }
+            pred.frozen = paused;
+            let shown = pred.play_ahead(&mut confirmed, TICK_SECONDS, &[(1, input)]);
+            if frame == 230 {
+                shown_while_paused = Some(shown.state_digest());
+                paused_digest = Some(confirmed.state_digest());
+            }
+            if frame == 290 {
+                assert_eq!(shown_while_paused, Some(shown.state_digest()), "the client moved while paused");
+                assert_eq!(paused_digest, Some(confirmed.state_digest()));
+            }
+        }
+        assert_eq!(host_game.state_digest(), confirmed.state_digest());
+    }
 }

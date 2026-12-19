@@ -142,3 +142,8 @@ mod root_tests {
         std::fs::remove_dir_all(&t).ok();
     }
 }
+
+/// The commit and date this build was made from (see `build.rs`); a `+` after
+/// the hash means uncommitted changes.
+pub const BUILD_COMMIT: &str = env!("WM_BUILD_HASH");
+pub const BUILD_DATE: &str = env!("WM_BUILD_DATE");

@@ -122,10 +122,16 @@ const ABOUT_ITEMS: &[Item] = &[
     ),
     text(
         "Credits",
-        "Design, graphics and programming of the original: Michael Farkas. \
-         The original used GLScene, Bass and Unrar; its music comes from \
-         chiptunes.org. Remake: fezjo, written in Rust. Source and downloads: \
-         github.com/fezjo/wurmiemania.",
+        concat!(
+            "Design, graphics and programming of the original: Michael Farkas. \
+             The original used GLScene, Bass and Unrar; its music comes from \
+             chiptunes.org. Remake: fezjo, written in Rust. Source and downloads: \
+             github.com/fezjo/wurmiemania. This build: commit ",
+            env!("WM_BUILD_HASH"),
+            ", ",
+            env!("WM_BUILD_DATE"),
+            "."
+        ),
     ),
     text(
         "Licence",

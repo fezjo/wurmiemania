@@ -2690,6 +2690,15 @@ impl App {
                     .draw_text_dyn(&row.text, (640.0 - w) / 2.0, y - 10.0, 0.9, Color::new(0.45, 0.45, 0.5, 1.0));
             }
         }
+        // Which build this is, so it can be compared with the newest one.
+        let build = format!(
+            "Build {} ({}), protocol {}",
+            config::BUILD_COMMIT,
+            config::BUILD_DATE,
+            net::PROTOCOL_VERSION
+        );
+        self.font
+            .draw_text_dyn(&build, 8.0, 452.0, 0.6, Color::new(0.65, 0.65, 0.7, 1.0));
         if (self.online.in_lobby() || self.online.in_match()) && !self.online.is_host() {
             let note = "Greyed options change the simulation: the host decides them for everybody.";
             let w = self.font.measure_text_dyn(note, 0.55);
@@ -3259,6 +3268,11 @@ impl App {
     /// The host's pause menu really pauses the online match for everybody;
     /// a client's menu does not (the match runs on under it).
     fn sync_host_pause(&mut self) {
+        if self.online.phase != OnlinePhase::HostMatch {
+            // A client's `paused` comes from the host's Pause message; only
+            // the host derives it from its own menu.
+            return;
+        }
         let want = self.online.phase == OnlinePhase::HostMatch
             && self.abort_confirm
             && (self.screen == Screen::Match
@@ -3270,11 +3284,9 @@ impl App {
         // Presses made while paused must not fire when play resumes.
         self.online.prev_fire = [false; MAX_PLAYERS];
         self.online.tick_accumulator = 0.0;
-        if self.online.phase == OnlinePhase::HostMatch {
-            let bytes = HostMessage::Pause { paused: want }.encode();
-            for peer in self.online.peers.iter().filter(|peer| peer.connected) {
-                net_bridge::send(peer.id, &bytes);
-            }
+        let bytes = HostMessage::Pause { paused: want }.encode();
+        for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+            net_bridge::send(peer.id, &bytes);
         }
     }
 
