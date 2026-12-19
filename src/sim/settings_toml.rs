@@ -191,6 +191,7 @@ struct GameDoc {
     infernal_follows_heading: Option<bool>,
     rockets_ignore_teammates: Option<bool>,
     symmetric_probe: Option<bool>,
+    bot_speedup: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -325,6 +326,9 @@ impl Settings {
         if let Some(v) = g.symmetric_probe {
             s.symmetric_probe = v;
         }
+        if let Some(v) = g.bot_speedup {
+            s.bot_speedup = v.clamp(1, Settings::MAX_BOT_SPEEDUP as i64) as u8;
+        }
         if let Some(v) = g.start_position {
             s.start_position = v.clamp(0, 5) as u8;
         }
@@ -441,6 +445,12 @@ impl Settings {
             o,
             "symmetric_probe = {}   # true: the death look-ahead is centred on the 2x2 head; false: original (it sees 1 px less towards east and south)",
             b(self.symmetric_probe)
+        );
+        let _ = writeln!(
+            o,
+            "bot_speedup = {}   # once only computer players are left alive the round runs this many times faster (1 = off, at most {})",
+            self.bot_speedup,
+            Settings::MAX_BOT_SPEEDUP
         );
         o.push_str("\n[sound]\n");
         let _ = writeln!(o, "sounds = {}", b(self.sounds));

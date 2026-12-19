@@ -9,8 +9,8 @@ use anyhow::{Context, Result};
 use macroquad::input::get_char_pressed;
 use macroquad::prelude::{
     clear_background, draw_line, draw_rectangle, draw_rectangle_lines, draw_texture_ex,
-    get_frame_time, is_mouse_button_pressed, mouse_position, screen_height, screen_width, Color,
-    MouseButton, Rect, Vec2, BLACK, WHITE,
+    get_frame_time, is_mouse_button_pressed, mouse_position, screen_height, screen_width,
+    set_camera, set_default_camera, Camera2D, Color, MouseButton, Rect, Vec2, BLACK, WHITE,
 };
 
 use crate::assets::{AssetEntry, Assets};
@@ -48,6 +48,8 @@ enum Screen {
     About,
     /// Browser online lobby and room setup.
     Online,
+    /// Port-only advanced settings, opened from Setup and the online lobby.
+    Advanced,
     Match,
 }
 
@@ -60,6 +62,15 @@ enum ResultButton {
     ExitProgram,
 }
 
+/// The options of the advanced settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum AdvOption {
+    BotSpeedup,
+    InfernalFollows,
+    RocketsIgnoreTeammates,
+    SymmetricProbe,
+}
+
 /// Port-only text buttons (pause overlay, auto-join). They are drawn and
 /// hit-tested exactly like the original's menu items: a bare label whose hit
 /// box is the label itself, growing on hover via [`ui::HoverState`].
@@ -69,6 +80,8 @@ enum PortButton {
     PauseSetup,
     PauseAbort,
     SetupJoin,
+    AdvancedBack,
+    Advanced(AdvOption),
     JoinApply,
     JoinCancel,
     JoinSkip(usize),
@@ -76,6 +89,13 @@ enum PortButton {
     JoinDown(usize),
     JoinFlip(usize),
     JoinRemove(usize),
+}
+
+struct AdvancedRow {
+    option: AdvOption,
+    text: String,
+    help: &'static str,
+    enabled: bool,
 }
 
 struct PortBtn {
@@ -149,6 +169,9 @@ pub struct App {
     /// Two-step in-match abort. A single Escape only asks for confirmation so
     /// an accidental key press cannot throw away a long match.
     abort_confirm: bool,
+    advanced_return: Screen,
+    /// Screenshot hook: where the pointer is taken to be.
+    debug_pointer: Option<(f32, f32)>,
     warning: Option<&'static str>,
     warning_timer: f64,
     modal_anim: ui::HoverState<ui::ModalChoice>,
@@ -179,8 +202,9 @@ pub struct App {
 /// Seconds between the match ending and the winner speech (the 2.9 s clip
 /// still ends before `crowd.mp3` at 4 s).
 const WINNER_SPEECH_DELAY: f64 = 1.0;
-/// Seconds of one frame that fast-forwarded bots may use.
-const FAST_FORWARD_BUDGET: f64 = 0.012;
+/// Seconds of one frame that fast-forwarded bots may use; more would only
+/// trade smoothness for the same simulation throughput.
+const FAST_FORWARD_BUDGET: f64 = 0.014;
 const VK_TAB: u8 = 9;
 const VK_Q: u8 = b'Q';
 const VK_E: u8 = b'E';
@@ -208,7 +232,7 @@ enum PaletteMode {
     SandboxJob,
 }
 
-const PALETTE_ITEMS: [Item; 2] = [
+const PALETTE_ITEMS: [Item; 3] = [
     Item {
         title: "Start sandbox",
         keywords: "debug test level",
@@ -217,6 +241,10 @@ const PALETTE_ITEMS: [Item; 2] = [
         title: "Quit game",
         keywords: "exit close",
     },
+    Item {
+        title: "Latency graph: show / hide",
+        keywords: "ping rtt lag network online debug overlay",
+    },
 ];
 
 const PALETTE_X: f32 = 70.0;
@@ -224,12 +252,26 @@ const PALETTE_Y: f32 = 112.0;
 const PALETTE_W: f32 = 500.0;
 const PALETTE_INPUT_H: f32 = 34.0;
 const PALETTE_ROW_H: f32 = 26.0;
-const PALETTE_COMMAND_ROWS: usize = 2;
+const PALETTE_COMMAND_ROWS: usize = 3;
 const PALETTE_JOB_ROWS: usize = 10;
 const PALETTE_LIST_Y: f32 = PALETTE_Y + PALETTE_INPUT_H + 4.0;
 
 impl App {
     /// Jump straight to the setup screen (used by the screenshot hook in
+    /// Screenshot hook: Setup with the volume list open.
+    pub fn debug_open_volume_popup(&mut self) {
+        self.debug_open_setup();
+        self.modal = Some(ui::Modal::values_at(ui::ValueList::Volume, 50, 400.0, 250.0));
+    }
+
+    /// Screenshot hook: the advanced settings page.
+    pub fn debug_open_advanced(&mut self) {
+        self.advanced_return = Screen::Setup;
+        self.screen = Screen::Advanced;
+        // Over the second row, so the screenshot shows a tooltip.
+        self.debug_pointer = Some((300.0, 196.0));
+    }
+
     /// Screenshot hook: the online menu with a few open rooms.
     pub fn debug_open_online_menu(&mut self) {
         self.online.clear_lobby();
@@ -329,6 +371,44 @@ impl App {
     pub fn debug_open_palette(&mut self) {
         self.start_sandbox();
         self.open_command_palette();
+    }
+
+    /// Screenshot hook: the latency graph over a match, with made-up samples
+    /// (host view with three computers, or the client view).
+    pub fn debug_open_latency(&mut self, host: bool) {
+        self.debug_open_match();
+        let monitor = &mut self.online.latency;
+        monitor.visible = true;
+        let now = macroquad::prelude::get_time();
+        let wave = |i: usize, base: f32, spike: f32, lose: usize| -> Option<f32> {
+            if lose > 0 && i % lose == lose - 1 {
+                return None;
+            }
+            let t = i as f32;
+            let mut v = base + (t * 0.9).sin() * base * 0.12 + (t * 2.3).cos() * 3.0;
+            if spike > 0.0 && (i % 37) < 3 {
+                v += spike;
+            }
+            Some(v.max(1.0))
+        };
+        if host {
+            self.online.phase = OnlinePhase::HostMatch;
+            self.online.match_owners = [255; MAX_PLAYERS];
+            self.online.match_owners[..4].copy_from_slice(&[0, 1, 2, 3]);
+            for i in 0..crate::latency::HISTORY {
+                monitor.record_peer(1, now, wave(i, 24.0, 0.0, 0));
+                monitor.record_peer(2, now, wave(i, 70.0, 90.0, 0));
+                monitor.record_peer(3, now, wave(i, 130.0, 60.0, 17));
+            }
+        } else {
+            self.online.phase = OnlinePhase::ClientMatch;
+            self.online.self_peer = 1;
+            self.online.match_owners = [255; MAX_PLAYERS];
+            self.online.match_owners[..2].copy_from_slice(&[0, 1]);
+            for i in 0..crate::latency::HISTORY {
+                monitor.record_local(now, wave(i, 70.0, 90.0, 0));
+            }
+        }
     }
 
     /// Screenshot hook: the pause overlay over a running match.
@@ -432,6 +512,7 @@ impl App {
                 match index {
                     0 => self.start_sandbox(),
                     1 => self.quit = true,
+                    2 => self.online.latency.visible = !self.online.latency.visible,
                     _ => {}
                 }
             }
@@ -785,6 +866,8 @@ impl App {
             about_page: 0,
             quit: false,
             abort_confirm: false,
+            advanced_return: Screen::Setup,
+            debug_pointer: None,
             warning: None,
             warning_timer: 0.0,
             modal_anim: ui::HoverState::new(),
@@ -868,6 +951,26 @@ impl App {
             return;
         }
 
+        // F8: the advanced settings, from everywhere F2 opens Setup (and from
+        // Setup, the online lobby and its in-match editor); not during play.
+        // F8 again goes back.
+        if self.snap.key_pressed(119) && self.modal.is_none() {
+            let reachable = matches!(self.screen, Screen::Setup | Screen::MainMenu | Screen::About)
+                || (self.screen == Screen::Online
+                    && (self.online.in_lobby() || self.roster_editing()))
+                || (self.screen == Screen::Match
+                    && (self.abort_confirm
+                        || matches!(self.game.phase, Phase::RoundOver | Phase::MatchOver)));
+            if reachable {
+                self.open_advanced();
+                return;
+            }
+            if self.screen == Screen::Advanced {
+                self.leave_advanced();
+                return;
+            }
+        }
+
         // Escape during a match only pauses (people hit it by accident). The
         // match is dropped solely by clicking ABORT on the pause overlay. Only
         // a second Escape or the RESUME button resumes: stray keys and clicks
@@ -881,7 +984,7 @@ impl App {
             return;
         }
         self.sync_host_pause();
-        if self.abort_confirm {
+        if self.abort_confirm && self.screen != Screen::Advanced {
             if self.screen != Screen::Match {
                 self.abort_confirm = false;
             } else {
@@ -895,8 +998,12 @@ impl App {
                 if self.online.in_match() {
                     // Online: the match keeps running under the pause menu,
                     // so run the whole match frame (view, sounds, phases),
-                    // not just the simulation steps.
+                    // not just the simulation steps. A click belongs to the
+                    // pause menu, not to the result buttons underneath it.
+                    self.clicked = false;
+                    self.snap.mouse_clicked = false;
                     self.tick_match(dt);
+                    self.update_view(dt);
                 }
                 if self.snap.key_pressed(113) || clicked == Some(PortButton::PauseSetup) {
                     // Setup from the pause menu: keys swap at once, the
@@ -926,29 +1033,41 @@ impl App {
             Screen::MainMenu => self.tick_main_menu(),
             Screen::Setup => self.tick_setup(),
             Screen::Join => self.tick_join(),
+            Screen::Advanced => {
+                if self.online.in_match() {
+                    // The online match runs on behind this page.
+                    self.tick_online_match_step(dt);
+                }
+                self.tick_advanced();
+            }
             Screen::Online => self.tick_online(dt),
             Screen::About => self.tick_about(),
             Screen::Match => self.tick_match(dt),
         }
 
         if self.screen == Screen::Match {
-            let mut local_mask = 0u16;
-            for slot in self.local_match_slots() {
-                local_mask |= 1 << slot;
-            }
-            let predicted = self
-                .online
-                .pred
-                .confirmed
-                .as_deref()
-                .filter(|_| {
-                    self.online.phase == OnlinePhase::ClientMatch
-                        && !self.online.pred.local_hist.is_empty()
-                })
-                .map(|confirmed| (confirmed, local_mask));
-            self.view
-                .update(&self.game, dt, self.settings.background_effect, predicted);
+            self.update_view(dt);
         }
+    }
+
+    /// Redraw the playfield texture from the state that is shown.
+    fn update_view(&mut self, dt: f64) {
+        let mut local_mask = 0u16;
+        for slot in self.local_match_slots() {
+            local_mask |= 1 << slot;
+        }
+        let predicted = self
+            .online
+            .pred
+            .confirmed
+            .as_deref()
+            .filter(|_| {
+                self.online.phase == OnlinePhase::ClientMatch
+                    && !self.online.pred.local_hist.is_empty()
+            })
+            .map(|confirmed| (confirmed, local_mask));
+        self.view
+            .update(&self.game, dt, self.settings.background_effect, predicted);
     }
 
     fn tick_about(&mut self) {
@@ -1462,6 +1581,7 @@ impl App {
         if !self.host_can_start() {
             return;
         }
+        self.online.latency.reset();
         let settings = online::compose_settings(self.settings, &self.online.claims);
         let mode = self.online.mode;
         let seed =
@@ -1504,6 +1624,7 @@ impl App {
     }
 
     fn start_client_match(&mut self, message: &HostMessage) -> Result<(), String> {
+        self.online.latency.reset();
         let match_owners = match message {
             HostMessage::StartMatch { owners, .. } => *owners,
             _ => [255u8; MAX_PLAYERS],
@@ -1634,6 +1755,29 @@ impl App {
         self.online.settings = settings;
     }
 
+    /// Host, during a match: a computer left or dropped. Its players are
+    /// removed through the normal roster change, so the next round-over screen
+    /// no longer waits for a fire press nobody can give.
+    fn host_drop_peer(&mut self, peer: u32) {
+        if let Some(session) = self.online.host_session.as_mut() {
+            for (slot, owner) in self.online.match_owners.iter().enumerate() {
+                if *owner == peer as u8 {
+                    session.clear_slot(slot);
+                }
+            }
+        }
+        self.online.peer_input_seq.retain(|(id, _)| *id != peer);
+        if let Some(info) = self.online.peers.iter_mut().find(|p| p.id == peer) {
+            info.connected = false;
+        }
+        for claim in &mut self.online.claims {
+            if claim.is_some_and(|c| c.owner == peer) {
+                *claim = None;
+            }
+        }
+        self.host_apply_roster_change();
+    }
+
     fn handle_online_message(&mut self, peer: u32, bytes: &[u8]) {
         match self.online.phase {
             OnlinePhase::HostLobby => match ClientMessage::decode(bytes) {
@@ -1685,8 +1829,17 @@ impl App {
                             }
                         }
                     }
-                    ClientMessage::Ping { nonce } => {
+                    ClientMessage::Ping { nonce, rtt_ms } => {
                         net_bridge::send(peer, &HostMessage::Pong { nonce }.encode());
+                        let sample = match rtt_ms {
+                            crate::net::RTT_NONE => None,
+                            crate::net::RTT_LOST => Some(None),
+                            ms => Some(Some(f32::from(ms))),
+                        };
+                        if let Some(sample) = sample {
+                            let now = macroquad::prelude::get_time();
+                            self.online.latency.record_peer(peer, now, sample);
+                        }
                     }
                     ClientMessage::Roster { claims } => {
                         // Always answer, so a refused claim is corrected on the
@@ -1694,20 +1847,7 @@ impl App {
                         self.apply_peer_roster(peer, claims);
                         self.host_apply_roster_change();
                     }
-                    ClientMessage::Leave => {
-                        if let Some(session) = self.online.host_session.as_mut() {
-                            for (slot, owner) in self.online.match_owners.iter_mut().enumerate() {
-                                if *owner == peer as u8 {
-                                    session.clear_slot(slot);
-                                    *owner = 255;
-                                }
-                            }
-                        }
-                        self.online.peer_input_seq.retain(|(id, _)| *id != peer);
-                        if let Some(info) = self.online.peers.iter_mut().find(|p| p.id == peer) {
-                            info.connected = false;
-                        }
-                    }
+                    ClientMessage::Leave => self.host_drop_peer(peer),
                     _ => {}
                 }
             }
@@ -1767,12 +1907,20 @@ impl App {
                     if let Some((sent_nonce, sent)) = self.online.pred.ping_sent {
                         if sent_nonce == nonce {
                             let now = macroquad::prelude::get_time();
-                            self.online.pred.add_rtt((now - sent).max(0.0));
+                            let rtt = (now - sent).max(0.0);
+                            self.online.pred.add_rtt(rtt);
                             self.online.pred.ping_sent = None;
+                            let ms = (rtt * 1000.0) as f32;
+                            self.online.latency.record_local(now, Some(ms));
+                            self.online.pred.last_rtt_ms = ms.round().min(60000.0) as u16;
                         }
                     }
                 }
-                Ok(HostMessage::Pause { paused }) => self.online.paused = paused,
+                Ok(HostMessage::Pause { paused }) => {
+                    self.online.paused = paused;
+                    self.online.pred.pending_pressed = [false; MAX_PLAYERS];
+                    self.online.prev_fire = [false; MAX_PLAYERS];
+                }
                 Ok(HostMessage::ToLobby) => self.client_to_lobby(),
                 _ => {}
             },
@@ -1876,14 +2024,9 @@ impl App {
                     self.refresh_host_lobby_settings();
                 }
                 OnlinePhase::HostMatch => {
-                    if let Some(session) = self.online.host_session.as_mut() {
-                        for (slot, owner) in self.online.match_owners.iter().enumerate() {
-                            if *owner == peer as u8 {
-                                session.clear_slot(slot);
-                            }
-                        }
-                    }
+                    self.host_drop_peer(peer);
                     self.online.peers.retain(|p| p.id != peer);
+                    self.online.latency.forget_peer(peer);
                 }
                 OnlinePhase::ClientLobby | OnlinePhase::ClientMatch if peer == 0 => {
                     self.fail_online("The host left the game");
@@ -2038,7 +2181,11 @@ impl App {
         if changed {
             self.local_roster_changed();
         }
-        if online::compose_settings(self.settings, &self.online.claims) != self.online.settings {
+        // Only what the match is made of counts: volume, music and the other
+        // local options must not send a roster update to everybody.
+        if online::match_relevant(online::compose_settings(self.settings, &self.online.claims))
+            != online::match_relevant(self.online.settings)
+        {
             if self.online.phase == OnlinePhase::HostLobby {
                 self.refresh_host_lobby_settings();
             } else if self.online.phase == OnlinePhase::HostMatch {
@@ -2262,7 +2409,7 @@ impl App {
             self.sync_claims_from_local();
             return;
         }
-        if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
+        if let Some(modal) = self.modal_for_hit(hit) {
             self.quick_bind = matches!(hit, SetupHit::LeftKey(_));
             self.quick_bind_device = None;
             self.modal = Some(modal);
@@ -2402,6 +2549,226 @@ impl App {
         }
         if self.clicked {
             self.online_click();
+        }
+    }
+
+    /// The popup a Setup click opens. The value lists open with the current
+    /// value under the cursor.
+    fn modal_for_hit(&self, hit: SetupHit) -> Option<ui::Modal> {
+        if hit == SetupHit::Volume {
+            return Some(ui::Modal::values_at(
+                ui::ValueList::Volume,
+                self.settings.volume,
+                self.mouse_x,
+                self.mouse_y,
+            ));
+        }
+        ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y)
+    }
+
+    fn open_advanced(&mut self) {
+        self.advanced_return = self.screen;
+        self.screen = Screen::Advanced;
+        self.modal = None;
+        self.sound("menuclick.mp3");
+    }
+
+    fn leave_advanced(&mut self) {
+        self.save_settings();
+        if self.advanced_return == Screen::Match && !self.online.in_match() {
+            // An offline match picks the changed rules up at once.
+            self.game.adopt_rules(&self.settings);
+        }
+        self.screen = self.advanced_return;
+        self.sound("menuclick.mp3");
+    }
+
+    /// Rows of the advanced page. The options that change the simulation must
+    /// be the same on every computer of an online match, which does not carry
+    /// them, so they can only be changed outside online play.
+    fn advanced_rows(&self) -> Vec<AdvancedRow> {
+        // In an online match the host's rules count; the others see them.
+        let guest = (self.online.in_lobby() || self.online.in_match()) && !self.online.is_host();
+        let rules = if guest { &self.online.settings } else { &self.settings };
+        let on = |v: bool| if v { "On" } else { "Off" };
+        let s = &self.settings;
+        let speed = if s.bot_speedup <= 1 {
+            "off".to_string()
+        } else {
+            format!("{}x", s.bot_speedup)
+        };
+        vec![
+            AdvancedRow {
+                option: AdvOption::BotSpeedup,
+                text: format!("Bot speed-up: {speed}"),
+                help: "Once only computer players are left alive the round runs faster.\nOnline, the host's value counts.",
+                enabled: true,
+            },
+            AdvancedRow {
+                option: AdvOption::InfernalFollows,
+                text: format!("Infernal flames follow the worm: {}", on(rules.infernal_follows_heading)),
+                help: "Off is the original: the orbiting flames keep their own angle.",
+                enabled: !guest,
+            },
+            AdvancedRow {
+                option: AdvOption::RocketsIgnoreTeammates,
+                text: format!("Rockets spare teammates: {}", on(rules.rockets_ignore_teammates)),
+                help: "Off is the original: in team games rockets also target and hit teammates.",
+                enabled: !guest,
+            },
+            AdvancedRow {
+                option: AdvOption::SymmetricProbe,
+                text: format!("Look-ahead centred on the head: {}", on(rules.symmetric_probe)),
+                help: "Off is the original: the death look-ahead sees 1 px less towards east and south.",
+                enabled: !guest,
+            },
+        ]
+    }
+
+    fn tick_advanced(&mut self) {
+        if let Some(modal) = self.modal {
+            self.tick_setup_modal(modal);
+            return;
+        }
+        if self.snap.key_pressed(27) {
+            self.leave_advanced();
+            return;
+        }
+        if !self.clicked {
+            return;
+        }
+        match self.port_hover {
+            Some(PortButton::AdvancedBack) => self.leave_advanced(),
+            Some(PortButton::Advanced(option)) => {
+                let s = &mut self.settings;
+                match option {
+                    AdvOption::BotSpeedup => {
+                        self.modal = Some(ui::Modal::values_at(
+                            ui::ValueList::BotSpeedup,
+                            self.settings.bot_speedup,
+                            self.mouse_x,
+                            self.mouse_y,
+                        ));
+                        self.modal_anim = ui::HoverState::new();
+                        return;
+                    }
+                    AdvOption::InfernalFollows => {
+                        s.infernal_follows_heading = !s.infernal_follows_heading
+                    }
+                    AdvOption::RocketsIgnoreTeammates => {
+                        s.rockets_ignore_teammates = !s.rockets_ignore_teammates
+                    }
+                    AdvOption::SymmetricProbe => s.symmetric_probe = !s.symmetric_probe,
+                }
+                self.save_settings();
+                self.sound("menuclick.mp3");
+                self.advanced_rules_changed();
+            }
+            _ => {}
+        }
+    }
+
+    /// The host's rules went into the match: tell the other computers.
+    fn advanced_rules_changed(&mut self) {
+        match self.online.phase {
+            OnlinePhase::HostLobby => self.refresh_host_lobby_settings(),
+            OnlinePhase::HostMatch => self.host_apply_roster_change(),
+            _ => {}
+        }
+    }
+
+    fn draw_advanced(&self) {
+        let w = self.font.measure_text_dyn("Advanced settings", 0.9);
+        self.font
+            .draw_text_dyn("Advanced settings", (640.0 - w) / 2.0, 20.0, 0.9, ui::YELLOW);
+        let grey = Color::new(0.65, 0.65, 0.7, 1.0);
+        for (i, row) in self.advanced_rows().iter().enumerate() {
+            let y = 112.0 + 62.0 * i as f32;
+            if !row.enabled {
+                let w = self.font.measure_text_dyn(&row.text, 0.9);
+                self.font
+                    .draw_text_dyn(&row.text, (640.0 - w) / 2.0, y - 10.0, 0.9, Color::new(0.45, 0.45, 0.5, 1.0));
+            }
+        }
+        if (self.online.in_lobby() || self.online.in_match()) && !self.online.is_host() {
+            let note = "Greyed options change the simulation: the host decides them for everybody.";
+            let w = self.font.measure_text_dyn(note, 0.55);
+            self.font
+                .draw_text_dyn(note, (640.0 - w) / 2.0, 410.0, 0.55, grey);
+        }
+        if self.modal.is_none() {
+            self.draw_port_buttons();
+        }
+        // Last, so it covers everything else.
+        self.draw_advanced_tooltip();
+        if let Some(modal) = &self.modal {
+            ui::draw_modal(
+                modal,
+                &self.font,
+                &self.sizes,
+                &self.settings,
+                (self.mouse_x, self.mouse_y),
+                &self.modal_anim,
+                &self.previews,
+            );
+        }
+    }
+
+    /// The row under the cursor explains itself in a small box.
+    fn draw_advanced_tooltip(&self) {
+        if self.modal.is_some() {
+            return;
+        }
+        let (mx, my) = self.debug_pointer.unwrap_or((self.mouse_x, self.mouse_y));
+        let rows = self.advanced_rows();
+        let Some(row) = rows.iter().enumerate().find_map(|(i, row)| {
+            let y = 112.0 + 62.0 * i as f32;
+            (mx > 60.0 && mx < 580.0 && my > y - 24.0 && my < y + 24.0).then_some(row)
+        }) else {
+            return;
+        };
+        let scale = 0.6;
+        let max_w = 340.0;
+        let mut lines: Vec<String> = Vec::new();
+        for paragraph in row.help.split('\n') {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                let candidate = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && self.font.measure_text_dyn(&candidate, scale) > max_w {
+                    lines.push(std::mem::take(&mut line));
+                    line = word.to_string();
+                } else {
+                    line = candidate;
+                }
+            }
+            lines.push(line);
+        }
+        // The box hugs the text, with the same margin on every side.
+        let line_h = 16.0 * scale * 1.5;
+        let text_w = lines
+            .iter()
+            .map(|l| self.font.measure_text_dyn(l, scale))
+            .fold(0.0_f32, f32::max);
+        let pad = 8.0;
+        let w = text_w + 2.0 * pad;
+        let h = line_h * lines.len() as f32 + 2.0 * pad;
+        let x = (mx + 14.0).clamp(4.0, 636.0 - w);
+        let y = (my + 18.0).clamp(4.0, 476.0 - h);
+        draw_rectangle(x, y, w, h, Color::new(0.04, 0.04, 0.08, 1.0));
+        ui::draw_frame(x, y, w, h, 1.0, ui::CYAN);
+        for (n, line) in lines.iter().enumerate() {
+            let lw = self.font.measure_text_dyn(line, scale);
+            self.font.draw_text_dyn(
+                line,
+                x + (w - lw) * 0.5,
+                y + pad + line_h * n as f32 + (line_h - 16.0 * scale) * 0.5 - 1.5,
+                scale,
+                WHITE,
+            );
         }
     }
 
@@ -2568,12 +2935,6 @@ impl App {
                     self.stop_music_now();
                 }
             }
-            SetupHit::Volume => {
-                self.settings.cycle_volume();
-                self.apply_volume();
-                self.save_settings();
-                self.sound("menuclick.mp3");
-            }
             SetupHit::Stereo => {
                 self.settings.stereo_swap = !self.settings.stereo_swap;
                 self.sound("menuclick.mp3");
@@ -2656,6 +3017,7 @@ impl App {
             if let Some(choice) = ui::modal_hit(&modal, self.mouse_x, self.mouse_y) {
                 if !choice.is_cancel() {
                     choice.apply(&mut self.settings);
+                    self.apply_volume();
                     self.save_settings();
                     self.sound("menuclick.mp3");
                 }
@@ -2771,7 +3133,7 @@ impl App {
                 return;
             }
         }
-        if let Some(modal) = ui::Modal::from_setup_hit(hit, self.mouse_x, self.mouse_y) {
+        if let Some(modal) = self.modal_for_hit(hit) {
             // Clicking a player's Left key starts a quick bind: one press each
             // of left, fire and right, in one go. Right/Fire rebind one key.
             self.quick_bind = matches!(hit, SetupHit::LeftKey(_));
@@ -2898,17 +3260,30 @@ impl App {
     /// a client's menu does not (the match runs on under it).
     fn sync_host_pause(&mut self) {
         let want = self.online.phase == OnlinePhase::HostMatch
-            && self.screen == Screen::Match
-            && self.abort_confirm;
+            && self.abort_confirm
+            && (self.screen == Screen::Match
+                || (self.screen == Screen::Advanced && self.advanced_return == Screen::Match));
         if want == self.online.paused {
             return;
         }
         self.online.paused = want;
+        // Presses made while paused must not fire when play resumes.
+        self.online.prev_fire = [false; MAX_PLAYERS];
+        self.online.tick_accumulator = 0.0;
         if self.online.phase == OnlinePhase::HostMatch {
             let bytes = HostMessage::Pause { paused: want }.encode();
             for peer in self.online.peers.iter().filter(|peer| peer.connected) {
                 net_bridge::send(peer.id, &bytes);
             }
+        }
+    }
+
+    /// Simulation steps per frame: faster once only bots are left.
+    fn bot_speedup(&self) -> u32 {
+        if self.game.bots_only() {
+            u32::from(self.settings.bot_speedup.clamp(1, Settings::MAX_BOT_SPEEDUP))
+        } else {
+            1
         }
     }
 
@@ -2918,7 +3293,7 @@ impl App {
         }
         let local_slots = self.local_match_slots();
         // Bots-only rounds run faster; clients just receive more ticks.
-        let factor = self.game.fast_forward_factor();
+        let factor = self.bot_speedup();
         self.online.tick_accumulator += dt * factor as f64;
         let max_steps = 6 * factor;
         let mut steps = 0;
@@ -2935,7 +3310,7 @@ impl App {
                 .iter()
                 .map(|&slot| (slot, self.sample_online_buttons(slot)))
                 .collect();
-            let tick_message = {
+            let mut tick_message = {
                 let Some(session) = self.online.host_session.as_mut() else {
                     return;
                 };
@@ -2944,10 +3319,11 @@ impl App {
                 }
                 session.next_tick()
             };
-            if let HostMessage::Tick { inputs, .. } = &tick_message {
-                let snap = net::input_snapshot(&self.game.settings, inputs);
-                self.game.update(TICK_SECONDS, &snap);
+            if factor > 1 {
+                // Bots at speed: only the last step of a frame is heard.
+                self.game.pending_sounds.clear();
             }
+            net::host_tick(&mut self.game, &mut tick_message);
             let bytes = tick_message.encode();
             for peer in self.online.peers.iter().filter(|peer| peer.connected) {
                 net_bridge::send(peer.id, &bytes);
@@ -2979,12 +3355,21 @@ impl App {
             self.online.last_sent_input = Some(inputs);
         }
         let now = macroquad::prelude::get_time();
+        if let Some((_, sent)) = self.online.pred.ping_sent {
+            if now - sent > crate::latency::LOSS_AFTER {
+                // No answer: count a lost ping and probe again.
+                self.online.pred.ping_sent = None;
+                self.online.latency.record_local(now, None);
+                self.online.pred.last_rtt_ms = crate::net::RTT_LOST;
+            }
+        }
         if self.online.pred.ping_sent.is_none() && now - self.online.pred.last_ping >= 0.5 {
             self.online.pred.ping_nonce = self.online.pred.ping_nonce.wrapping_add(1);
             let nonce = self.online.pred.ping_nonce;
             self.online.pred.ping_sent = Some((nonce, now));
             self.online.pred.last_ping = now;
-            net_bridge::send(0, &ClientMessage::Ping { nonce }.encode());
+            let rtt_ms = std::mem::replace(&mut self.online.pred.last_rtt_ms, crate::net::RTT_NONE);
+            net_bridge::send(0, &ClientMessage::Ping { nonce, rtt_ms }.encode());
         }
 
         // The host's ticks advance the confirmed simulation, nothing else does.
@@ -2992,7 +3377,8 @@ impl App {
             return;
         };
         let ticks = std::mem::take(&mut self.online.incoming_ticks);
-        for message in ticks {
+        let queued = ticks.len();
+        for (index, message) in ticks.into_iter().enumerate() {
             let Some(session) = self.online.client_session.as_mut() else {
                 return;
             };
@@ -3004,7 +3390,10 @@ impl App {
             match &message {
                 HostMessage::Tick { inputs, .. } => {
                     self.online.pred.on_confirmed_tick(inputs);
-                    if confirmed.fast_forward_factor() > 1 {
+                    // The same rule as on the host: when only bots are left
+                    // and several ticks arrive in one frame, only the last of
+                    // them is heard.
+                    if confirmed.bots_only() && index + 1 < queued {
                         confirmed.pending_sounds.clear();
                     }
                 }
@@ -3034,9 +3423,22 @@ impl App {
         self.online.pred.confirmed = Some(confirmed);
     }
 
+    /// The simulation that sets the pace of speech and music. A client shows
+    /// a copy played ahead of the host, which must not trigger cues early (or
+    /// wrongly, when a guess turns out different), so it follows the
+    /// confirmed state, as the host does with its own.
+    fn timeline(&self) -> &Game {
+        if self.online.phase == OnlinePhase::ClientMatch {
+            if let Some(confirmed) = self.online.pred.confirmed.as_deref() {
+                return confirmed;
+            }
+        }
+        &self.game
+    }
+
     fn tick_match(&mut self, dt: f64) {
         // Countdown sounds are triggered on state transitions.
-        if let Phase::Countdown { index } = self.game.phase {
+        if let Phase::Countdown { index } = self.timeline().phase {
             if self.last_countdown != Some(index) {
                 self.last_countdown = Some(index);
                 match index {
@@ -3054,7 +3456,7 @@ impl App {
             OnlinePhase::ClientMatch => self.tick_client_match(dt),
             _ => {
                 self.sandbox_keys();
-                let steps = self.game.fast_forward_factor();
+                let steps = self.bot_speedup();
                 let began = macroquad::prelude::get_time();
                 for step in 0..steps {
                     self.game.update(dt, &self.snap);
@@ -3072,14 +3474,15 @@ impl App {
             }
         }
         self.update_fire(dt as f32);
-        if self.game.phase == Phase::RoundOver {
+        let phase = self.timeline().phase;
+        if phase == Phase::RoundOver {
             self.round_over_time += dt;
         }
-        if self.game.phase != self.last_phase {
-            if self.game.phase == Phase::RoundOver {
+        if phase != self.last_phase {
+            if phase == Phase::RoundOver {
                 self.round_over_time = 0.0;
             }
-            match self.game.phase {
+            match phase {
                 // State 0 calls `play_game_music` at every round start, which
                 // fades out whatever plays (`Unit1.pas` 3947).
                 Phase::GetReady => {
@@ -3100,10 +3503,10 @@ impl App {
                 Phase::MainMenu => self.play_music("dlz-i1rm.xm"),
                 _ => {}
             }
-            self.last_phase = self.game.phase;
+            self.last_phase = phase;
         }
 
-        if self.game.phase == Phase::MatchOver {
+        if phase == Phase::MatchOver {
             self.match_over_time += dt;
             if self.winner_speech_pending && self.match_over_time >= WINNER_SPEECH_DELAY {
                 self.winner_speech_pending = false;
@@ -3288,6 +3691,7 @@ impl App {
                 }
             }
             Screen::Join => self.draw_join(),
+            Screen::Advanced => self.draw_advanced(),
             Screen::Online => self.draw_online(),
             Screen::About => {
                 self.menu
@@ -3311,6 +3715,86 @@ impl App {
             }
         }
         self.draw_command_palette();
+    }
+
+    /// Latency graph (palette command). The host sees every computer's round
+    /// trip, as the computers report it; a client sees only its own.
+    ///
+    /// It is debug information, so the main loop draws it in window pixels
+    /// after the letterboxed frame is on screen: in the margin beside the
+    /// frame when there is room, else just over the frame's right edge.
+    pub fn draw_latency_beside(&self) {
+        if !self.online.latency.visible {
+            return;
+        }
+        let place = crate::latency::placement();
+        let k = place.scale;
+        // World = panel units with (0,0) at the panel's corner. The display
+        // rect camera is made for render targets; on the window itself its
+        // y axis points the other way.
+        let mut camera = Camera2D::from_display_rect(Rect::new(
+            -place.x / k,
+            -place.y / k,
+            screen_width() / k,
+            screen_height() / k,
+        ));
+        camera.zoom.y = -camera.zoom.y;
+        set_camera(&camera);
+        self.draw_latency_panel(0.0, 0.0);
+        set_default_camera();
+    }
+
+    fn draw_latency_panel(&self, x: f32, y: f32) {
+        use crate::latency::{self, Row};
+        let monitor = &self.online.latency;
+        let now = macroquad::prelude::get_time();
+        let colors = |owner: Option<u8>| -> Vec<[u8; 3]> {
+            (0..MAX_PLAYERS)
+                .filter(|&slot| owner.is_some_and(|o| self.online.match_owners[slot] == o))
+                .filter_map(|slot| self.game.worms.get(slot).map(|w| w.color))
+                .collect()
+        };
+        let mut rows: Vec<Row> = Vec::new();
+        let title;
+        if self.online.is_host() {
+            title = "Latency (host)";
+            rows.push(Row {
+                label: "This computer".to_string(),
+                swatches: colors(Some(self.online.self_peer as u8)),
+                series: None,
+                note: "host: no latency".to_string(),
+            });
+            for (id, series) in &monitor.peers {
+                rows.push(Row {
+                    label: format!("Computer {id}"),
+                    swatches: colors(Some(*id as u8)),
+                    series: Some(series),
+                    note: String::new(),
+                });
+            }
+            if rows.len() == 1 && self.online.in_match() {
+                rows[0].note = "no other computers".to_string();
+            } else if rows.len() == 1 {
+                rows[0].note = "measured during a match".to_string();
+            }
+        } else if matches!(self.online.phase, OnlinePhase::ClientMatch) {
+            title = "Latency";
+            rows.push(Row {
+                label: "You -> host".to_string(),
+                swatches: colors(Some(self.online.self_peer as u8)),
+                series: Some(&monitor.local),
+                note: format!("ahead {}", self.online.pred.lead_target),
+            });
+        } else {
+            title = "Latency";
+            rows.push(Row {
+                label: "Not in an online match".to_string(),
+                swatches: Vec::new(),
+                series: None,
+                note: "measured during a match".to_string(),
+            });
+        }
+        latency::draw(&self.font, title, &rows, now, x, y);
     }
 
     fn draw_online_lobby(&self, host: bool) {
@@ -4004,6 +4488,20 @@ impl App {
                 1.0,
                 white,
             ));
+        } else if self.screen == Screen::Advanced && self.modal.is_none() {
+            for (i, row) in self.advanced_rows().iter().enumerate() {
+                if row.enabled {
+                    out.push(mk(
+                        PortButton::Advanced(row.option),
+                        &row.text,
+                        320.0,
+                        112.0 + 62.0 * i as f32,
+                        0.9,
+                        white,
+                    ));
+                }
+            }
+            out.push(mk(PortButton::AdvancedBack, "back", 598.0, 462.0, 1.1, white));
         } else if self.screen == Screen::Join {
             let Some(session) = &self.join else {
                 return out;
@@ -4164,7 +4662,13 @@ impl App {
         );
         // Say PAUSED only when the match really stands still.
         let really_paused = !self.online.in_match() || self.online.paused;
-        let line1 = if really_paused { "PAUSED" } else { "MENU" };
+        let line1 = if !really_paused {
+            "MENU"
+        } else if self.online.in_match() && !self.online.is_host() {
+            "PAUSED BY HOST"
+        } else {
+            "PAUSED"
+        };
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
         self.font
@@ -4716,6 +5220,22 @@ impl App {
         if pool.is_empty() {
             return None;
         }
+        if self.online.in_match() {
+            // Online every computer plays the same tracks at the same point
+            // of the round: the choice comes from the match seed, the round
+            // and how far into the round the simulation is, never from the
+            // local clock.
+            let game = self.timeline();
+            let tracks: Vec<(&str, f64)> = self
+                .data
+                .music
+                .iter()
+                .filter(|m| is_random_rotation_track(&m.file))
+                .map(|m| (m.file.as_str(), f64::from(m.duration_secs)))
+                .collect();
+            return online_music_pick(&tracks, game.seed0, game.remaining_games, game.game_time)
+                .map(str::to_string);
+        }
         let i = crate::sim::rng::DelphiRng::from_time().range(pool.len() as u32) as usize;
         Some(pool[i].to_string())
     }
@@ -4738,8 +5258,8 @@ impl App {
         self.music_retry = (self.music_retry - dt).max(0.0);
         let autostart = match self.screen {
             Screen::MainMenu => true,
-            Screen::Match => self.game.phase == Phase::Playing,
-            Screen::Setup | Screen::Join | Screen::About | Screen::Online => false,
+            Screen::Match => self.timeline().phase == Phase::Playing,
+            Screen::Setup | Screen::Join | Screen::About | Screen::Online | Screen::Advanced => false,
         };
         if self.settings.music
             && self.music.available()
@@ -4805,13 +5325,55 @@ const JOIN_REMOVE_X: f32 = 600.0;
 /// tracks. This includes `antipa24.mod`, which the original never plays
 /// because it looks it up as `'antipa24.mod '` (trailing space, `Unit1.pas`
 /// 10524); the port deliberately fixes that typo.
+/// The track that is playing `game_time` seconds into a round: the round has
+/// a fixed playlist drawn from the match seed, each track cut after its
+/// duration like the original does. Pure, so every computer agrees.
+fn online_music_pick<'a>(
+    tracks: &[(&'a str, f64)],
+    seed: u32,
+    round: u32,
+    game_time: f64,
+) -> Option<&'a str> {
+    if tracks.is_empty() {
+        return None;
+    }
+    let mut start = 0.0;
+    let mut pick = tracks[0].0;
+    for k in 0..256u64 {
+        // splitmix64 over (seed, round, k)
+        let mut z = (u64::from(seed) << 32 | u64::from(round)).wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let (file, duration) = tracks[(z % tracks.len() as u64) as usize];
+        pick = file;
+        if game_time < start + duration.max(1.0) {
+            break;
+        }
+        start += duration.max(1.0);
+    }
+    Some(pick)
+}
+
 fn is_random_rotation_track(file: &str) -> bool {
     !matches!(file, "dlz-i1rm.xm" | "antipa38.mod")
 }
 
 #[cfg(test)]
 mod music_pool_tests {
-    use super::is_random_rotation_track;
+    use super::{is_random_rotation_track, online_music_pick};
+
+    #[test]
+    fn online_music_is_the_same_everywhere_and_moves_on_by_game_time() {
+        let tracks = [("a", 60.0), ("b", 90.0), ("c", 120.0), ("d", 75.0)];
+        let at = |seed, round, t| online_music_pick(&tracks, seed, round, t);
+        assert_eq!(at(7, 3, 5.0), at(7, 3, 5.0));
+        assert_eq!(at(7, 3, 0.0), at(7, 3, 59.9), "first track lasts its duration");
+        let picks: std::collections::HashSet<_> = (0..40).filter_map(|r| at(7, r, 0.0)).collect();
+        assert!(picks.len() > 1, "rounds do not all start with the same track");
+        let picks: std::collections::HashSet<_> = (0..20).filter_map(|k| at(7, 3, f64::from(k) * 70.0)).collect();
+        assert!(picks.len() > 1, "the playlist moves on");
+    }
 
     #[test]
     fn rotation_skips_menu_and_between_rounds_tracks() {

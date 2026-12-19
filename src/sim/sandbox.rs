@@ -504,7 +504,7 @@ mod tests {
         }
         assert_eq!(g.worms[0].job, Job::LaserShooter);
         g.sandbox_cycle_job(-3);
-        assert_eq!(g.worms[0].job, Job::Erector);
+        assert_eq!(g.worms[0].job, Job::Thicker);
         assert_eq!(g.settings.players[0].job, g.worms[0].job as u8);
     }
 

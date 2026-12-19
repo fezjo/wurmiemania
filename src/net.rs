@@ -8,7 +8,12 @@
 use crate::sim::settings::{PlayerKind, Settings, CFG_SIZE, MAX_PLAYERS};
 use crate::sim::{Game, InputSnapshot, MatchMode};
 
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 8;
+
+/// `Ping::rtt_ms` values that are not a measurement.
+pub const RTT_NONE: u16 = u16::MAX;
+pub const RTT_LOST: u16 = u16::MAX - 1;
+
 /// Online matches run the simulation at a fixed 60 Hz on every peer.
 pub const TICK_SECONDS: f64 = 1.0 / 60.0;
 const MAGIC: [u8; 2] = *b"WM";
@@ -62,8 +67,11 @@ pub enum ClientMessage {
         claims: Vec<SlotClaim>,
     },
     /// Round-trip probe during a match; the host answers with `Pong`.
+    /// `rtt_ms` is this computer's previous measurement (or `RTT_NONE` /
+    /// `RTT_LOST`), so the host can show every computer's latency.
     Ping {
         nonce: u32,
+        rtt_ms: u16,
     },
 }
 
@@ -250,9 +258,10 @@ impl ClientMessage {
                 }
                 w.finish()
             }
-            ClientMessage::Ping { nonce } => {
+            ClientMessage::Ping { nonce, rtt_ms } => {
                 let mut w = Writer::header(6);
                 w.u32(*nonce);
+                w.u16(*rtt_ms);
                 w.finish()
             }
         }
@@ -299,7 +308,10 @@ impl ClientMessage {
                 }
                 ClientMessage::Roster { claims }
             }
-            6 => ClientMessage::Ping { nonce: r.u32()? },
+            6 => ClientMessage::Ping {
+                nonce: r.u32()?,
+                rtt_ms: r.u16()?,
+            },
             other => return Err(NetError::BadTag(other)),
         };
         r.finish()?;
@@ -445,6 +457,42 @@ pub fn apply_roster(game: &mut Game, new: &Settings) {
         .collect();
     game.adopt_players(&changed);
     game.adopt_rules(new);
+}
+
+/// Host: play one tick and write what the computer players decided into the
+/// tick, so the other computers do not run the bots (the search is the most
+/// expensive part of the simulation). Their buttons ride in the `held` byte
+/// of the computer players' slots, which nothing else uses.
+pub fn host_tick(game: &mut Game, message: &mut HostMessage) {
+    let HostMessage::Tick { inputs, .. } = message else {
+        return;
+    };
+    let snap = input_snapshot(&game.settings, inputs);
+    game.update(TICK_SECONDS, &snap);
+    for slot in 0..MAX_PLAYERS {
+        if game.settings.players[slot].kind.is_plan() {
+            inputs[slot].held = match game.bot_keys[slot] {
+                Some((left, right, fire)) => {
+                    u8::from(left) * BTN_LEFT
+                        | u8::from(right) * BTN_RIGHT
+                        | u8::from(fire) * BTN_FIRE
+                }
+                None => 0,
+            };
+        }
+    }
+}
+
+/// Client: the computer players press what the host's did in this tick.
+fn follow_host_bots(game: &mut Game, inputs: &[WireInput; MAX_PLAYERS]) {
+    let mut keys = [(false, false, false); MAX_PLAYERS];
+    for (slot, key) in keys.iter_mut().enumerate() {
+        if game.settings.players[slot].kind.is_plan() {
+            let held = inputs[slot].held;
+            *key = (held & BTN_LEFT != 0, held & BTN_RIGHT != 0, held & BTN_FIRE != 0);
+        }
+    }
+    game.forced_bot_keys = Some(keys);
 }
 
 /// Convert abstract per-slot buttons into the key/gamepad snapshot the
@@ -611,6 +659,7 @@ impl ClientSession {
                 got: *tick,
             });
         }
+        follow_host_bots(game, inputs);
         let snap = input_snapshot(&game.settings, inputs);
         game.update(TICK_SECONDS, &snap);
         self.next_tick = self.next_tick.wrapping_add(1);
@@ -771,12 +820,8 @@ mod tests {
                 },
             )
             .unwrap();
-            let message = host.next_tick();
-            let HostMessage::Tick { inputs, .. } = &message else {
-                unreachable!()
-            };
-            let snap = input_snapshot(&host_game.settings, inputs);
-            host_game.update(TICK_SECONDS, &snap);
+            let mut message = host.next_tick();
+            host_tick(&mut host_game, &mut message);
             client.receive_tick(&mut client_game, &message).unwrap();
             assert_eq!(
                 host_game.state_digest(),
@@ -844,12 +889,8 @@ mod tests {
                 )
                 .unwrap();
             }
-            let message = host.next_tick();
-            let HostMessage::Tick { inputs, .. } = &message else {
-                unreachable!()
-            };
-            let snap = input_snapshot(&host_game.settings, inputs);
-            host_game.update(TICK_SECONDS, &snap);
+            let mut message = host.next_tick();
+            host_tick(&mut host_game, &mut message);
             client.receive_tick(&mut client_game, &message).unwrap();
             assert_eq!(
                 host_game.state_digest(),
@@ -868,8 +909,8 @@ mod tests {
         }
         let bytes = HostMessage::Pong { nonce: 77 }.encode();
         assert_eq!(HostMessage::decode(&bytes), Ok(HostMessage::Pong { nonce: 77 }));
-        let bytes = ClientMessage::Ping { nonce: 9 }.encode();
-        assert_eq!(ClientMessage::decode(&bytes), Ok(ClientMessage::Ping { nonce: 9 }));
+        let ping = ClientMessage::Ping { nonce: 9, rtt_ms: 42 };
+        assert_eq!(ClientMessage::decode(&ping.encode()), Ok(ping));
     }
 
     #[test]
@@ -910,12 +951,8 @@ mod tests {
             )
             .unwrap();
             host.set_input(1, WireInput { held: p1, pressed }).unwrap();
-            let tick_message = host.next_tick();
-            let HostMessage::Tick { inputs, .. } = &tick_message else {
-                unreachable!()
-            };
-            let host_snap = input_snapshot(&host_game.settings, inputs);
-            host_game.update(TICK_SECONDS, &host_snap);
+            let mut tick_message = host.next_tick();
+            host_tick(&mut host_game, &mut tick_message);
             client
                 .receive_tick(&mut client_game, &tick_message)
                 .unwrap();
@@ -994,11 +1031,8 @@ mod tests {
                 },
             )
             .unwrap();
-            let message = host.next_tick();
-            let HostMessage::Tick { inputs, .. } = &message else {
-                unreachable!()
-            };
-            host_game.update(TICK_SECONDS, &input_snapshot(&host_game.settings, inputs));
+            let mut message = host.next_tick();
+            host_tick(&mut host_game, &mut message);
             a.receive_tick(&mut game_a, &message).unwrap();
             b.receive_tick(&mut game_b, &message).unwrap();
             assert_eq!(host_game.state_digest(), game_a.state_digest());
@@ -1118,10 +1152,12 @@ mod tests {
                 },
             )
             .unwrap();
-            let message = host.next_tick();
-            let HostMessage::Tick { inputs, .. } = &message else { unreachable!() };
-            host_game.update(TICK_SECONDS, &input_snapshot(&host_game.settings, inputs));
-            to_client.push_back((stalled(frame + delay), message));
+            let host_paused = (100..160).contains(&(frame % 400));
+            if !host_paused {
+                let mut message = host.next_tick();
+                host_tick(&mut host_game, &mut message);
+                to_client.push_back((stalled(frame + delay), message));
+            }
             // Client side.
             while to_client.front().is_some_and(|(at, _)| *at <= frame) {
                 let (_, message) = to_client.pop_front().unwrap();
@@ -1130,6 +1166,8 @@ mod tests {
                     pred.on_confirmed_tick(inputs);
                 }
             }
+            let told = frame >= delay && (100..160).contains(&((frame - delay) % 400));
+            pred.frozen = told;
             let shown = pred.play_ahead(&mut confirmed, TICK_SECONDS, &[(1, sent)]);
             if shown.phase == crate::sim::Phase::Playing && shown.worms[1].alive {
                 let pos = (shown.worms[1].x, shown.worms[1].y);
@@ -1137,6 +1175,9 @@ mod tests {
                     let jump = ((pos.0 - lx) as f64).hypot(pos.1 - ly);
                     // The end of a stall may correct the worm a little (the
                     // host got the controls late); nothing else may.
+                    if jump > 3.0 {
+                        eprintln!("jump {jump:.1} at {}", frame % 400);
+                    }
                     if !(340..346).contains(&(frame % 400)) {
                         worst = worst.max(jump);
                     }

@@ -136,8 +136,10 @@ const ABOUT_ITEMS: &[Item] = &[
     text(
         "Keys",
         "F1 opens the command palette (start the sandbox, quit), F2 opens Setup \
-         from anywhere, F3 starts auto-join (everybody taps their three keys), F9 \
-         on the main menu starts the sandbox test level. Esc goes back, closes a \
+         from anywhere, F3 starts auto-join (everybody taps their three keys), F8 \
+         opens the advanced settings (bot speed-up and a few original-game \
+         rules) wherever F2 works, F9 on the main menu starts the sandbox \
+         test level. Esc goes back, closes a \
          popup, or pauses a match. Left and right arrow keys turn the pages here.",
     ),
 ];

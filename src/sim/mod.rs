@@ -173,9 +173,6 @@ pub struct RoundResult {
     pub draw: bool,
 }
 
-/// Speed-up while only computer opponents are left alive.
-pub const BOT_FAST_FORWARD: u32 = 6;
-
 #[derive(Clone)]
 pub struct Game {
     pub settings: Settings,
@@ -212,6 +209,17 @@ pub struct Game {
     /// tombstone on the round-over screen.
     pub graves: [Option<(f64, f64)>; MAX_PLAYERS],
     pub ai_enabled: bool,
+    /// What the search-family computer players pressed in the last tick
+    /// (left, right, fire); `None` for everybody else. The online host
+    /// sends it with the tick.
+    pub bot_keys: [Option<(bool, bool, bool)>; MAX_PLAYERS],
+    /// When set, search-family computer players press these keys instead of
+    /// planning: an online client follows what the host's bots decided, so
+    /// only one computer runs the search.
+    pub forced_bot_keys: Option<[(bool, bool, bool); MAX_PLAYERS]>,
+    /// The seed this game was created with (`with_seed`); the online music
+    /// schedule is derived from it so every computer plays the same tracks.
+    pub seed0: u32,
     /// Set on the throw-away copy a client plays ahead of the host's ticks:
     /// search-family opponents then keep their last steering instead of
     /// planning again (the next host tick corrects them anyway).
@@ -243,29 +251,28 @@ impl Game {
         self.pending_sounds.push(SoundCue { name, x: None });
     }
 
-    /// How many simulation steps one frame may run. Once every human of the
-    /// round is dead and only computer opponents are left, the round is played
-    /// faster so nobody waits for the bots to finish; the same fixed steps are
-    /// simply run more often, so the outcome is the same as at normal speed.
-    pub fn fast_forward_factor(&self) -> u32 {
+    /// Every human of the round is dead and only computer opponents are left
+    /// alive. The round may then be played faster (`Settings::bot_speedup`) so
+    /// nobody waits for the bots to finish; the same fixed steps are simply
+    /// run more often, so the outcome is the same as at normal speed.
+    pub fn bots_only(&self) -> bool {
         if self.sandbox.is_some() || self.phase != Phase::Playing {
-            return 1;
+            return false;
         }
-        let mut humans = 0;
-        let mut humans_alive = 0;
-        for worm in self.worms.iter().filter(|w| w.active) {
-            if worm.kind == PlayerKind::Human {
-                humans += 1;
-                if worm.alive {
-                    humans_alive += 1;
-                }
-            }
-        }
-        if humans > 0 && humans_alive == 0 {
-            BOT_FAST_FORWARD
-        } else {
-            1
-        }
+        // A dead worm is no longer `active`, so the humans of the round come
+        // from the setup and only the living ones from the worms.
+        let humans = self
+            .settings
+            .players
+            .iter()
+            .filter(|p| p.kind == PlayerKind::Human)
+            .count();
+        let humans_alive = self
+            .worms
+            .iter()
+            .filter(|w| w.active && w.alive && w.kind == PlayerKind::Human)
+            .count();
+        humans > 0 && humans_alive == 0
     }
 
     /// FNV-1a digest of the semantic state that peers must keep identical.
@@ -327,6 +334,7 @@ impl Game {
     pub fn with_seed(settings: Settings, seed: u32) -> Self {
         let mut game = Self::new(settings);
         game.rng = DelphiRng::new(seed);
+        game.seed0 = seed;
         game
     }
 
@@ -357,6 +365,9 @@ impl Game {
             teleport_fx: Vec::new(),
             graves: [None; MAX_PLAYERS],
             ai_enabled: true,
+            bot_keys: [None; MAX_PLAYERS],
+            forced_bot_keys: None,
+            seed0: 0,
             predicting: false,
             plan: ai_plan::PlanBrains::default(),
             job_sound_gates: [jobs::SoundGate::new(); 3],
@@ -425,6 +436,9 @@ impl Game {
         s.show_real_time = new.show_real_time;
         s.show_score = new.show_score;
         s.show_positions = new.show_positions;
+        s.infernal_follows_heading = new.infernal_follows_heading;
+        s.rockets_ignore_teammates = new.rockets_ignore_teammates;
+        s.symmetric_probe = new.symmetric_probe;
         if s.game_count_index != new.game_count_index {
             s.game_count_index = new.game_count_index;
             // The round being played counts as one of the games left.
@@ -831,8 +845,15 @@ impl Game {
                     scale: self.speed,
                 };
                 if setup.kind.is_plan() {
-                    // Decided together after the loop (speeds are set by now).
-                    plan_ids.push(i);
+                    if let Some(forced) = self.forced_bot_keys {
+                        let (left, right, fire) = forced[i];
+                        w.left = left;
+                        w.right = right;
+                        w.fire = fire;
+                    } else {
+                        // Decided together after the loop (speeds are set by now).
+                        plan_ids.push(i);
+                    }
                 } else {
                     ai::update_cpu(w, &world, self.game_time, &mut self.rng);
                 }
@@ -858,6 +879,14 @@ impl Game {
                 &world,
                 self.game_time,
             );
+        }
+
+        self.bot_keys = [None; MAX_PLAYERS];
+        for i in 0..MAX_PLAYERS {
+            let w = &self.worms[i];
+            if w.active && w.alive && self.settings.players[i].kind.is_plan() && self.ai_enabled {
+                self.bot_keys[i] = Some((w.left, w.right, w.fire));
+            }
         }
 
         // `TCerv.posun` per worm: job switch, then movement/bounds/collision,
@@ -1195,13 +1224,13 @@ mod tests {
         let mut game = Game::new(settings);
         game.start_match(MatchMode::Deathmatch);
         game.phase = Phase::Playing;
-        assert_eq!(game.fast_forward_factor(), 1);
+        assert!(!game.bots_only());
         game.worms[0].alive = false;
-        assert_eq!(game.fast_forward_factor(), 1, "one human still plays");
+        assert!(!game.bots_only(), "one human still plays");
         game.worms[1].alive = false;
-        assert_eq!(game.fast_forward_factor(), BOT_FAST_FORWARD);
+        assert!(game.bots_only());
         game.phase = Phase::RoundOver;
-        assert_eq!(game.fast_forward_factor(), 1);
+        assert!(!game.bots_only());
         // A match of bots only is not sped up: nobody is waiting.
         let mut settings = Settings::default();
         settings.players[0].kind = PlayerKind::CpuIq0;
@@ -1209,7 +1238,34 @@ mod tests {
         let mut game = Game::new(settings);
         game.start_match(MatchMode::Deathmatch);
         game.phase = Phase::Playing;
-        assert_eq!(game.fast_forward_factor(), 1);
+        assert!(!game.bots_only());
+    }
+
+    #[test]
+    fn a_real_round_speeds_up_when_the_human_dies() {
+        use crate::sim::settings::{CpuStyle, Personality, PlayerSetup};
+        let mut settings = Settings::default();
+        settings.players[0].kind = PlayerKind::Human;
+        for slot in 1..5 {
+            let mut cpu = PlayerSetup::new(PlayerKind::Cpu, 6, 0, 0, 0, slot as u8 + 1);
+            cpu.set_cpu_style(CpuStyle::new(Personality::Balanced, 1));
+            settings.players[slot] = cpu;
+        }
+        settings.players[5].kind = PlayerKind::Off;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let snap = InputSnapshot::default();
+        let mut seen = false;
+        for _ in 0..6000 {
+            game.update(1.0 / 60.0, &snap);
+            let bots = game.worms.iter().filter(|w| w.active && w.alive).count();
+            if game.phase == Phase::Playing && !game.worms[0].alive && bots > 1 {
+                assert!(game.bots_only());
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "never saw bots-only play");
     }
 
     #[test]

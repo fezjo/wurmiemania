@@ -139,10 +139,16 @@ async fn game_main() -> anyhow::Result<()> {
             app.debug_open_palette();
         } else if screen == "pause" {
             app.debug_open_pause();
+        } else if screen == "latency" || screen == "latency_client" {
+            app.debug_open_latency(screen == "latency");
         } else if screen == "match" {
             app.debug_open_match();
         } else if screen == "online" || screen == "online_client" {
             app.debug_open_online(screen == "online");
+        } else if screen == "volume_popup" {
+            app.debug_open_volume_popup();
+        } else if screen == "advanced" {
+            app.debug_open_advanced();
         } else if screen == "online_menu" {
             app.debug_open_online_menu();
         } else if screen == "menu" {
@@ -200,8 +206,16 @@ async fn game_main() -> anyhow::Result<()> {
             },
         );
 
+        // Debug overlays that live in the window margin, outside the frame.
+        app.draw_latency_beside();
+
         frame_no += 1;
         if let Some(path) = &screenshot_path {
+            if frame_no == screenshot_frame && std::env::var_os("WURMIEMANIA_SCREENSHOT_WINDOW").is_some() {
+                // The whole window (debug overlays drawn beside the frame).
+                macroquad::prelude::get_screen_data().export_png(&path.to_string_lossy());
+                break;
+            }
             if frame_no == screenshot_frame {
                 let data = target.texture.get_texture_data();
                 // Render-target textures come back vertically flipped.

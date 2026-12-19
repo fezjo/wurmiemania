@@ -67,6 +67,8 @@ pub struct Prediction {
     pub ping_nonce: u32,
     pub ping_sent: Option<(u32, f64)>,
     pub last_ping: f64,
+    /// The last measurement, reported to the host with the next ping.
+    pub last_rtt_ms: u16,
 }
 
 impl Default for Prediction {
@@ -84,6 +86,7 @@ impl Default for Prediction {
             ping_nonce: 0,
             ping_sent: None,
             last_ping: 0.0,
+            last_rtt_ms: crate::net::RTT_NONE,
         }
     }
 }
@@ -134,7 +137,7 @@ impl Prediction {
         if self.frozen {
             fresh = 0;
         }
-        if confirmed.fast_forward_factor() > 1 {
+        if confirmed.bots_only() {
             // Every human is dead: nothing of ours to play ahead.
             self.local_hist.clear();
             fresh = 0;
@@ -187,6 +190,8 @@ impl Prediction {
 
 pub struct OnlineState {
     pub pred: Prediction,
+    /// Round-trip history behind the latency overlay (palette command).
+    pub latency: crate::latency::LatencyMonitor,
     pub phase: OnlinePhase,
     /// Empty means automatic (`?signal=` / saved / same host / localhost).
     pub server_url: String,
@@ -238,6 +243,7 @@ impl Default for OnlineState {
     fn default() -> Self {
         Self {
             pred: Prediction::default(),
+            latency: Default::default(),
             phase: OnlinePhase::Menu,
             server_url: String::new(),
             server_display: "automatic".to_string(),
@@ -320,6 +326,9 @@ impl OnlineState {
         self.prev_fire = [false; MAX_PLAYERS];
         self.peer_input_seq.clear();
         self.last_lobby_sent.clear();
+        self.latency.reset();
+        self.paused = false;
+        self.pred = Prediction::default();
     }
 }
 
@@ -395,6 +404,21 @@ pub fn compose_settings(base: Settings, claims: &[Option<LobbyClaim>; MAX_PLAYER
     normalized(settings)
 }
 
+/// `settings` with this computer's own options set to fixed values, so two
+/// copies compare equal when they describe the same match.
+pub fn match_relevant(mut settings: Settings) -> Settings {
+    let fixed = Settings::default();
+    settings.sounds = fixed.sounds;
+    settings.background_effect = fixed.background_effect;
+    settings.speech = fixed.speech;
+    settings.music = fixed.music;
+    settings.stereo_swap = fixed.stereo_swap;
+    settings.volume = fixed.volume;
+    settings.per_keyboard = fixed.per_keyboard;
+    settings.bot_speedup = fixed.bot_speedup;
+    settings
+}
+
 pub fn normalized(settings: Settings) -> Settings {
     Settings::decode(&settings.encode()).unwrap_or(settings)
 }
@@ -428,5 +452,43 @@ mod tests {
         assert_eq!(slot_for_peer(&assigned, 1), Some(1));
         assert_eq!(slot_for_peer(&assigned, 3), None);
         assert_eq!(slot_for_peer(&assigned, 4), None);
+    }
+
+    #[test]
+    fn the_hosts_simulation_rules_reach_the_match_settings() {
+        let mut base = Settings::default();
+        base.rockets_ignore_teammates = false;
+        base.infernal_follows_heading = false;
+        let composed = compose_settings(base, &[None; MAX_PLAYERS]);
+        assert!(!composed.rockets_ignore_teammates);
+        assert!(!composed.infernal_follows_heading);
+        assert!(composed.symmetric_probe);
+    }
+
+    #[test]
+    fn leaving_the_lobby_forgets_a_pause_and_the_prediction() {
+        let mut state = OnlineState::default();
+        state.paused = true;
+        state.pred.local_hist.push_back([WireInput::default(); MAX_PLAYERS]);
+        state.pred.confirmed = Some(Box::new(Game::new(Settings::default())));
+        state.clear_lobby();
+        assert!(!state.paused, "a stale pause shows PAUSED in the next offline match");
+        assert!(state.pred.confirmed.is_none() && state.pred.local_hist.is_empty());
+    }
+
+    #[test]
+    fn only_match_settings_count_as_a_rules_change() {
+        let base = Settings::default();
+        let mut louder = base;
+        louder.volume = 90;
+        louder.music = !base.music;
+        louder.sounds = !base.sounds;
+        assert_eq!(match_relevant(base), match_relevant(louder));
+        let mut faster = base;
+        faster.constant_speed_index = 9;
+        assert_ne!(match_relevant(base), match_relevant(faster));
+        let mut rule = base;
+        rule.rockets_ignore_teammates = !base.rockets_ignore_teammates;
+        assert_ne!(match_relevant(base), match_relevant(rule));
     }
 }

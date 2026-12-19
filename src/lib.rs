@@ -19,6 +19,7 @@ pub mod join;
 pub mod keyboard;
 pub mod keymap;
 pub mod label_text;
+pub mod latency;
 pub mod marquee;
 pub mod music;
 pub mod net;

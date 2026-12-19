@@ -524,12 +524,25 @@ pub struct Settings {
     /// every direction. false is the original, `(x - 1, y - 1)`, which sees
     /// 1 px less ahead towards east and south. Only in the TOML settings.
     pub symmetric_probe: bool,
+    /// How many times faster a round runs once every human is dead and only
+    /// computer opponents are left (1 = no speed-up). Only this computer's
+    /// choice; an online match follows the host's. Only in the TOML settings.
+    pub bot_speedup: u8,
     /// Master output level, 0..=100; 0 means silent. In a legacy cfg it lives
     /// in the first padding byte (`g[17]`, shipped value `0x20` = 32%).
     pub volume: u8,
     /// Per-physical-keyboard input (Linux evdev). In a legacy cfg it is
     /// padding byte `g[18]`; a value other than `1` keeps the merged input.
     pub per_keyboard: bool,
+}
+
+/// Set in the last padding byte of the binary form when it carries the
+/// simulation rules (bits 0..=2).
+const RULE_MARKER: u8 = 0x80;
+
+impl Settings {
+    pub const DEFAULT_BOT_SPEEDUP: u8 = 4;
+    pub const MAX_BOT_SPEEDUP: u8 = 16;
 }
 
 impl Default for Settings {
@@ -573,6 +586,7 @@ impl Default for Settings {
             infernal_follows_heading: true,
             rockets_ignore_teammates: true,
             symmetric_probe: true,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: 50,
             per_keyboard: false,
         }
@@ -630,6 +644,7 @@ impl Settings {
             infernal_follows_heading: true,
             rockets_ignore_teammates: true,
             symmetric_probe: true,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: 0x20,
             per_keyboard: false,
         }
@@ -680,9 +695,14 @@ impl Settings {
             speech: g[14] != 0,
             music: g[15] != 0,
             stereo_swap: g[16] != 0,
-            infernal_follows_heading: true,
-            rockets_ignore_teammates: true,
-            symmetric_probe: true,
+            // The simulation rules that the file format has no place for ride
+            // in the last padding byte when the marker bit is set (the
+            // shipped padding is 0x20, so old files read as the defaults).
+            // An online match carries the host's rules this way.
+            infernal_follows_heading: g[19] & RULE_MARKER == 0 || g[19] & 1 != 0,
+            rockets_ignore_teammates: g[19] & RULE_MARKER == 0 || g[19] & 2 != 0,
+            symmetric_probe: g[19] & RULE_MARKER == 0 || g[19] & 4 != 0,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: g[17].min(100),
             // The shipped file has arbitrary padding (0x20) here. Only the
             // explicit value 1 enables the port-only per-keyboard mode.
@@ -717,7 +737,11 @@ impl Settings {
         g[16] = self.stereo_swap as u8;
         g[17] = self.volume.min(100);
         g[18] = self.per_keyboard as u8;
-        g[19] = 0x20;
+        g[19] = 0x20
+            | RULE_MARKER
+            | self.infernal_follows_heading as u8
+            | (self.rockets_ignore_teammates as u8) << 1
+            | (self.symmetric_probe as u8) << 2;
         out
     }
 
@@ -1057,5 +1081,21 @@ mod tests {
             Personality::from_name("ATTACKER"),
             Some(Personality::Attacker)
         );
+    }
+
+    #[test]
+    fn simulation_rules_travel_in_the_binary_form() {
+        let mut s = Settings::default();
+        s.infernal_follows_heading = false;
+        s.symmetric_probe = false;
+        let back = Settings::decode(&s.encode()).unwrap();
+        assert!(!back.infernal_follows_heading);
+        assert!(back.rockets_ignore_teammates);
+        assert!(!back.symmetric_probe);
+        // An old file has plain padding there: the port defaults.
+        let mut old = Settings::default().encode();
+        old[GLOBAL_OFFSET + 19] = 0x20;
+        let old = Settings::decode(&old).unwrap();
+        assert!(old.infernal_follows_heading && old.rockets_ignore_teammates && old.symmetric_probe);
     }
 }

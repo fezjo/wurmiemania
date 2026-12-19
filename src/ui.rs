@@ -1976,6 +1976,48 @@ pub enum Modal {
         player: usize,
         anchor: (f32, f32),
     },
+    /// Port extension: a plain list of numbers for a setting (volume, the bot
+    /// speed-up).
+    Values {
+        list: ValueList,
+        anchor: (f32, f32),
+    },
+}
+
+/// The settings that are picked from a [`Modal::Values`] list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueList {
+    Volume,
+    BotSpeedup,
+}
+
+impl ValueList {
+    pub fn values(self) -> &'static [u8] {
+        match self {
+            Self::Volume => &[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+            Self::BotSpeedup => &[1, 2, 3, 4, 6, 8, 12, 16],
+        }
+    }
+
+    pub fn label(self, value: u8) -> String {
+        match self {
+            Self::Volume => format!("{value}%"),
+            Self::BotSpeedup if value <= 1 => "off".to_string(),
+            Self::BotSpeedup => format!("{value}x"),
+        }
+    }
+
+    pub fn current(self, settings: &Settings) -> u8 {
+        match self {
+            Self::Volume => settings.volume,
+            Self::BotSpeedup => settings.bot_speedup,
+        }
+    }
+}
+
+const VALUES_PANEL_W: f32 = 96.0;
+fn values_panel_h(list: ValueList) -> f32 {
+    16.0 + list.values().len() as f32 * PICKER_ROW
 }
 
 /// Result of clicking inside an active modal. `Cancel` is returned for clicks
@@ -1991,6 +2033,8 @@ pub enum ModalChoice {
     TeamAll(u8),
     /// A `cpu` player's difficulty (1..=5).
     Difficulty(usize, u8),
+    /// A value picked from a [`Modal::Values`] list.
+    Value(ValueList, u8),
     Cancel,
 }
 
@@ -2070,6 +2114,13 @@ impl ModalChoice {
             }
             Self::Team(player, team) if (1..=MAX_TEAMS as u8).contains(&team) => {
                 settings.players[player.min(MAX_PLAYERS - 1)].team = team;
+                true
+            }
+            Self::Value(list, value) if list.values().contains(&value) => {
+                match list {
+                    ValueList::Volume => settings.volume = value,
+                    ValueList::BotSpeedup => settings.bot_speedup = value,
+                }
                 true
             }
             Self::Difficulty(player, level)
@@ -2324,6 +2375,21 @@ impl Modal {
         }
     }
 
+    /// A list of numbers for `list`, placed so that the row of the `current`
+    /// value is under the cursor, and kept inside the 640x480 frame.
+    pub fn values_at(list: ValueList, current: u8, mouse_x: f32, mouse_y: f32) -> Self {
+        let h = values_panel_h(list);
+        let row = list.values().iter().position(|&v| v == current).unwrap_or(0);
+        let row_centre = 8.0 + PICKER_ROW * row as f32 + PICKER_ROW * 0.5;
+        Self::Values {
+            list,
+            anchor: (
+                (mouse_x - VALUES_PANEL_W * 0.5).clamp(4.0, 636.0 - VALUES_PANEL_W),
+                (mouse_y - row_centre).clamp(4.0, 476.0 - h),
+            ),
+        }
+    }
+
     /// Build the modal opened by a setup-screen hit. Toggle/bool/flags have no
     /// modal and return `None`. Popups that the original places at the mouse
     /// use `mouse_x`/`mouse_y`.
@@ -2399,6 +2465,9 @@ impl Modal {
             }
             Self::Difficulty { anchor, .. } => {
                 (anchor.0, anchor.1, DIFFICULTY_PANEL_W, DIFFICULTY_PANEL_H)
+            }
+            Self::Values { list, anchor } => {
+                (anchor.0, anchor.1, VALUES_PANEL_W, values_panel_h(list))
             }
         }
     }
@@ -2537,6 +2606,19 @@ impl Modal {
                 for index in 0..5 {
                     if hit(Self::difficulty_choice_rect(anchor, index), mx, my) {
                         return Some(ModalChoice::Difficulty(player, index as u8 + 1));
+                    }
+                }
+            }
+            Self::Values { list, anchor } => {
+                for (index, &value) in list.values().iter().enumerate() {
+                    let rect = (
+                        anchor.0 + 8.0,
+                        anchor.1 + 8.0 + PICKER_ROW * index as f32,
+                        VALUES_PANEL_W - 16.0,
+                        PICKER_ROW,
+                    );
+                    if hit(rect, mx, my) {
+                        return Some(ModalChoice::Value(list, value));
                     }
                 }
             }
@@ -2784,6 +2866,27 @@ impl Modal {
                         1.0,
                         choice_scale(ModalChoice::TeamAll(team)),
                         CYAN,
+                    );
+                }
+            }
+            Self::Values { list, anchor } => {
+                let current = list.current(settings);
+                for (index, &value) in list.values().iter().enumerate() {
+                    let y = anchor.1 + 8.0 + PICKER_ROW * index as f32;
+                    let scale = choice_scale(ModalChoice::Value(list, value));
+                    let color = if value == current { YELLOW } else { CYAN };
+                    let text = list.label(value);
+                    let (fx, _, fw, _) = modal_frame_rect(self.panel_rect());
+                    let (tw, _) = label_size(font, sizes, &text);
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &text,
+                        fx + (fw - tw) * 0.5,
+                        y,
+                        1.0,
+                        scale,
+                        color,
                     );
                 }
             }
