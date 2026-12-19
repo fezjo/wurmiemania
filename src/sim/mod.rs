@@ -173,6 +173,7 @@ pub struct RoundResult {
     pub draw: bool,
 }
 
+#[derive(Clone)]
 pub struct Game {
     pub settings: Settings,
     pub grid: Grid,
@@ -208,6 +209,21 @@ pub struct Game {
     /// tombstone on the round-over screen.
     pub graves: [Option<(f64, f64)>; MAX_PLAYERS],
     pub ai_enabled: bool,
+    /// What the search-family computer players pressed in the last tick
+    /// (left, right, fire); `None` for everybody else. The online host
+    /// sends it with the tick.
+    pub bot_keys: [Option<(bool, bool, bool)>; MAX_PLAYERS],
+    /// When set, search-family computer players press these keys instead of
+    /// planning: an online client follows what the host's bots decided, so
+    /// only one computer runs the search.
+    pub forced_bot_keys: Option<[(bool, bool, bool); MAX_PLAYERS]>,
+    /// The seed this game was created with (`with_seed`); the online music
+    /// schedule is derived from it so every computer plays the same tracks.
+    pub seed0: u32,
+    /// Set on the throw-away copy a client plays ahead of the host's ticks:
+    /// search-family opponents then keep their last steering instead of
+    /// planning again (the next host tick corrects them anyway).
+    pub predicting: bool,
     /// Memory of the search-family players (`ai_plan`).
     plan: ai_plan::PlanBrains,
     /// Press-sound gates for erector / infernal / thicker, shared by all
@@ -235,12 +251,90 @@ impl Game {
         self.pending_sounds.push(SoundCue { name, x: None });
     }
 
+    /// Every human of the round is dead and only computer opponents are left
+    /// alive. The round may then be played faster (`Settings::bot_speedup`) so
+    /// nobody waits for the bots to finish; the same fixed steps are simply
+    /// run more often, so the outcome is the same as at normal speed.
+    pub fn bots_only(&self) -> bool {
+        if self.sandbox.is_some() || self.phase != Phase::Playing {
+            return false;
+        }
+        // A dead worm is no longer `active`, so the humans of the round come
+        // from the setup and only the living ones from the worms.
+        let humans = self
+            .settings
+            .players
+            .iter()
+            .filter(|p| p.kind == PlayerKind::Human)
+            .count();
+        let humans_alive = self
+            .worms
+            .iter()
+            .filter(|w| w.active && w.alive && w.kind == PlayerKind::Human)
+            .count();
+        humans > 0 && humans_alive == 0
+    }
+
+    /// FNV-1a digest of the semantic state that peers must keep identical.
+    pub fn state_digest(&self) -> u64 {
+        fn mix(hash: &mut u64, value: u64) {
+            *hash ^= value;
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        mix(&mut hash, self.rng.seed() as u64);
+        mix(&mut hash, self.game_time.to_bits());
+        mix(&mut hash, self.phase_timer.to_bits());
+        mix(&mut hash, self.remaining_games as u64);
+        for &score in &self.scores {
+            mix(&mut hash, score as u64);
+        }
+        for &score in &self.team_scores {
+            mix(&mut hash, score as u64);
+        }
+        for worm in &self.worms {
+            mix(&mut hash, worm.active as u64);
+            mix(&mut hash, worm.alive as u64);
+            mix(&mut hash, worm.job.code() as u64);
+            mix(&mut hash, worm.x.to_bits());
+            mix(&mut hash, worm.y.to_bits());
+            mix(&mut hash, worm.heading.to_bits());
+            mix(&mut hash, worm.mana.to_bits());
+        }
+        for slot in &self.bonus.slots {
+            mix(&mut hash, slot.phase.code() as u64);
+            mix(&mut hash, slot.kind as u64);
+            mix(&mut hash, slot.x as i64 as u64);
+            mix(&mut hash, slot.y as i64 as u64);
+            mix(&mut hash, slot.timer.to_bits());
+        }
+        let counts = [
+            self.entities.killer_fireballs.len(),
+            self.entities.fireballs.len(),
+            self.entities.bullets.len(),
+            self.entities.shooter_volleys.len(),
+            self.entities.lasers.len(),
+            self.entities.rockets.len(),
+            self.entities.atomics.len(),
+            self.entities.bombs.len(),
+            self.entities.diggers.len(),
+            self.entities.xonixes.len(),
+            self.entities.viruses.len(),
+            self.entities.rips.len(),
+        ];
+        for count in counts {
+            mix(&mut hash, count as u64);
+        }
+        hash
+    }
+
     /// Build a game with an explicit RNG seed. The normal constructor mirrors
     /// the original's clock-derived startup seed; tests and replays use this
     /// so the same inputs produce the same match.
     pub fn with_seed(settings: Settings, seed: u32) -> Self {
         let mut game = Self::new(settings);
         game.rng = DelphiRng::new(seed);
+        game.seed0 = seed;
         game
     }
 
@@ -271,6 +365,10 @@ impl Game {
             teleport_fx: Vec::new(),
             graves: [None; MAX_PLAYERS],
             ai_enabled: true,
+            bot_keys: [None; MAX_PLAYERS],
+            forced_bot_keys: None,
+            seed0: 0,
+            predicting: false,
             plan: ai_plan::PlanBrains::default(),
             job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
@@ -314,6 +412,37 @@ impl Game {
             }
             self.pending_roster.retain(|(i, _)| *i != index);
             self.pending_roster.push((index, setup));
+        }
+    }
+
+    /// Take over edited match rules. Everything but the roster is read where
+    /// it is used, so a new value counts from then on: speed, bonuses and the
+    /// HUD flags at once, the starting position from the next round. The
+    /// number of games keeps the rounds already played.
+    pub fn adopt_rules(&mut self, new: &Settings) {
+        let played = self
+            .settings
+            .game_count()
+            .saturating_sub(self.remaining_games);
+        let s = &mut self.settings;
+        s.bonuses = new.bonuses;
+        s.constant_speed = new.constant_speed;
+        s.constant_speed_index = new.constant_speed_index;
+        s.from_speed_index = new.from_speed_index;
+        s.to_speed_index = new.to_speed_index;
+        s.start_position = new.start_position;
+        s.show_game_number = new.show_game_number;
+        s.show_game_time = new.show_game_time;
+        s.show_real_time = new.show_real_time;
+        s.show_score = new.show_score;
+        s.show_positions = new.show_positions;
+        s.infernal_follows_heading = new.infernal_follows_heading;
+        s.rockets_ignore_teammates = new.rockets_ignore_teammates;
+        s.symmetric_probe = new.symmetric_probe;
+        if s.game_count_index != new.game_count_index {
+            s.game_count_index = new.game_count_index;
+            // The round being played counts as one of the games left.
+            self.remaining_games = s.game_count().saturating_sub(played).max(1);
         }
     }
 
@@ -570,6 +699,13 @@ impl Game {
                 self.record_graves();
             }
             Phase::RoundOver => {
+                // Roster changes made during the round take effect now, so
+                // nobody who left is waited for and whoever joined can ready up.
+                for (index, setup) in std::mem::take(&mut self.pending_roster) {
+                    self.settings.players[index] = setup;
+                    self.job_rolled[index] = false;
+                    self.ready[index] = false;
+                }
                 // Each human latches ready independently when their own fire
                 // key is pressed. CPU players are ready immediately.
                 for i in self.active_indices() {
@@ -709,8 +845,15 @@ impl Game {
                     scale: self.speed,
                 };
                 if setup.kind.is_plan() {
-                    // Decided together after the loop (speeds are set by now).
-                    plan_ids.push(i);
+                    if let Some(forced) = self.forced_bot_keys {
+                        let (left, right, fire) = forced[i];
+                        w.left = left;
+                        w.right = right;
+                        w.fire = fire;
+                    } else {
+                        // Decided together after the loop (speeds are set by now).
+                        plan_ids.push(i);
+                    }
                 } else {
                     ai::update_cpu(w, &world, self.game_time, &mut self.rng);
                 }
@@ -720,7 +863,7 @@ impl Game {
                 w.fire = false;
             }
         }
-        if !plan_ids.is_empty() {
+        if !plan_ids.is_empty() && !self.predicting {
             let world = ai::AiWorld {
                 grid: &self.grid,
                 worms: &others_snapshot,
@@ -736,6 +879,14 @@ impl Game {
                 &world,
                 self.game_time,
             );
+        }
+
+        self.bot_keys = [None; MAX_PLAYERS];
+        for i in 0..MAX_PLAYERS {
+            let w = &self.worms[i];
+            if w.active && w.alive && self.settings.players[i].kind.is_plan() && self.ai_enabled {
+                self.bot_keys[i] = Some((w.left, w.right, w.fire));
+            }
         }
 
         // `TCerv.posun` per worm: job switch, then movement/bounds/collision,
@@ -1066,6 +1217,83 @@ mod tests {
     }
 
     #[test]
+    fn bots_play_faster_once_every_human_is_dead() {
+        let mut settings = Settings::default();
+        settings.players[2].kind = PlayerKind::CpuIq0;
+        settings.players[3].kind = PlayerKind::CpuIq0;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        assert!(!game.bots_only());
+        game.worms[0].alive = false;
+        assert!(!game.bots_only(), "one human still plays");
+        game.worms[1].alive = false;
+        assert!(game.bots_only());
+        game.phase = Phase::RoundOver;
+        assert!(!game.bots_only());
+        // A match of bots only is not sped up: nobody is waiting.
+        let mut settings = Settings::default();
+        settings.players[0].kind = PlayerKind::CpuIq0;
+        settings.players[1].kind = PlayerKind::CpuIq0;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        assert!(!game.bots_only());
+    }
+
+    #[test]
+    fn a_real_round_speeds_up_when_the_human_dies() {
+        use crate::sim::settings::{CpuStyle, Personality, PlayerSetup};
+        let mut settings = Settings::default();
+        settings.players[0].kind = PlayerKind::Human;
+        for slot in 1..5 {
+            let mut cpu = PlayerSetup::new(PlayerKind::Cpu, 6, 0, 0, 0, slot as u8 + 1);
+            cpu.set_cpu_style(CpuStyle::new(Personality::Balanced, 1));
+            settings.players[slot] = cpu;
+        }
+        settings.players[5].kind = PlayerKind::Off;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let snap = InputSnapshot::default();
+        let mut seen = false;
+        for _ in 0..6000 {
+            game.update(1.0 / 60.0, &snap);
+            let bots = game.worms.iter().filter(|w| w.active && w.alive).count();
+            if game.phase == Phase::Playing && !game.worms[0].alive && bots > 1 {
+                assert!(game.bots_only());
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "never saw bots-only play");
+    }
+
+    #[test]
+    fn adopted_rules_count_from_then_on_and_keep_the_rounds_played() {
+        let mut settings = Settings::default();
+        settings.game_count_index = 2;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let total = settings.game_count();
+        game.remaining_games = total - 3;
+        let mut new = settings;
+        new.start_position = 1;
+        new.show_score = !settings.show_score;
+        new.bonuses = !settings.bonuses;
+        new.game_count_index = 4;
+        game.adopt_rules(&new);
+        assert_eq!(game.settings.start_position, 1);
+        assert_eq!(game.settings.show_score, new.show_score);
+        assert_eq!(game.settings.bonuses, new.bonuses);
+        assert_eq!(game.remaining_games, new.game_count() - 3);
+        // Local options are not rules.
+        let mut other = new;
+        other.sounds = !other.sounds;
+        game.adopt_rules(&other);
+        assert_eq!(game.settings.sounds, settings.sounds);
+    }
+
+    #[test]
     fn race_mode_keeps_last_player_inside_field() {
         let mut settings = Settings::default();
         for player in settings.players.iter_mut().take(6) {
@@ -1209,60 +1437,6 @@ mod tests {
         assert!(spawned, "no bonus slot left the cooldown phase");
     }
 
-    /// FNV-1a over the semantic state a replay must preserve.
-    fn mix(hash: &mut u64, value: u64) {
-        *hash ^= value;
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-
-    fn replay_digest(game: &Game) -> u64 {
-        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-        mix(&mut hash, game.rng.seed() as u64);
-        mix(&mut hash, game.game_time.to_bits());
-        mix(&mut hash, game.phase_timer.to_bits());
-        mix(&mut hash, game.remaining_games as u64);
-        for &score in &game.scores {
-            mix(&mut hash, score as u64);
-        }
-        for &score in &game.team_scores {
-            mix(&mut hash, score as u64);
-        }
-        for worm in &game.worms {
-            mix(&mut hash, worm.active as u64);
-            mix(&mut hash, worm.alive as u64);
-            mix(&mut hash, worm.job.code() as u64);
-            mix(&mut hash, worm.x.to_bits());
-            mix(&mut hash, worm.y.to_bits());
-            mix(&mut hash, worm.heading.to_bits());
-            mix(&mut hash, worm.mana.to_bits());
-        }
-        for slot in &game.bonus.slots {
-            mix(&mut hash, slot.phase.code() as u64);
-            mix(&mut hash, slot.kind as u64);
-            mix(&mut hash, slot.x as i64 as u64);
-            mix(&mut hash, slot.y as i64 as u64);
-            mix(&mut hash, slot.timer.to_bits());
-        }
-        let counts = [
-            game.entities.killer_fireballs.len(),
-            game.entities.fireballs.len(),
-            game.entities.bullets.len(),
-            game.entities.shooter_volleys.len(),
-            game.entities.lasers.len(),
-            game.entities.rockets.len(),
-            game.entities.atomics.len(),
-            game.entities.bombs.len(),
-            game.entities.diggers.len(),
-            game.entities.xonixes.len(),
-            game.entities.viruses.len(),
-            game.entities.rips.len(),
-        ];
-        for count in counts {
-            mix(&mut hash, count as u64);
-        }
-        hash
-    }
-
     /// Drive a fixed six-second replay with scripted turning and fire. Round
     /// start, bonus spawns, projectiles and death all consume the seeded RNG.
     fn run_replay(seed: u32) -> (u64, usize) {
@@ -1289,7 +1463,7 @@ mod tests {
                 break;
             }
         }
-        (replay_digest(&game), frames)
+        (game.state_digest(), frames)
     }
 
     #[test]

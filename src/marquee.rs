@@ -109,6 +109,25 @@ mod tests {
     }
 
     #[test]
+    fn describes_every_marquee_job() {
+        use crate::sim::settings::Job;
+        let text = TEXT.to_uppercase();
+        for job in Job::MENU_ORDER {
+            if job == Job::Random {
+                continue;
+            }
+            let description = job
+                .description()
+                .unwrap_or_else(|| panic!("{job:?} has no description"))
+                .to_uppercase();
+            assert!(
+                text.contains(&description),
+                "{job:?} description is not in the marquee: {description}"
+            );
+        }
+    }
+
+    #[test]
     fn scrolls_at_100_px_per_second() {
         let mut m = Marquee::new();
         m.step(1.5);

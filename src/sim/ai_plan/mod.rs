@@ -296,9 +296,23 @@ pub struct PlanBrains {
     brains: Vec<Brain>,
     s: Scratch,
     /// Scratch space of the other threads of a parallel batch.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     extra: Vec<Scratch>,
     /// Extra diagnostics in `Brain::dbg` (`AI_SEAL`): costs one flood fill.
     diag: bool,
+}
+
+/// A copy keeps what the brains remember; the scratch space is rebuilt, it
+/// holds no state between plans.
+impl Clone for PlanBrains {
+    fn clone(&self) -> Self {
+        Self {
+            brains: self.brains.clone(),
+            s: Scratch::default(),
+            extra: Vec::new(),
+            diag: self.diag,
+        }
+    }
 }
 
 impl Default for PlanBrains {

@@ -11,7 +11,7 @@ the original sprites, sounds and music.
 
 Get the zip for your system from the
 [Releases](../../releases) page, unpack it and run `wurmiemania`, or
-[play in the browser](https://fezjo.github.io/wurmiemania/).
+[play in the browser](https://wurmiemania.koniky.xyz/).
 
 - **Windows:** if SmartScreen warns, choose *More info → Run anyway*.
 - **macOS:** the app is unsigned. Run `xattr -dr com.apple.quarantine <folder>` once, then start it.
@@ -34,6 +34,11 @@ list, then Apply.
 
 On Linux, gamepads and one-keyboard-per-player work too. If Setup says
 `No access`, run `sudo usermod -aG input "$USER"` and log in again.
+
+**Online play:** open **Online** to host a room or click an open room to join.
+Each computer picks any number of local players, free colors, jobs, teams and
+controls in the lobby; the host sets the match rules. Browser and desktop
+players can play together.
 
 ## Build from source
 

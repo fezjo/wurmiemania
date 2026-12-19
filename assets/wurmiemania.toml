@@ -13,6 +13,7 @@ show = ["game_number", "game_time", "real_time", "score", "positions"]   # info 
 infernal_follows_heading = true   # true: the orbiting flames also turn with the worm; false: original (they keep their own angle)
 rockets_ignore_teammates = true   # true: in team games rockets skip teammates; false: original (they hit them)
 symmetric_probe = true   # true: the death look-ahead is centred on the 2x2 head; false: original (it sees 1 px less towards east and south)
+bot_speedup = 4   # once only computer players are left alive the round runs this many times faster (1 = off, at most 16)
 
 [sound]
 sounds = true

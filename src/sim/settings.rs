@@ -166,7 +166,7 @@ impl Personality {
 impl CpuStyle {
     pub const MIN_DIFFICULTY: u8 = 1;
     pub const MAX_DIFFICULTY: u8 = 5;
-    pub const DEFAULT_DIFFICULTY: u8 = 3;
+    pub const DEFAULT_DIFFICULTY: u8 = 5;
     pub const DIFFICULTY_NAMES: [&'static str; 5] = ["novice", "easy", "normal", "hard", "expert"];
 
     pub fn new(personality: Personality, difficulty: u8) -> Self {
@@ -299,6 +299,46 @@ impl Job {
         }
     }
 
+    /// 1-based position in the setup job picker (`MENU_ORDER` without
+    /// `Random`), used for display numbers.
+    pub fn menu_position(self) -> Option<usize> {
+        Self::MENU_ORDER
+            .iter()
+            .take(Self::MENU_ORDER.len() - 1)
+            .position(|&job| job == self)
+            .map(|index| index + 1)
+    }
+
+    /// One-line description shown in the job preview. Every real job uses the
+    /// exact wording from the main-menu marquee (`marquee::TEXT`); `Random`
+    /// has no marquee line and gets a short port-only one.
+    pub fn description(self) -> Option<&'static str> {
+        Some(match self {
+            Self::None => return None,
+            Self::Traveller => "can go through another worms",
+            Self::Speeder => "can go faster",
+            Self::Stopper => "can stop other players",
+            Self::Warper => "can teleport itself from the edge of the screen",
+            Self::Reverser => "can move from its tail",
+            Self::Killer => "can shoot a fireball",
+            Self::LaserShooter => "can shoot four laser fires",
+            Self::Multiplier => "can multiply themselves",
+            Self::VirusInfester => "can unleash viruses",
+            Self::Repeller => "can repell other players",
+            Self::RocketLauncher => "can launch a rocket which pursues the enemy",
+            Self::AtomicBomber => "can fire an atomic bomb",
+            Self::Reproducer => "can multiply themselves",
+            Self::Erector => "can interconnect the starting position with the current position",
+            Self::Teleporter => "can teleport itself to a random location",
+            Self::Shooter => "can fire seven shots",
+            Self::Infernal => "can use infernal fire",
+            Self::Thicker => "can become thick",
+            Self::Pauser => "can stop itself",
+            Self::VirusController => "can unleash and control viruses",
+            Self::Random => "picks a random job",
+        })
+    }
+
     /// Job-menu order. This is intentionally **not** the original order: the
     /// user asked for offensive abilities first, then movement, then defensive
     /// and structural abilities, with `Random` last. Job ids and cfg encoding
@@ -311,10 +351,9 @@ impl Job {
         Job::RocketLauncher,
         Job::AtomicBomber,
         Job::Repeller,
-        Job::Reverser,
-        Job::Warper,
-        Job::Traveller,
         Job::Teleporter,
+        Job::Traveller,
+        Job::Warper,
         Job::Speeder,
         Job::Stopper,
         Job::Pauser,
@@ -322,8 +361,9 @@ impl Job {
         Job::VirusController,
         Job::Multiplier,
         Job::Reproducer,
-        Job::Thicker,
+        Job::Reverser,
         Job::Erector,
+        Job::Thicker,
         Job::Random,
     ];
 }
@@ -441,8 +481,7 @@ impl PlayerSetup {
         setup
     }
 
-    #[cfg(test)]
-    fn encode(self, out: &mut [u8]) {
+    pub fn encode(self, out: &mut [u8]) {
         out[0] = self.kind as u8;
         out[1] = self.job;
         out[2..8].copy_from_slice(&self.reserved);
@@ -485,12 +524,25 @@ pub struct Settings {
     /// every direction. false is the original, `(x - 1, y - 1)`, which sees
     /// 1 px less ahead towards east and south. Only in the TOML settings.
     pub symmetric_probe: bool,
+    /// How many times faster a round runs once every human is dead and only
+    /// computer opponents are left (1 = no speed-up). Only this computer's
+    /// choice; an online match follows the host's. Only in the TOML settings.
+    pub bot_speedup: u8,
     /// Master output level, 0..=100; 0 means silent. In a legacy cfg it lives
     /// in the first padding byte (`g[17]`, shipped value `0x20` = 32%).
     pub volume: u8,
     /// Per-physical-keyboard input (Linux evdev). In a legacy cfg it is
     /// padding byte `g[18]`; a value other than `1` keeps the merged input.
     pub per_keyboard: bool,
+}
+
+/// Set in the last padding byte of the binary form when it carries the
+/// simulation rules (bits 0..=2).
+const RULE_MARKER: u8 = 0x80;
+
+impl Settings {
+    pub const DEFAULT_BOT_SPEEDUP: u8 = 4;
+    pub const MAX_BOT_SPEEDUP: u8 = 16;
 }
 
 impl Default for Settings {
@@ -534,6 +586,7 @@ impl Default for Settings {
             infernal_follows_heading: true,
             rockets_ignore_teammates: true,
             symmetric_probe: true,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: 50,
             per_keyboard: false,
         }
@@ -591,6 +644,7 @@ impl Settings {
             infernal_follows_heading: true,
             rockets_ignore_teammates: true,
             symmetric_probe: true,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: 0x20,
             per_keyboard: false,
         }
@@ -641,9 +695,14 @@ impl Settings {
             speech: g[14] != 0,
             music: g[15] != 0,
             stereo_swap: g[16] != 0,
-            infernal_follows_heading: true,
-            rockets_ignore_teammates: true,
-            symmetric_probe: true,
+            // The simulation rules that the file format has no place for ride
+            // in the last padding byte when the marker bit is set (the
+            // shipped padding is 0x20, so old files read as the defaults).
+            // An online match carries the host's rules this way.
+            infernal_follows_heading: g[19] & RULE_MARKER == 0 || g[19] & 1 != 0,
+            rockets_ignore_teammates: g[19] & RULE_MARKER == 0 || g[19] & 2 != 0,
+            symmetric_probe: g[19] & RULE_MARKER == 0 || g[19] & 4 != 0,
+            bot_speedup: Settings::DEFAULT_BOT_SPEEDUP,
             volume: g[17].min(100),
             // The shipped file has arbitrary padding (0x20) here. Only the
             // explicit value 1 enables the port-only per-keyboard mode.
@@ -651,8 +710,7 @@ impl Settings {
         })
     }
 
-    /// Test-only legacy writer, used to build binary fixtures.
-    #[cfg(test)]
+    /// Legacy binary writer, used by binary fixtures and the online config.
     pub fn encode(&self) -> [u8; CFG_SIZE] {
         let mut out = [0u8; CFG_SIZE];
         for (index, player) in self.players.iter().enumerate() {
@@ -679,7 +737,11 @@ impl Settings {
         g[16] = self.stereo_swap as u8;
         g[17] = self.volume.min(100);
         g[18] = self.per_keyboard as u8;
-        g[19] = 0x20;
+        g[19] = 0x20
+            | RULE_MARKER
+            | self.infernal_follows_heading as u8
+            | (self.rockets_ignore_teammates as u8) << 1
+            | (self.symmetric_probe as u8) << 2;
         out
     }
 
@@ -1004,8 +1066,8 @@ mod tests {
     #[test]
     fn cpu_style_lives_in_the_key_bytes_and_falls_back_to_defaults() {
         let mut p = PlayerSetup::new(PlayerKind::Cpu, 1, 65, 68, 32, 1);
-        // Leftover key codes are not a style: balanced, normal.
-        assert_eq!(p.cpu_style(), CpuStyle::new(Personality::Balanced, 3));
+        // Leftover key codes are not a style: balanced, expert.
+        assert_eq!(p.cpu_style(), CpuStyle::new(Personality::Balanced, 5));
         p.set_cpu_style(CpuStyle::new(Personality::Defender, 5));
         assert_eq!((p.key_left, p.key_right), (2, 5));
         assert_eq!(p.cpu_style().personality, Personality::Defender);
@@ -1019,5 +1081,21 @@ mod tests {
             Personality::from_name("ATTACKER"),
             Some(Personality::Attacker)
         );
+    }
+
+    #[test]
+    fn simulation_rules_travel_in_the_binary_form() {
+        let mut s = Settings::default();
+        s.infernal_follows_heading = false;
+        s.symmetric_probe = false;
+        let back = Settings::decode(&s.encode()).unwrap();
+        assert!(!back.infernal_follows_heading);
+        assert!(back.rockets_ignore_teammates);
+        assert!(!back.symmetric_probe);
+        // An old file has plain padding there: the port defaults.
+        let mut old = Settings::default().encode();
+        old[GLOBAL_OFFSET + 19] = 0x20;
+        let old = Settings::decode(&old).unwrap();
+        assert!(old.infernal_follows_heading && old.rockets_ignore_teammates && old.symmetric_probe);
     }
 }

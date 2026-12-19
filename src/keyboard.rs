@@ -21,6 +21,7 @@
 //! or logical gamepad control codes; the assigned device kind decides which.
 
 use crate::clock::Instant;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -335,6 +336,7 @@ impl BackendKind {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct KeyboardManager {
     devices: Vec<KeyboardDevice>,
     last_scan: Instant,
@@ -348,6 +350,12 @@ pub struct KeyboardManager {
     #[cfg(target_os = "linux")]
     xi2: Option<Xi2Backend>,
     status: String,
+    /// Keys the window system delivered to this window in the last `poll`.
+    /// It only delivers to the focused window, so a raw-device key counts
+    /// only when it is in here too: another window's typing never reaches
+    /// the game, whichever device it came from.
+    focus_keys: [bool; 256],
+    focus_pressed: [bool; 256],
 }
 
 impl KeyboardManager {
@@ -365,6 +373,8 @@ impl KeyboardManager {
             #[cfg(target_os = "linux")]
             xi2: None,
             status: String::new(),
+            focus_keys: [false; 256],
+            focus_pressed: [false; 256],
         };
         manager.rescan();
         manager
@@ -382,6 +392,8 @@ impl KeyboardManager {
             #[cfg(target_os = "linux")]
             xi2: None,
             status: String::new(),
+            focus_keys: [false; 256],
+            focus_pressed: [false; 256],
         }
     }
 
@@ -480,7 +492,9 @@ impl KeyboardManager {
         for device in &self.devices {
             match device.kind {
                 DeviceKind::Keyboard => {
-                    for vk in (0..256u16).filter(|&vk| device.pressed[vk as usize]) {
+                    for vk in (0..256u16).filter(|&vk| {
+                        device.pressed[vk as usize] && self.focus_pressed[vk as usize]
+                    }) {
                         edges.push(CapturedInput {
                             device: device.id,
                             kind: DeviceKind::Keyboard,
@@ -514,6 +528,11 @@ impl KeyboardManager {
     /// Drain every device, merge into the global snapshot and, when enabled,
     /// build the per-player arrays from each player's assigned fingerprint.
     pub fn poll(&mut self, snap: &mut InputSnapshot, settings: &Settings) {
+        // `snap` holds only what the window itself received at this point.
+        self.focus_keys = snap.keys;
+        for vk in 0..256 {
+            self.focus_pressed[vk] = snap.keys[vk] || snap.pressed[vk];
+        }
         if self.last_scan.elapsed() >= Duration::from_secs(2) {
             self.rescan();
         }
@@ -573,8 +592,8 @@ impl KeyboardManager {
                 continue;
             }
             for vk in 0..256 {
-                snap.keys[vk] |= device.keys[vk];
-                snap.pressed[vk] |= device.pressed[vk];
+                snap.keys[vk] |= device.keys[vk] && self.focus_keys[vk];
+                snap.pressed[vk] |= device.pressed[vk] && self.focus_pressed[vk];
             }
         }
 
@@ -586,6 +605,8 @@ impl KeyboardManager {
         // Gamepads are always per-player, so their actions are filled even in
         // the legacy single-keyboard mode.
         for (index, player) in settings.players.iter().enumerate() {
+            #[cfg(target_arch = "wasm32")]
+            let _ = index;
             let id = player.keyboard_id();
             if id == 0 {
                 continue;
@@ -609,8 +630,11 @@ impl KeyboardManager {
             match self.device(id) {
                 Some(device) if id != 0 => {
                     if device.kind == DeviceKind::Keyboard {
-                        snap.player_keys[index] = device.keys;
-                        snap.player_pressed[index] = device.pressed;
+                        for vk in 0..256 {
+                            snap.player_keys[index][vk] = device.keys[vk] && self.focus_keys[vk];
+                            snap.player_pressed[index][vk] =
+                                device.pressed[vk] && self.focus_pressed[vk];
+                        }
                     }
                     // Gamepad players keep empty keyboard arrays so another
                     // keyboard cannot leak into their controls.
@@ -823,11 +847,13 @@ impl KeyboardManager {
         };
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn sort_devices(&mut self) {
         self.devices
             .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn update_status(&mut self) {
         self.status = if self.devices.is_empty() {
             "no input devices found; merged input is used".to_string()
@@ -840,6 +866,7 @@ impl KeyboardManager {
         };
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn keyd_aware(&self, detail: String) -> String {
         let mut status = detail;
         if self.keyd_detected() {
@@ -865,6 +892,7 @@ fn is_keyd_name(name: &str) -> bool {
 }
 
 /// The XTEST slave is a test/automation device, not a physical keyboard.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn is_xtest_name(name: &str) -> bool {
     name.to_ascii_lowercase().contains("xtest")
 }
@@ -931,6 +959,7 @@ fn apply_event(
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn set_key_down(keys: &mut [bool; 256], pressed: &mut [bool; 256], vk: u8) {
     if !keys[vk as usize] {
         pressed[vk as usize] = true;
@@ -1778,7 +1807,10 @@ B: REL=3
         settings.per_keyboard = true;
         settings.players[0].set_keyboard_id(7);
         settings.players[1].set_keyboard_id(8);
+        // The focused window receives both keys.
         let mut snap = InputSnapshot::default();
+        snap.keys[37] = true;
+        snap.keys[39] = true;
         manager.poll(&mut snap, &settings);
 
         assert!(snap.key(37) && snap.key(39), "global union still works");
@@ -1786,6 +1818,35 @@ B: REL=3
         assert!(!snap.key_for(0, 39));
         assert!(!snap.key_for(1, 37));
         assert!(snap.key_for(1, 39));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keys_typed_into_another_window_are_ignored() {
+        let mut manager = KeyboardManager::empty(true);
+        let mut fake = |id: u32, vk: usize| {
+            let mut keys = [false; 256];
+            keys[vk] = true;
+            KeyboardDevice {
+                id,
+                name: format!("kbd{id}"),
+                kind: DeviceKind::Keyboard,
+                keys,
+                pressed: keys,
+                gamepad: None,
+                source: DeviceSource::Xi2 { xid: -1 },
+            }
+        };
+        manager.devices.push(fake(7, 37));
+        let mut settings = Settings::default();
+        settings.per_keyboard = true;
+        settings.players[0].set_keyboard_id(7);
+        // The device sees the key, the game window (not focused) does not.
+        let mut snap = InputSnapshot::default();
+        manager.poll(&mut snap, &settings);
+        assert!(!snap.key(37));
+        assert!(!snap.key_for(0, 37));
+        assert!(manager.first_captured().is_none());
     }
 
     #[test]

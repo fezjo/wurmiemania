@@ -38,6 +38,7 @@ pub const PLAYER_SWATCHES: [&str; MAX_PLAYERS] = [
 pub enum MenuAction {
     Deathmatch,
     TeamDeathmatch,
+    Online,
     Setup,
     About,
     Quit,
@@ -46,6 +47,12 @@ pub enum MenuAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetupHit {
     Back,
+    /// Online lobby: Ready / Start match.
+    OnlineAction,
+    /// Online lobby: host toggles deathmatch / team deathmatch.
+    OnlineMode,
+    /// Online lobby: host adds a computer opponent in this free colour.
+    OnlineAddCpu(usize),
     AllActive,
     AllJobs,
     AllTeams,
@@ -460,9 +467,33 @@ fn draw_keyboard_list(settings: &Settings, font: &Font, keyboards: &KeyboardMana
     }
 }
 
-/// Port-only ability preview pane. The image is letterboxed inside the frame
-/// and the job name is drawn beneath it. Jobs without a mirrored web-site
-/// screenshot use a neutral "NO PREVIEW" panel.
+/// Greedy word-wrap using the same measurement as the dynamic text draw.
+fn wrap_text(font: &Font, text: &str, max_width: f32, scale: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if line.is_empty() {
+            line.push_str(word);
+            continue;
+        }
+        let candidate = format!("{line} {word}");
+        if font.measure_text_dyn(&candidate, scale) <= max_width {
+            line = candidate;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line.push_str(word);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// Port-only ability preview pane. The image is letterboxed in the top part,
+/// with the job name and the marquee's description of the job beneath it.
+/// Jobs without a mirrored web-site screenshot use a neutral "NO PREVIEW"
+/// panel.
 fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, job: Job) {
     let (x, y, w, h) = (JOB_PREVIEW_X, JOB_PREVIEW_Y, JOB_PREVIEW_W, JOB_PREVIEW_H);
     draw_rectangle(x, y, w, h, MODAL_BG);
@@ -472,8 +503,8 @@ fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, j
     draw_rectangle(fx, fy, 1.0, fh, MODAL_BORDER);
     draw_rectangle(fx + fw - 1.0, fy, 1.0, fh, MODAL_BORDER);
 
-    // Leave room for the caption along the bottom.
-    let area = (x + 5.0, y + 5.0, w - 10.0, h - 26.0);
+    // Leave room below the image for the caption and the wrapped description.
+    let area = (x + 5.0, y + 5.0, w - 10.0, 130.0);
     match previews.get(job) {
         Some(texture) => {
             let (iw, ih) = (texture.width(), texture.height());
@@ -507,10 +538,27 @@ fn draw_job_preview(font: &Font, sizes: &LabelSizes, previews: &PreviewAssets, j
         sizes,
         job.label(),
         x + w * 0.5,
-        y + h - 12.0,
+        y + 145.0,
         0.9,
         MENU_COLOR,
     );
+    if let Some(description) = job.description() {
+        const DESCRIPTION_SCALE: f32 = 0.55;
+        const DESCRIPTION_LINE_H: f32 = 12.0;
+        const MAX_DESCRIPTION_LINES: usize = 3;
+        let upper = description.to_uppercase();
+        let lines = wrap_text(font, &upper, w - 14.0, DESCRIPTION_SCALE);
+        for (index, line) in lines.iter().take(MAX_DESCRIPTION_LINES).enumerate() {
+            let line_width = font.measure_text_dyn(line, DESCRIPTION_SCALE);
+            font.draw_text_dyn(
+                line,
+                x + (w - line_width) * 0.5,
+                y + 157.0 + index as f32 * DESCRIPTION_LINE_H,
+                DESCRIPTION_SCALE,
+                CYAN,
+            );
+        }
+    }
 }
 
 pub fn item_rect(
@@ -706,6 +754,7 @@ impl MainMenu {
                 16.0,
                 1.2,
             ),
+            (MenuAction::Online, "online", 270.0, 215.0, 56.0, 16.0, 1.2),
             (MenuAction::Setup, "set_up", 270.0, 240.0, 56.0, 19.0, 1.2),
             (MenuAction::About, "about", 270.0, 290.0, 60.0, 16.0, 1.2),
             (MenuAction::Quit, "quit", 270.0, 340.0, 45.0, 18.0, 1.2),
@@ -756,6 +805,7 @@ impl MainMenu {
                 190.0,
                 1.2,
             ),
+            (MenuAction::Online, "online", 270.0, 215.0, 1.2),
             (MenuAction::Setup, "set_up", 270.0, 240.0, 1.2),
             (MenuAction::About, "about", 270.0, 290.0, 1.2),
             (MenuAction::Quit, "quit", 270.0, 340.0, 1.2),
@@ -764,7 +814,6 @@ impl MainMenu {
             let scale = base * self.anim.get(action);
             label_scaled_from_centre(font, sizes, name, x, y, base, scale, MENU_COLOR);
         }
-
         // Credit labels.
         label(font, sizes, "ultimately", 10.0, 420.0, 1.0, WHITE);
         label(font, sizes, "glscene", 480.0, 420.0, 1.0, WHITE);
@@ -888,6 +937,215 @@ fn bottom_values(settings: &Settings) -> Vec<(SetupHit, String, f32, f32, f32)> 
     ]);
     v
 }
+
+// ---------------------------------------------------------------------------
+// Online menu (before the lobby): host, join by code, open rooms
+// ---------------------------------------------------------------------------
+
+/// What the pointer can act on in the online menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OnlineMenuHit {
+    Back,
+    Server,
+    Host,
+    Code,
+    Join,
+    Room(usize),
+}
+
+/// Everything the online menu shows; the app owns the state.
+pub struct OnlineMenuView<'a> {
+    pub server: &'a str,
+    pub editing_server: bool,
+    pub code: &'a str,
+    pub editing_code: bool,
+    /// Host and Join are unavailable while connecting.
+    pub busy: bool,
+    /// One line under the actions: progress, or an error (`true`).
+    pub message: Option<(&'a str, bool)>,
+    pub rooms: &'a [(String, u32)],
+    /// Shown instead of the room list when it is empty.
+    pub empty_note: &'a str,
+}
+
+const OM_X: f32 = 26.0;
+const OM_SERVER: (f32, f32, f32, f32) = (OM_X, 84.0, 590.0, 20.0);
+const OM_HOST: (f32, f32, f32, f32) = (OM_X, 122.0, 130.0, 20.0);
+const OM_CODE: (f32, f32, f32, f32) = (170.0, 154.0, 110.0, 20.0);
+const OM_JOIN: (f32, f32, f32, f32) = (310.0, 154.0, 52.0, 20.0);
+const OM_ROOMS_Y: f32 = 224.0;
+const OM_ROOM_H: f32 = 20.0;
+pub const OM_MAX_ROOMS: usize = 9;
+const OM_MESSAGE_Y: f32 = 198.0;
+
+pub struct OnlineMenu {
+    pub hovered: Option<OnlineMenuHit>,
+    anim: HoverState<OnlineMenuHit>,
+}
+
+impl Default for OnlineMenu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OnlineMenu {
+    pub fn new() -> Self {
+        Self {
+            hovered: None,
+            anim: HoverState::new(),
+        }
+    }
+
+    pub fn hit_test(rooms: usize, busy: bool, mx: f32, my: f32) -> Option<OnlineMenuHit> {
+        if hit((574.0, 454.0, 48.0 * 1.1, 15.0 * 1.1), mx, my) {
+            return Some(OnlineMenuHit::Back);
+        }
+        if hit(OM_SERVER, mx, my) {
+            return Some(OnlineMenuHit::Server);
+        }
+        if busy {
+            return None;
+        }
+        if hit(OM_HOST, mx, my) {
+            return Some(OnlineMenuHit::Host);
+        }
+        if hit(OM_CODE, mx, my) {
+            return Some(OnlineMenuHit::Code);
+        }
+        if hit(OM_JOIN, mx, my) {
+            return Some(OnlineMenuHit::Join);
+        }
+        (0..rooms.min(OM_MAX_ROOMS))
+            .find(|&row| {
+                hit(
+                    (
+                        OM_X + 14.0,
+                        OM_ROOMS_Y + 22.0 + row as f32 * OM_ROOM_H,
+                        360.0,
+                        OM_ROOM_H - 2.0,
+                    ),
+                    mx,
+                    my,
+                )
+            })
+            .map(OnlineMenuHit::Room)
+    }
+
+    pub fn hover(&mut self, rooms: usize, busy: bool, mx: f32, my: f32) {
+        self.hovered = Self::hit_test(rooms, busy, mx, my);
+        self.anim
+            .update(self.hovered, macroquad::prelude::get_frame_time());
+    }
+
+    pub fn click(&self) -> Option<OnlineMenuHit> {
+        self.hovered
+    }
+
+    pub fn draw(&self, view: &OnlineMenuView, font: &Font, sizes: &LabelSizes, assets: &Assets) {
+        if let Some(entry) = assets.find("gfx", "wurmiemania") {
+            if let Some(sprite) = assets.get(entry) {
+                draw_texture_ex(
+                    &sprite.texture,
+                    LOGO_X,
+                    LOGO_SETUP_Y,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(Vec2::new(LOGO_SIZE, LOGO_SIZE)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        let anim = &self.anim;
+        let grey = Color::new(0.55, 0.55, 0.6, 1.0);
+        let action = |text: &str, rect: (f32, f32, f32, f32), id: OnlineMenuHit, enabled: bool| {
+            let color = if enabled { MENU_COLOR } else { grey };
+            let scale = if enabled { anim.get(id) } else { 1.0 };
+            text_scaled_from_centre(font, text, rect.0, rect.1, 1.2, 1.2 * scale, color);
+        };
+        let blink = (macroquad::prelude::get_time() * 2.0) as i64 % 2 == 0;
+        let caret = |editing: bool| if editing && blink { "_" } else { "" };
+
+        // Server: label, then the address in the value colour.
+        text_scaled_from_centre(font, "Server:", OM_X, OM_SERVER.1, 1.1, 1.1, MENU_COLOR);
+        let server = format!("{}{}", view.server, caret(view.editing_server));
+        let hovered = anim.get(OnlineMenuHit::Server);
+        text_scaled_from_centre(font, &server, 120.0, OM_SERVER.1, 1.0, hovered, CYAN);
+
+        action("Host game", OM_HOST, OnlineMenuHit::Host, !view.busy);
+
+        text_scaled_from_centre(font, "Join room:", OM_X, OM_CODE.1, 1.2, 1.2, MENU_COLOR);
+        let code = if view.code.is_empty() && !view.editing_code {
+            ("4 letters".to_string(), grey)
+        } else {
+            (format!("{}{}", view.code, caret(view.editing_code)), CYAN)
+        };
+        let code_scale = if view.busy {
+            1.0
+        } else {
+            anim.get(OnlineMenuHit::Code)
+        };
+        text_scaled_from_centre(font, &code.0, OM_CODE.0, OM_CODE.1, 1.0, code_scale, code.1);
+        action("Join", OM_JOIN, OnlineMenuHit::Join, !view.busy);
+
+        if let Some((message, is_error)) = view.message {
+            let color = if is_error { RED } else { MENU_COLOR };
+            text_scaled_from_centre(font, message, OM_X, OM_MESSAGE_Y, 0.9, 0.9, color);
+        }
+
+        text_scaled_from_centre(
+            font,
+            "Open rooms:",
+            OM_X,
+            OM_ROOMS_Y - 4.0 - 2.0,
+            1.1,
+            1.1,
+            MENU_COLOR,
+        );
+        if view.rooms.is_empty() {
+            text_scaled_from_centre(
+                font,
+                view.empty_note,
+                OM_X + 14.0,
+                OM_ROOMS_Y + 22.0,
+                0.9,
+                0.9,
+                grey,
+            );
+        }
+        for (row, (code, players)) in view.rooms.iter().take(OM_MAX_ROOMS).enumerate() {
+            let line = format!(
+                "{code}   {players} {}",
+                if *players == 1 {
+                    "computer"
+                } else {
+                    "computers"
+                }
+            );
+            let y = OM_ROOMS_Y + 22.0 + row as f32 * OM_ROOM_H;
+            let scale = anim.get(OnlineMenuHit::Room(row));
+            text_scaled_from_centre(font, &line, OM_X + 14.0, y, 1.0, scale, CYAN);
+        }
+
+        label_scaled_from_centre(
+            font,
+            sizes,
+            "back",
+            574.0,
+            454.0,
+            1.1,
+            1.1 * anim.get(OnlineMenuHit::Back),
+            MENU_COLOR,
+        );
+    }
+}
+
+/// Online lobby Ready / Start button: x, y, width, height.
+const ONLINE_ACTION: (f32, f32, f32, f32) = (340.0, 346.0, 200.0, 22.0);
+
+/// Online lobby mode row (right column, beside the bonus row).
+const ONLINE_MODE: (f32, f32, f32, f32) = (340.0, 300.0, 230.0, 20.0);
 
 const START_POSITION_NAMES: [&str; 6] = [
     "into_the_middle",
@@ -1048,9 +1306,6 @@ impl SetupScreen {
         let row_c = |name: &str, x: f32, y: f32, id: Option<SetupHit>, color: Color| {
             label_scaled_from_centre(font, sizes, name, x, y, 0.9, row_item_scale(id), color);
         };
-        let row_s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
-            row_c(name, x, y, id, MENU_COLOR);
-        };
 
         // Port-only device-routing toggle. The value row sits above the player
         // table; hovering it opens the colour-coded keyboard/gamepad list.
@@ -1072,23 +1327,145 @@ impl SetupScreen {
                 CYAN,
             );
         }
-        // Header.
+        self.draw_player_rows(settings, font, sizes, &key_name, keyboards, None, false);
+
+        s("back", 574.0, 454.0, Some(SetupHit::Back));
+        self.draw_rules(settings, font, sizes);
+        self.draw_local_options(settings, font, sizes);
+        // Draw the port-only keyboard list last so it sits above the player
+        // rows and header instead of being painted over.
+        if self.hovered == Some(SetupHit::PerKeyboard) {
+            draw_keyboard_list(settings, font, keyboards);
+        }
+    }
+
+    /// Background effect, sounds, speech, music and volume: this computer's own
+    /// options, shown on the setup screen and in the online lobby.
+    pub fn draw_local_options(&self, settings: &Settings, font: &Font, sizes: &LabelSizes) {
+        let anim = &self.anim;
+        for (name, x, y) in [
+            ("background_effect", 26.0, 430.0),
+            ("sounds", 26.0, 454.0),
+            ("speech", 170.0, 454.0),
+            ("music", 314.0, 454.0),
+        ] {
+            label_scaled_from_centre(font, sizes, name, x, y, 1.1, 1.1, MENU_COLOR);
+        }
+        for (id, name, x, y, base) in bottom_values(settings) {
+            if id.is_match_rule() {
+                continue;
+            }
+            label_scaled_from_centre(
+                font,
+                sizes,
+                &name,
+                x,
+                y,
+                base,
+                base * anim.get(id),
+                MENU_COLOR,
+            );
+        }
+        // Port-only title-case label (`Volume:`) with a rendered serif style,
+        // then the value in the same cyan used by the other setting rows.
+        label(
+            font,
+            sizes,
+            "volume",
+            VOLUME_LABEL_X,
+            VOLUME_Y,
+            1.1,
+            MENU_COLOR,
+        );
+        let volume_text = if settings.volume == 0 {
+            "off".to_string()
+        } else {
+            settings.volume.to_string()
+        };
+        label_scaled_from_centre(
+            font,
+            sizes,
+            &volume_text,
+            VOLUME_VALUE_X,
+            VOLUME_Y,
+            1.0,
+            1.1 * anim.get(SetupHit::Volume),
+            CYAN,
+        );
+    }
+
+    /// Header and the fourteen player rows. With `roster` set (online lobby)
+    /// the Active column shows who owns each colour instead of the local
+    /// player kind; other computers' rows are dimmed and read-only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_player_rows(
+        &self,
+        settings: &Settings,
+        font: &Font,
+        sizes: &LabelSizes,
+        key_name: &dyn Fn(u8) -> String,
+        keyboards: &KeyboardManager,
+        roster: Option<&[RowOwner; MAX_PLAYERS]>,
+        add_cpu: bool,
+    ) {
+        let anim = &self.anim;
+        let s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
+            let scale = match id {
+                Some(id) => 1.1 * anim.get(id),
+                _ => 1.1,
+            };
+            label_scaled_from_centre(font, sizes, name, x, y, 1.1, scale, MENU_COLOR);
+        };
+        let row_item_scale = |id: Option<SetupHit>| match id {
+            Some(id) => 0.9 * anim.get(id),
+            _ => 0.9,
+        };
+        let row_c = |name: &str, x: f32, y: f32, id: Option<SetupHit>, color: Color| {
+            label_scaled_from_centre(font, sizes, name, x, y, 0.9, row_item_scale(id), color);
+        };
+        let row_s = |name: &str, x: f32, y: f32, id: Option<SetupHit>| {
+            row_c(name, x, y, id, MENU_COLOR);
+        };
+        let grey = Color::new(0.55, 0.55, 0.6, 1.0);
         for (name, x, id) in [
             ("player", 7.0, None),
-            ("team", 84.0, Some(SetupHit::AllTeams)),
-            ("active", 158.0, Some(SetupHit::AllActive)),
+            (
+                "team",
+                84.0,
+                if roster.is_none() {
+                    Some(SetupHit::AllTeams)
+                } else {
+                    None
+                },
+            ),
+            (
+                "active",
+                158.0,
+                if roster.is_none() {
+                    Some(SetupHit::AllActive)
+                } else {
+                    None
+                },
+            ),
             ("left", 256.0, None),
             ("right", 329.0, None),
             ("fire", 402.0, None),
-            ("job", 476.0, Some(SetupHit::AllJobs)),
+            (
+                "job",
+                476.0,
+                if roster.is_none() {
+                    Some(SetupHit::AllJobs)
+                } else {
+                    None
+                },
+            ),
         ] {
             s(name, x, 78.0, id);
         }
-        s("back", 574.0, 454.0, Some(SetupHit::Back));
-
         for (i, swatch) in PLAYER_SWATCHES.iter().enumerate().take(MAX_PLAYERS) {
             let y = 98.0 + 14.0 * i as f32;
             let p = settings.players[i];
+            let owner = roster.map(|r| &r[i]);
             // Player number. 1..12 have pre-rendered labels. 13/14 are
             // composed; normalize their tallest digit to the 15-px height of
             // the pre-rendered two-digit labels so they do not look larger.
@@ -1115,6 +1492,49 @@ impl SetupScreen {
             }
             // Colour swatch; clicking it moves the player to another keyboard.
             label(font, sizes, swatch, 7.0, y + 2.0, 0.75, WHITE);
+            match owner {
+                Some(RowOwner::Free) => {
+                    row_c(
+                        "free",
+                        158.0,
+                        y,
+                        Some(SetupHit::Active(i)),
+                        Color::new(0.7, 0.7, 0.75, 1.0),
+                    );
+                    if add_cpu {
+                        row_c(
+                            "add_cpu",
+                            256.0,
+                            y,
+                            Some(SetupHit::OnlineAddCpu(i)),
+                            MENU_COLOR,
+                        );
+                    }
+                    continue;
+                }
+                Some(RowOwner::Other {
+                    name,
+                    team,
+                    job,
+                    cpu,
+                }) => {
+                    row_c(
+                        &team.clamp(&1, &(MAX_TEAMS as u8)).to_string(),
+                        84.0,
+                        y,
+                        None,
+                        grey,
+                    );
+                    row_c(name, 158.0, y, None, grey);
+                    if let Some((personality, difficulty)) = cpu {
+                        row_c(personality, 256.0, y, None, grey);
+                        row_c(difficulty, 329.0, y, None, grey);
+                    }
+                    row_c(job, 476.0, y, None, grey);
+                    continue;
+                }
+                _ => {}
+            }
             // Team digit + c.
             label_scaled_from_centre(
                 font,
@@ -1127,7 +1547,11 @@ impl SetupScreen {
                 CYAN,
             );
             // Active type.
-            row_s(p.kind.label(), 158.0, y, Some(SetupHit::Active(i)));
+            let active = match owner {
+                Some(_) if p.kind != PlayerKind::Cpu => "you",
+                _ => p.kind.label(),
+            };
+            row_s(active, 158.0, y, Some(SetupHit::Active(i)));
             // The stored device kind is authoritative even while unplugged.
             let is_gamepad = keyboards
                 .device(p.keyboard_id())
@@ -1185,8 +1609,16 @@ impl SetupScreen {
             // Job.
             row_s(p.job().label(), 476.0, y, Some(SetupHit::Job(i)));
         }
+    }
 
-        // Bottom section.
+    /// The match-rule rows of the setup screen (bonus .. positions). Only the
+    /// rule values are hoverable; the online lobby shows them to everyone and
+    /// lets the host edit them.
+    pub fn draw_rules(&self, settings: &Settings, font: &Font, sizes: &LabelSizes) {
+        let anim = &self.anim;
+        let label_at = |name: &str, x: f32, y: f32| {
+            label_scaled_from_centre(font, sizes, name, x, y, 1.1, 1.1, MENU_COLOR);
+        };
         for (name, x, y) in [
             ("bonus", 26.0, 302.0),
             ("speed", 26.0, 326.0),
@@ -1197,18 +1629,17 @@ impl SetupScreen {
             ("real_time", 340.0, 390.0),
             ("score", 26.0, 406.0),
             ("positions", 340.0, 406.0),
-            ("background_effect", 26.0, 430.0),
-            ("sounds", 26.0, 454.0),
-            ("speech", 170.0, 454.0),
-            ("music", 314.0, 454.0),
         ] {
-            s(name, x, y, None);
+            label_at(name, x, y);
         }
         if !settings.constant_speed {
-            s("from", 240.0, 327.0, None);
-            s("to", 400.0, 327.0, None);
+            label_at("from", 240.0, 327.0);
+            label_at("to", 400.0, 327.0);
         }
         for (id, name, x, y, base) in bottom_values(settings) {
+            if !id.is_match_rule() {
+                continue;
+            }
             label_scaled_from_centre(
                 font,
                 sizes,
@@ -1220,40 +1651,212 @@ impl SetupScreen {
                 MENU_COLOR,
             );
         }
-        // Port-only title-case label (`Volume:`) with a rendered serif style,
-        // then the value in the same cyan used by the other setting rows.
-        // Every value uses the same fallback path, so `off`, `10` and
-        // `20..100` stay visually consistent.
-        label(
+    }
+
+    /// Online lobby: the setup screen's player table and rule rows with
+    /// ownership in the Active column. Only the host can edit the rules, so
+    /// for everyone else the rule values do not react to the mouse.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_online(
+        &self,
+        players: &Settings,
+        rules: &Settings,
+        local: &Settings,
+        roster: &[RowOwner; MAX_PLAYERS],
+        font: &Font,
+        sizes: &LabelSizes,
+        assets: &Assets,
+        key_name: &dyn Fn(u8) -> String,
+        keyboards: &KeyboardManager,
+        action: (&str, bool),
+        mode: (&str, bool),
+        add_cpu: bool,
+    ) {
+        if let Some(entry) = assets.find("gfx", "wurmiemania") {
+            if let Some(sprite) = assets.get(entry) {
+                draw_texture_ex(
+                    &sprite.texture,
+                    LOGO_X,
+                    LOGO_SETUP_Y,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(Vec2::new(LOGO_SIZE, LOGO_SIZE)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        self.draw_player_rows(
+            players,
             font,
             sizes,
-            "volume",
-            VOLUME_LABEL_X,
-            VOLUME_Y,
-            // Same 1.1x base scale as the neighbouring setup labels.
+            key_name,
+            keyboards,
+            Some(roster),
+            add_cpu,
+        );
+        self.draw_rules(rules, font, sizes);
+        self.draw_local_options(local, font, sizes);
+        let anim = &self.anim;
+        label_scaled_from_centre(
+            font,
+            sizes,
+            "mode",
+            ONLINE_MODE.0,
+            ONLINE_MODE.1 + 2.0,
+            1.1,
             1.1,
             MENU_COLOR,
         );
-        let volume_text = if settings.volume == 0 {
-            "off".to_string()
+        let (mode_text, mode_editable) = mode;
+        let mode_scale = if mode_editable {
+            anim.get(SetupHit::OnlineMode)
         } else {
-            settings.volume.to_string()
+            1.0
         };
         label_scaled_from_centre(
             font,
             sizes,
-            &volume_text,
-            VOLUME_VALUE_X,
-            VOLUME_Y,
+            mode_text,
+            ONLINE_MODE.0 + 80.0,
+            ONLINE_MODE.1 + 3.0,
             1.0,
-            item_scale(Some(SetupHit::Volume)),
-            CYAN,
+            mode_scale,
+            MENU_COLOR,
         );
-        // Draw the port-only keyboard list last so it sits above the player
-        // rows and header instead of being painted over.
-        if self.hovered == Some(SetupHit::PerKeyboard) {
-            draw_keyboard_list(settings, font, keyboards);
-        }
+        label_scaled_from_centre(
+            font,
+            sizes,
+            "back",
+            574.0,
+            454.0,
+            1.1,
+            1.1 * anim.get(SetupHit::Back),
+            MENU_COLOR,
+        );
+        let (text, enabled) = action;
+        let color = if enabled {
+            YELLOW
+        } else {
+            Color::new(0.5, 0.5, 0.55, 1.0)
+        };
+        let scale = if enabled {
+            anim.get(SetupHit::OnlineAction)
+        } else {
+            1.0
+        };
+        label_scaled_from_centre(
+            font,
+            sizes,
+            text,
+            ONLINE_ACTION.0,
+            ONLINE_ACTION.1,
+            1.2,
+            1.2 * scale,
+            color,
+        );
+    }
+
+    /// Hover test for the online lobby: only what the local computer may
+    /// change reacts. `host` unlocks the rule rows.
+    pub fn hover_online(
+        &mut self,
+        rules: &Settings,
+        local: &Settings,
+        sizes: &LabelSizes,
+        roster: &[RowOwner; MAX_PLAYERS],
+        host: bool,
+        can_add_cpu: bool,
+        mx: f32,
+        my: f32,
+    ) {
+        let action = hit(
+            (
+                ONLINE_ACTION.0,
+                ONLINE_ACTION.1,
+                ONLINE_ACTION.2,
+                ONLINE_ACTION.3,
+            ),
+            mx,
+            my,
+        );
+        // Every free colour has an "Add CPU" cell where a player's left key is.
+        let add_cpu_row = (0..MAX_PLAYERS).find(|&i| {
+            roster[i] == RowOwner::Free && hit((256.0, 98.0 + 14.0 * i as f32, 72.0, 15.0), mx, my)
+        });
+        self.hovered = if action {
+            Some(SetupHit::OnlineAction)
+        } else if host && hit(ONLINE_MODE, mx, my) {
+            Some(SetupHit::OnlineMode)
+        } else if let Some(slot) = add_cpu_row.filter(|_| can_add_cpu) {
+            Some(SetupHit::OnlineAddCpu(slot))
+        } else {
+            // This computer's own options are laid out from its own settings.
+            let own = self
+                .hit_test(local, sizes, mx, my)
+                .filter(|hit| !hit.is_match_rule() && hit_is_local_option(*hit));
+            own.or_else(|| self.hit_test(rules, sizes, mx, my))
+                .filter(|hit| online_hit_allowed(*hit, roster, host))
+        };
+        self.anim
+            .update(self.hovered, macroquad::prelude::get_frame_time());
+    }
+}
+
+/// Who holds a colour in the online lobby, as seen by the local computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowOwner {
+    Free,
+    Mine,
+    Other {
+        name: String,
+        team: u8,
+        job: String,
+        /// Personality and difficulty labels of a computer opponent.
+        cpu: Option<(String, String)>,
+    },
+}
+
+impl SetupHit {
+    /// The match rules (everything the host edits in the online lobby).
+    pub fn is_match_rule(self) -> bool {
+        matches!(
+            self,
+            SetupHit::Bonus
+                | SetupHit::SpeedMode
+                | SetupHit::StartPosition
+                | SetupHit::Games
+                | SetupHit::GameNumberFlag
+                | SetupHit::GameTimeFlag
+                | SetupHit::RealTimeFlag
+                | SetupHit::ScoreFlag
+                | SetupHit::PositionsFlag
+                | SetupHit::ConstantSpeed
+                | SetupHit::FromSpeed
+                | SetupHit::ToSpeed
+        )
+    }
+}
+
+pub fn online_hit_allowed(hit: SetupHit, roster: &[RowOwner; MAX_PLAYERS], host: bool) -> bool {
+    match hit {
+        SetupHit::Active(i) => !matches!(roster[i], RowOwner::Other { .. }),
+        SetupHit::Team(i)
+        | SetupHit::Job(i)
+        | SetupHit::LeftKey(i)
+        | SetupHit::RightKey(i)
+        | SetupHit::FireKey(i) => roster[i] == RowOwner::Mine,
+        SetupHit::Background
+        | SetupHit::Sounds
+        | SetupHit::Speech
+        | SetupHit::Music
+        | SetupHit::Volume
+        | SetupHit::Stereo => true,
+        SetupHit::Back
+        | SetupHit::OnlineAction
+        | SetupHit::OnlineMode
+        | SetupHit::OnlineAddCpu(_) => true,
+        other => host && other.is_match_rule(),
     }
 }
 
@@ -1373,6 +1976,48 @@ pub enum Modal {
         player: usize,
         anchor: (f32, f32),
     },
+    /// Port extension: a plain list of numbers for a setting (volume, the bot
+    /// speed-up).
+    Values {
+        list: ValueList,
+        anchor: (f32, f32),
+    },
+}
+
+/// The settings that are picked from a [`Modal::Values`] list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueList {
+    Volume,
+    BotSpeedup,
+}
+
+impl ValueList {
+    pub fn values(self) -> &'static [u8] {
+        match self {
+            Self::Volume => &[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+            Self::BotSpeedup => &[1, 2, 3, 4, 6, 8, 12, 16],
+        }
+    }
+
+    pub fn label(self, value: u8) -> String {
+        match self {
+            Self::Volume => format!("{value}%"),
+            Self::BotSpeedup if value <= 1 => "off".to_string(),
+            Self::BotSpeedup => format!("{value}x"),
+        }
+    }
+
+    pub fn current(self, settings: &Settings) -> u8 {
+        match self {
+            Self::Volume => settings.volume,
+            Self::BotSpeedup => settings.bot_speedup,
+        }
+    }
+}
+
+const VALUES_PANEL_W: f32 = 96.0;
+fn values_panel_h(list: ValueList) -> f32 {
+    16.0 + list.values().len() as f32 * PICKER_ROW
 }
 
 /// Result of clicking inside an active modal. `Cancel` is returned for clicks
@@ -1388,6 +2033,8 @@ pub enum ModalChoice {
     TeamAll(u8),
     /// A `cpu` player's difficulty (1..=5).
     Difficulty(usize, u8),
+    /// A value picked from a [`Modal::Values`] list.
+    Value(ValueList, u8),
     Cancel,
 }
 
@@ -1469,6 +2116,13 @@ impl ModalChoice {
                 settings.players[player.min(MAX_PLAYERS - 1)].team = team;
                 true
             }
+            Self::Value(list, value) if list.values().contains(&value) => {
+                match list {
+                    ValueList::Volume => settings.volume = value,
+                    ValueList::BotSpeedup => settings.bot_speedup = value,
+                }
+                true
+            }
             Self::Difficulty(player, level)
                 if (CpuStyle::MIN_DIFFICULTY..=CpuStyle::MAX_DIFFICULTY).contains(&level) =>
             {
@@ -1528,7 +2182,7 @@ const JOB_PANEL_H: f32 = 368.0;
 const JOB_PREVIEW_X: f32 = 246.0;
 const JOB_PREVIEW_Y: f32 = 8.0;
 const JOB_PREVIEW_W: f32 = 182.0;
-const JOB_PREVIEW_H: f32 = 188.0;
+const JOB_PREVIEW_H: f32 = 208.0;
 const JOB_CHOICE_X: f32 = 456.0;
 /// First row is 16 px below the panel top (`prepare_deathmatchsetup_nested_6, Unit1.pas 3829-3859`).
 const JOB_CHOICE_TOP: f32 = 16.0;
@@ -1721,6 +2375,21 @@ impl Modal {
         }
     }
 
+    /// A list of numbers for `list`, placed so that the row of the `current`
+    /// value is under the cursor, and kept inside the 640x480 frame.
+    pub fn values_at(list: ValueList, current: u8, mouse_x: f32, mouse_y: f32) -> Self {
+        let h = values_panel_h(list);
+        let row = list.values().iter().position(|&v| v == current).unwrap_or(0);
+        let row_centre = 8.0 + PICKER_ROW * row as f32 + PICKER_ROW * 0.5;
+        Self::Values {
+            list,
+            anchor: (
+                (mouse_x - VALUES_PANEL_W * 0.5).clamp(4.0, 636.0 - VALUES_PANEL_W),
+                (mouse_y - row_centre).clamp(4.0, 476.0 - h),
+            ),
+        }
+    }
+
     /// Build the modal opened by a setup-screen hit. Toggle/bool/flags have no
     /// modal and return `None`. Popups that the original places at the mouse
     /// use `mouse_x`/`mouse_y`.
@@ -1796,6 +2465,9 @@ impl Modal {
             }
             Self::Difficulty { anchor, .. } => {
                 (anchor.0, anchor.1, DIFFICULTY_PANEL_W, DIFFICULTY_PANEL_H)
+            }
+            Self::Values { list, anchor } => {
+                (anchor.0, anchor.1, VALUES_PANEL_W, values_panel_h(list))
             }
         }
     }
@@ -1934,6 +2606,19 @@ impl Modal {
                 for index in 0..5 {
                     if hit(Self::difficulty_choice_rect(anchor, index), mx, my) {
                         return Some(ModalChoice::Difficulty(player, index as u8 + 1));
+                    }
+                }
+            }
+            Self::Values { list, anchor } => {
+                for (index, &value) in list.values().iter().enumerate() {
+                    let rect = (
+                        anchor.0 + 8.0,
+                        anchor.1 + 8.0 + PICKER_ROW * index as f32,
+                        VALUES_PANEL_W - 16.0,
+                        PICKER_ROW,
+                    );
+                    if hit(rect, mx, my) {
+                        return Some(ModalChoice::Value(list, value));
                     }
                 }
             }
@@ -2184,6 +2869,27 @@ impl Modal {
                     );
                 }
             }
+            Self::Values { list, anchor } => {
+                let current = list.current(settings);
+                for (index, &value) in list.values().iter().enumerate() {
+                    let y = anchor.1 + 8.0 + PICKER_ROW * index as f32;
+                    let scale = choice_scale(ModalChoice::Value(list, value));
+                    let color = if value == current { YELLOW } else { CYAN };
+                    let text = list.label(value);
+                    let (fx, _, fw, _) = modal_frame_rect(self.panel_rect());
+                    let (tw, _) = label_size(font, sizes, &text);
+                    label_scaled_from_centre(
+                        font,
+                        sizes,
+                        &text,
+                        fx + (fw - tw) * 0.5,
+                        y,
+                        1.0,
+                        scale,
+                        color,
+                    );
+                }
+            }
             Self::Difficulty { player, anchor } => {
                 for level in CpuStyle::MIN_DIFFICULTY..=CpuStyle::MAX_DIFFICULTY {
                     let (x, y, _, _) = Self::difficulty_choice_rect(anchor, level as usize - 1);
@@ -2351,10 +3057,9 @@ mod tests {
                 Job::RocketLauncher,
                 Job::AtomicBomber,
                 Job::Repeller,
-                Job::Reverser,
-                Job::Warper,
-                Job::Traveller,
                 Job::Teleporter,
+                Job::Traveller,
+                Job::Warper,
                 Job::Speeder,
                 Job::Stopper,
                 Job::Pauser,
@@ -2362,8 +3067,9 @@ mod tests {
                 Job::VirusController,
                 Job::Multiplier,
                 Job::Reproducer,
-                Job::Thicker,
+                Job::Reverser,
                 Job::Erector,
+                Job::Thicker,
                 Job::Random,
             ]
         );
@@ -2546,6 +3252,34 @@ mod tests {
     }
 
     #[test]
+    fn online_lobby_only_reacts_to_what_this_computer_may_change() {
+        let mut roster: [RowOwner; MAX_PLAYERS] = std::array::from_fn(|_| RowOwner::Free);
+        roster[1] = RowOwner::Mine;
+        roster[2] = RowOwner::Other {
+            name: "host".into(),
+            team: 1,
+            job: "killer".into(),
+            cpu: None,
+        };
+        // Free colour: can be claimed, nothing else.
+        assert!(online_hit_allowed(SetupHit::Active(0), &roster, false));
+        assert!(!online_hit_allowed(SetupHit::Job(0), &roster, false));
+        // Own colour: release, team, job, keys.
+        assert!(online_hit_allowed(SetupHit::Active(1), &roster, false));
+        assert!(online_hit_allowed(SetupHit::Team(1), &roster, false));
+        assert!(online_hit_allowed(SetupHit::LeftKey(1), &roster, false));
+        // Another computer's colour is read-only.
+        assert!(!online_hit_allowed(SetupHit::Active(2), &roster, true));
+        assert!(!online_hit_allowed(SetupHit::Job(2), &roster, true));
+        // Rules and bulk header buttons: host only / never.
+        assert!(!online_hit_allowed(SetupHit::Bonus, &roster, false));
+        assert!(online_hit_allowed(SetupHit::Bonus, &roster, true));
+        assert!(!online_hit_allowed(SetupHit::AllActive, &roster, true));
+        assert!(online_hit_allowed(SetupHit::Volume, &roster, false));
+        assert!(!online_hit_allowed(SetupHit::PerKeyboard, &roster, true));
+    }
+
+    #[test]
     fn bottom_values_are_hit_at_their_own_position_and_size() {
         let setup = SetupScreen::new();
         let sizes = test_sizes();
@@ -2641,7 +3375,7 @@ mod tests {
         let mut settings = Settings::default();
         let cpu = |level| ModalChoice::PlayerKind(ModalTarget::Player(2), level);
         assert!(cpu(PlayerKind::Cpu).apply(&mut settings));
-        assert_eq!(settings.players[2].cpu_style().difficulty, 3, "default");
+        assert_eq!(settings.players[2].cpu_style().difficulty, 5, "default");
 
         // The list: a click on each row picks that level.
         let list = Modal::difficulty_at(2, 330.0, 140.0);
@@ -2673,7 +3407,7 @@ mod tests {
         // A slot that was never a cpu starts from balanced / normal, and
         // another slot is not affected.
         assert!(!ModalChoice::Difficulty(0, 2).apply(&mut settings), "human");
-        assert_eq!(settings.players[3].cpu_memory.difficulty, 3);
+        assert_eq!(settings.players[3].cpu_memory.difficulty, 5);
     }
 
     #[test]
@@ -2706,4 +3440,16 @@ mod tests {
         assert!(assigned.is_empty());
         assert_eq!(merged[0], "P1*");
     }
+}
+
+fn hit_is_local_option(hit: SetupHit) -> bool {
+    matches!(
+        hit,
+        SetupHit::Background
+            | SetupHit::Sounds
+            | SetupHit::Speech
+            | SetupHit::Music
+            | SetupHit::Volume
+            | SetupHit::Stereo
+    )
 }
