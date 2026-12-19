@@ -1,4 +1,4 @@
-//! Searchable in-game command palette (F12).
+//! Searchable in-game command palette (F1).
 //!
 //! The palette only owns the query and selection. Commands themselves are
 //! supplied by the app so the list can stay small and context-specific.

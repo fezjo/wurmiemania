@@ -2,6 +2,7 @@
 //!
 //! Behaviour is specified by `analysis/behaviour/`; the game rules live in `sim`.
 
+pub mod about;
 pub mod app;
 pub mod assets;
 pub mod audio;

@@ -20,6 +20,43 @@ pub struct GameView {
     pub elapsed: f64,
     /// Round-over tombstone, `GRAVE_SIZE` square, true where it is white.
     grave_icon: Vec<bool>,
+    /// Background lines of this computer, used when the simulation did not
+    /// roll any (its rules have the effect off but the player turned it on
+    /// here, which is a purely local choice).
+    local_bg: Bg,
+}
+
+/// One set of scrolling background-line parameters.
+#[derive(Clone, Copy)]
+struct Bg {
+    color: [u8; 3],
+    spacing_x: i32,
+    spacing_y: i32,
+    speed_x: f64,
+    speed_y: f64,
+    dir_x: f64,
+    dir_y: f64,
+}
+
+impl Bg {
+    fn random() -> Self {
+        let mut state = (macroquad::prelude::get_time().to_bits() | 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) % n
+        };
+        Self {
+            color: [next(0x40) as u8, next(0x40) as u8, next(0x40) as u8],
+            speed_y: (next(0xA0) + 5) as f64,
+            speed_x: (next(0x78) + 5) as f64,
+            spacing_x: (next(100) + 20) as i32,
+            spacing_y: (next(0x50) + 20) as i32,
+            dir_y: if next(2) == 0 { -1.0 } else { 1.0 },
+            dir_x: if next(2) == 0 { -1.0 } else { 1.0 },
+        }
+    }
 }
 
 const GRAVE_SIZE: usize = 20;
@@ -75,7 +112,13 @@ impl GameView {
             pixels,
             elapsed: 0.0,
             grave_icon: Vec::new(),
+            local_bg: Bg::random(),
         }
+    }
+
+    /// A new round: roll this computer's own background lines again.
+    pub fn reroll_background(&mut self) {
+        self.local_bg = Bg::random();
     }
 
     /// Set the tombstone from the `rip2` sprite (RGBA, any square size):
@@ -147,7 +190,17 @@ impl GameView {
         }
     }
 
-    pub fn update(&mut self, game: &Game, dt: f64) {
+    /// `background` is this computer's own choice of the scrolling lines.
+    /// `predicted` is the host-confirmed state and a bit mask of this
+    /// computer's players: trail that `game` has beyond it and that belongs
+    /// to somebody else is only a guess and is drawn dimmed.
+    pub fn update(
+        &mut self,
+        game: &Game,
+        dt: f64,
+        background: bool,
+        predicted: Option<(&Game, u16)>,
+    ) {
         self.elapsed += dt;
 
         let lut = trail_lut(game);
@@ -164,9 +217,30 @@ impl GameView {
             words[i] = lut32[cells[i] as usize];
             i += 1;
         }
+        if let Some((confirmed, local)) = predicted {
+            let sure = confirmed.grid.cells();
+            let dim: [u32; crate::sim::MAX_PLAYERS] = std::array::from_fn(|p| {
+                let [r, g, b, _] = lut[p];
+                u32::from_ne_bytes([
+                    (r as f32 * 0.4) as u8,
+                    (g as f32 * 0.4) as u8,
+                    (b as f32 * 0.4) as u8,
+                    255,
+                ])
+            });
+            for i in 0..n.min(sure.len()) {
+                let owner = cells[i] as usize;
+                if owner < crate::sim::MAX_PLAYERS && sure[i] != cells[i] && local & (1 << owner) == 0
+                {
+                    words[i] = dim[owner];
+                }
+            }
+        }
         // Background lines only show through empty cells, so they are drawn
         // after the trails (touching a few thousand pixels, not all of them).
-        self.draw_background(game);
+        if background {
+            self.draw_background(game);
+        }
         self.stamp_graves(game);
         // SAFETY: any initialised `[u32]` is valid as `[u8]` of 4x the length
         // (alignment only relaxes), and the borrow lasts for this call.
@@ -180,21 +254,26 @@ impl GameView {
     fn draw_background(&mut self, game: &Game) {
         // `setup_background_effect` randomises spacing, colour and speed per round;
         // `TForm1.GLSceneViewer1BeforeRender` draws full-screen 1-px lines that scroll.
-        if !game.settings.background_effect {
-            return;
-        }
-        let color = u32::from_ne_bytes([
-            game.grid_color[0],
-            game.grid_color[1],
-            game.grid_color[2],
-            255,
-        ]);
+        let bg = if game.settings.background_effect {
+            Bg {
+                color: game.grid_color,
+                spacing_x: game.grid_spacing_x,
+                spacing_y: game.grid_spacing_y,
+                speed_x: game.grid_speed_x,
+                speed_y: game.grid_speed_y,
+                dir_x: game.grid_dir_x,
+                dir_y: game.grid_dir_y,
+            }
+        } else {
+            self.local_bg
+        };
+        let color = u32::from_ne_bytes([bg.color[0], bg.color[1], bg.color[2], 255]);
         let t = self.elapsed;
         let cells = game.grid.cells();
-        let sx = game.grid_spacing_x.max(1) as f64;
-        let sy = game.grid_spacing_y.max(1) as f64;
-        let phase_x = (game.grid_dir_x * game.grid_speed_x * t).rem_euclid(sx);
-        let phase_y = (game.grid_dir_y * game.grid_speed_y * t).rem_euclid(sy);
+        let sx = bg.spacing_x.max(1) as f64;
+        let sy = bg.spacing_y.max(1) as f64;
+        let phase_x = (bg.dir_x * bg.speed_x * t).rem_euclid(sx);
+        let phase_y = (bg.dir_y * bg.speed_y * t).rem_euclid(sy);
 
         // The port's grid buffer is the playfield texture; the original also
         // extends the lines into the HUD strip (documented cosmetic gap).

@@ -643,7 +643,7 @@ mod tests {
             back.players[1].cpu_style(),
             CpuStyle::new(Personality::Attacker, 4)
         );
-        // Numbers work, unknown names keep the default, a bare `cpu` is balanced/normal.
+        // Numbers work, unknown names keep the default, a bare `cpu` is balanced/expert.
         let doc = "[[player]]\nkind = \"cpu\"\ndifficulty = 5\n[[player]]\nkind = \"cpu\"\npersonality = \"nonsense\"\n";
         let s = Settings::from_toml(doc).unwrap();
         assert_eq!(
@@ -652,7 +652,7 @@ mod tests {
         );
         assert_eq!(
             s.players[1].cpu_style(),
-            CpuStyle::new(Personality::Balanced, 3)
+            CpuStyle::new(Personality::Balanced, 5)
         );
     }
 }

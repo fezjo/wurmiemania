@@ -166,7 +166,7 @@ impl Personality {
 impl CpuStyle {
     pub const MIN_DIFFICULTY: u8 = 1;
     pub const MAX_DIFFICULTY: u8 = 5;
-    pub const DEFAULT_DIFFICULTY: u8 = 3;
+    pub const DEFAULT_DIFFICULTY: u8 = 5;
     pub const DIFFICULTY_NAMES: [&'static str; 5] = ["novice", "easy", "normal", "hard", "expert"];
 
     pub fn new(personality: Personality, difficulty: u8) -> Self {
@@ -351,10 +351,9 @@ impl Job {
         Job::RocketLauncher,
         Job::AtomicBomber,
         Job::Repeller,
-        Job::Reverser,
-        Job::Warper,
-        Job::Traveller,
         Job::Teleporter,
+        Job::Traveller,
+        Job::Warper,
         Job::Speeder,
         Job::Stopper,
         Job::Pauser,
@@ -362,8 +361,9 @@ impl Job {
         Job::VirusController,
         Job::Multiplier,
         Job::Reproducer,
-        Job::Thicker,
+        Job::Reverser,
         Job::Erector,
+        Job::Thicker,
         Job::Random,
     ];
 }
@@ -1042,8 +1042,8 @@ mod tests {
     #[test]
     fn cpu_style_lives_in_the_key_bytes_and_falls_back_to_defaults() {
         let mut p = PlayerSetup::new(PlayerKind::Cpu, 1, 65, 68, 32, 1);
-        // Leftover key codes are not a style: balanced, normal.
-        assert_eq!(p.cpu_style(), CpuStyle::new(Personality::Balanced, 3));
+        // Leftover key codes are not a style: balanced, expert.
+        assert_eq!(p.cpu_style(), CpuStyle::new(Personality::Balanced, 5));
         p.set_cpu_style(CpuStyle::new(Personality::Defender, 5));
         assert_eq!((p.key_left, p.key_right), (2, 5));
         assert_eq!(p.cpu_style().personality, Personality::Defender);

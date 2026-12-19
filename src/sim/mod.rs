@@ -173,6 +173,10 @@ pub struct RoundResult {
     pub draw: bool,
 }
 
+/// Speed-up while only computer opponents are left alive.
+pub const BOT_FAST_FORWARD: u32 = 6;
+
+#[derive(Clone)]
 pub struct Game {
     pub settings: Settings,
     pub grid: Grid,
@@ -208,6 +212,10 @@ pub struct Game {
     /// tombstone on the round-over screen.
     pub graves: [Option<(f64, f64)>; MAX_PLAYERS],
     pub ai_enabled: bool,
+    /// Set on the throw-away copy a client plays ahead of the host's ticks:
+    /// search-family opponents then keep their last steering instead of
+    /// planning again (the next host tick corrects them anyway).
+    pub predicting: bool,
     /// Memory of the search-family players (`ai_plan`).
     plan: ai_plan::PlanBrains,
     /// Press-sound gates for erector / infernal / thicker, shared by all
@@ -233,6 +241,31 @@ impl Game {
     /// Queue a centred sound.
     pub fn cue(&mut self, name: &'static str) {
         self.pending_sounds.push(SoundCue { name, x: None });
+    }
+
+    /// How many simulation steps one frame may run. Once every human of the
+    /// round is dead and only computer opponents are left, the round is played
+    /// faster so nobody waits for the bots to finish; the same fixed steps are
+    /// simply run more often, so the outcome is the same as at normal speed.
+    pub fn fast_forward_factor(&self) -> u32 {
+        if self.sandbox.is_some() || self.phase != Phase::Playing {
+            return 1;
+        }
+        let mut humans = 0;
+        let mut humans_alive = 0;
+        for worm in self.worms.iter().filter(|w| w.active) {
+            if worm.kind == PlayerKind::Human {
+                humans += 1;
+                if worm.alive {
+                    humans_alive += 1;
+                }
+            }
+        }
+        if humans > 0 && humans_alive == 0 {
+            BOT_FAST_FORWARD
+        } else {
+            1
+        }
     }
 
     /// FNV-1a digest of the semantic state that peers must keep identical.
@@ -324,6 +357,7 @@ impl Game {
             teleport_fx: Vec::new(),
             graves: [None; MAX_PLAYERS],
             ai_enabled: true,
+            predicting: false,
             plan: ai_plan::PlanBrains::default(),
             job_sound_gates: [jobs::SoundGate::new(); 3],
             grid_spacing_x: 100,
@@ -367,6 +401,34 @@ impl Game {
             }
             self.pending_roster.retain(|(i, _)| *i != index);
             self.pending_roster.push((index, setup));
+        }
+    }
+
+    /// Take over edited match rules. Everything but the roster is read where
+    /// it is used, so a new value counts from then on: speed, bonuses and the
+    /// HUD flags at once, the starting position from the next round. The
+    /// number of games keeps the rounds already played.
+    pub fn adopt_rules(&mut self, new: &Settings) {
+        let played = self
+            .settings
+            .game_count()
+            .saturating_sub(self.remaining_games);
+        let s = &mut self.settings;
+        s.bonuses = new.bonuses;
+        s.constant_speed = new.constant_speed;
+        s.constant_speed_index = new.constant_speed_index;
+        s.from_speed_index = new.from_speed_index;
+        s.to_speed_index = new.to_speed_index;
+        s.start_position = new.start_position;
+        s.show_game_number = new.show_game_number;
+        s.show_game_time = new.show_game_time;
+        s.show_real_time = new.show_real_time;
+        s.show_score = new.show_score;
+        s.show_positions = new.show_positions;
+        if s.game_count_index != new.game_count_index {
+            s.game_count_index = new.game_count_index;
+            // The round being played counts as one of the games left.
+            self.remaining_games = s.game_count().saturating_sub(played).max(1);
         }
     }
 
@@ -780,7 +842,7 @@ impl Game {
                 w.fire = false;
             }
         }
-        if !plan_ids.is_empty() {
+        if !plan_ids.is_empty() && !self.predicting {
             let world = ai::AiWorld {
                 grid: &self.grid,
                 worms: &others_snapshot,
@@ -1123,6 +1185,56 @@ mod tests {
         assert!(game.worms[0].alive);
         assert!(game.worms[1].alive);
         assert_eq!(game.remaining_games, 50);
+    }
+
+    #[test]
+    fn bots_play_faster_once_every_human_is_dead() {
+        let mut settings = Settings::default();
+        settings.players[2].kind = PlayerKind::CpuIq0;
+        settings.players[3].kind = PlayerKind::CpuIq0;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        assert_eq!(game.fast_forward_factor(), 1);
+        game.worms[0].alive = false;
+        assert_eq!(game.fast_forward_factor(), 1, "one human still plays");
+        game.worms[1].alive = false;
+        assert_eq!(game.fast_forward_factor(), BOT_FAST_FORWARD);
+        game.phase = Phase::RoundOver;
+        assert_eq!(game.fast_forward_factor(), 1);
+        // A match of bots only is not sped up: nobody is waiting.
+        let mut settings = Settings::default();
+        settings.players[0].kind = PlayerKind::CpuIq0;
+        settings.players[1].kind = PlayerKind::CpuIq0;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        game.phase = Phase::Playing;
+        assert_eq!(game.fast_forward_factor(), 1);
+    }
+
+    #[test]
+    fn adopted_rules_count_from_then_on_and_keep_the_rounds_played() {
+        let mut settings = Settings::default();
+        settings.game_count_index = 2;
+        let mut game = Game::new(settings);
+        game.start_match(MatchMode::Deathmatch);
+        let total = settings.game_count();
+        game.remaining_games = total - 3;
+        let mut new = settings;
+        new.start_position = 1;
+        new.show_score = !settings.show_score;
+        new.bonuses = !settings.bonuses;
+        new.game_count_index = 4;
+        game.adopt_rules(&new);
+        assert_eq!(game.settings.start_position, 1);
+        assert_eq!(game.settings.show_score, new.show_score);
+        assert_eq!(game.settings.bonuses, new.bonuses);
+        assert_eq!(game.remaining_games, new.game_count() - 3);
+        // Local options are not rules.
+        let mut other = new;
+        other.sounds = !other.sounds;
+        game.adopt_rules(&other);
+        assert_eq!(game.settings.sounds, settings.sounds);
     }
 
     #[test]

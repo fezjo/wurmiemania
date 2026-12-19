@@ -4,7 +4,8 @@
 use crate::net::{ClientSession, HostMessage, HostSession, WireInput};
 use crate::net_bridge::RoomInfo;
 use crate::sim::settings::{CpuStyle, PlayerKind, Settings, MAX_PLAYERS};
-use crate::sim::MatchMode;
+use crate::sim::{Game, MatchMode};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnlinePhase {
@@ -42,7 +43,150 @@ pub struct Peer {
     pub since: f64,
 }
 
+/// Client-side prediction: the host's ticks drive `confirmed`; what is drawn
+/// is a copy of it played on with this computer's own controls for as many
+/// ticks as the host needs to hear them and answer (about one round trip).
+pub struct Prediction {
+    /// The simulation exactly as the host's ticks have advanced it.
+    pub confirmed: Option<Box<Game>>,
+    /// This computer's inputs for the ticks played ahead, oldest first; entry
+    /// 0 is the first tick the host has not confirmed yet.
+    pub local_hist: VecDeque<[WireInput; MAX_PLAYERS]>,
+    /// The other computers' inputs as of the last confirmed tick, assumed to
+    /// hold on.
+    pub remote_guess: [WireInput; MAX_PLAYERS],
+    /// A fire press waiting for the next predicted tick.
+    pub pending_pressed: [bool; MAX_PLAYERS],
+    /// The host paused: play nothing ahead.
+    pub frozen: bool,
+    pub clock: f64,
+    pub frame: u32,
+    pub rtt: VecDeque<f64>,
+    /// Ticks to play ahead (one round trip plus one).
+    pub lead_target: usize,
+    pub ping_nonce: u32,
+    pub ping_sent: Option<(u32, f64)>,
+    pub last_ping: f64,
+}
+
+impl Default for Prediction {
+    fn default() -> Self {
+        Self {
+            confirmed: None,
+            local_hist: VecDeque::new(),
+            remote_guess: [WireInput::default(); MAX_PLAYERS],
+            pending_pressed: [false; MAX_PLAYERS],
+            frozen: false,
+            clock: 0.0,
+            frame: 0,
+            rtt: VecDeque::new(),
+            lead_target: 4,
+            ping_nonce: 0,
+            ping_sent: None,
+            last_ping: 0.0,
+        }
+    }
+}
+
+impl Prediction {
+    /// The host confirmed its next tick: that tick is no longer played ahead,
+    /// and the other computers are assumed to keep holding what they held.
+    pub fn on_confirmed_tick(&mut self, inputs: &[WireInput; MAX_PLAYERS]) {
+        self.local_hist.pop_front();
+        let mut guess = *inputs;
+        for input in &mut guess {
+            input.pressed = 0;
+        }
+        self.remote_guess = guess;
+    }
+
+    /// The roster changed: what was played ahead no longer applies.
+    pub fn forget_ahead(&mut self) {
+        self.pending_pressed = [false; MAX_PLAYERS];
+        self.local_hist.clear();
+    }
+
+    /// Play `confirmed` ahead with this computer's current controls `local`
+    /// (one entry per player it owns) and return the state to show.
+    /// `confirmed` is only read, apart from its sound queue, which is handed
+    /// to the returned game so sounds stay those of confirmed events.
+    pub fn play_ahead(
+        &mut self,
+        confirmed: &mut Game,
+        dt: f64,
+        local: &[(usize, WireInput)],
+    ) -> Game {
+        self.frame = self.frame.wrapping_add(1);
+        self.clock = (self.clock + dt).min(0.25);
+        let mut fresh = 0usize;
+        while self.clock >= crate::net::TICK_SECONDS {
+            self.clock -= crate::net::TICK_SECONDS;
+            fresh += 1;
+        }
+        let lead = self.local_hist.len();
+        if lead + fresh < self.lead_target {
+            // Build the lead up (a little faster than real time).
+            fresh += 1;
+        } else if lead + fresh > self.lead_target + 3 && fresh > 0 && self.frame % 6 == 0 {
+            fresh -= 1;
+        }
+        fresh = fresh.min(Self::MAX_LEAD.saturating_sub(lead));
+        if self.frozen {
+            fresh = 0;
+        }
+        if confirmed.fast_forward_factor() > 1 {
+            // Every human is dead: nothing of ours to play ahead.
+            self.local_hist.clear();
+            fresh = 0;
+        }
+        for _ in 0..fresh {
+            let mut entry = [WireInput::default(); MAX_PLAYERS];
+            for &(slot, input) in local {
+                entry[slot].held = input.held;
+                entry[slot].pressed = if self.pending_pressed[slot] {
+                    crate::net::BTN_FIRE
+                } else {
+                    0
+                };
+                self.pending_pressed[slot] = false;
+            }
+            self.local_hist.push_back(entry);
+        }
+        let sounds = std::mem::take(&mut confirmed.pending_sounds);
+        let mut ahead = confirmed.clone();
+        ahead.predicting = true;
+        for entry in &self.local_hist {
+            let mut inputs = self.remote_guess;
+            for &(slot, _) in local {
+                inputs[slot] = entry[slot];
+            }
+            let snap = crate::net::input_snapshot(&ahead.settings, &inputs);
+            ahead.update(crate::net::TICK_SECONDS, &snap);
+        }
+        ahead.predicting = false;
+        ahead.pending_sounds = sounds;
+        ahead
+    }
+
+    /// Longest stretch played ahead of the host (1.5 s); beyond it the local
+    /// worm waits for the connection.
+    pub const MAX_LEAD: usize = 90;
+
+    /// Fold one measured round trip (seconds) into the lead.
+    pub fn add_rtt(&mut self, seconds: f64) {
+        self.rtt.push_back(seconds);
+        while self.rtt.len() > 7 {
+            self.rtt.pop_front();
+        }
+        let mut sorted: Vec<f64> = self.rtt.iter().copied().collect();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let median = sorted[sorted.len() / 2];
+        self.lead_target = ((median * 60.0).ceil() as usize + 1).clamp(1, 30);
+    }
+}
+
 pub struct OnlineState {
+    pub pred: Prediction,
     pub phase: OnlinePhase,
     /// Empty means automatic (`?signal=` / saved / same host / localhost).
     pub server_url: String,
@@ -80,6 +224,8 @@ pub struct OnlineState {
     /// HostMessage::Tick values received from the host, applied in tick order.
     pub incoming_ticks: Vec<HostMessage>,
     pub tick_accumulator: f64,
+    /// The host has paused the match (host: this computer did; client: told).
+    pub paused: bool,
     pub input_seq: u32,
     pub last_sent_input: Option<Vec<(u8, WireInput)>>,
     pub prev_fire: [bool; MAX_PLAYERS],
@@ -91,6 +237,7 @@ pub struct OnlineState {
 impl Default for OnlineState {
     fn default() -> Self {
         Self {
+            pred: Prediction::default(),
             phase: OnlinePhase::Menu,
             server_url: String::new(),
             server_display: "automatic".to_string(),
@@ -118,6 +265,7 @@ impl Default for OnlineState {
             lobby_dirty: false,
             incoming_ticks: Vec::new(),
             tick_accumulator: 0.0,
+            paused: false,
             input_seq: 0,
             last_sent_input: None,
             prev_fire: [false; MAX_PLAYERS],

@@ -131,7 +131,7 @@ pub struct App {
     screen: Screen,
     online: OnlineState,
     online_menu: ui::OnlineMenu,
-    /// F12 command palette. It pauses whatever screen is underneath while open.
+    /// F1 command palette. It pauses whatever screen is underneath while open.
     palette: CommandPalette,
     /// Whether the open palette lists commands or the sandbox job picker.
     palette_mode: PaletteMode,
@@ -142,6 +142,8 @@ pub struct App {
     mouse_x: f32,
     mouse_y: f32,
     clicked: bool,
+    /// Page shown on the About screen (see `about.rs`).
+    about_page: usize,
 
     quit: bool,
     /// Two-step in-match abort. A single Escape only asks for confirmation so
@@ -177,6 +179,8 @@ pub struct App {
 /// Seconds between the match ending and the winner speech (the 2.9 s clip
 /// still ends before `crowd.mp3` at 4 s).
 const WINNER_SPEECH_DELAY: f64 = 1.0;
+/// Seconds of one frame that fast-forwarded bots may use.
+const FAST_FORWARD_BUDGET: f64 = 0.012;
 const VK_TAB: u8 = 9;
 const VK_Q: u8 = b'Q';
 const VK_E: u8 = b'E';
@@ -315,6 +319,10 @@ impl App {
 
     pub fn debug_open_about(&mut self) {
         self.screen = Screen::About;
+        self.about_page = std::env::var("WURMIEMANIA_ABOUT_PAGE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
     }
 
     /// Screenshot hook: the command palette over the sandbox.
@@ -774,6 +782,7 @@ impl App {
             mouse_x: 0.0,
             mouse_y: 0.0,
             clicked: false,
+            about_page: 0,
             quit: false,
             abort_confirm: false,
             warning: None,
@@ -845,7 +854,7 @@ impl App {
         }
         self.poll_online_events();
 
-        if self.snap.key_pressed(123) {
+        if self.snap.key_pressed(112) {
             if self.palette.is_open() {
                 self.close_palette();
             } else {
@@ -871,6 +880,7 @@ impl App {
             self.sound("menuclick.mp3");
             return;
         }
+        self.sync_host_pause();
         if self.abort_confirm {
             if self.screen != Screen::Match {
                 self.abort_confirm = false;
@@ -883,8 +893,10 @@ impl App {
                     return;
                 }
                 if self.online.in_match() {
-                    // Online: the match keeps running under the pause menu.
-                    self.tick_online_match_step(dt);
+                    // Online: the match keeps running under the pause menu,
+                    // so run the whole match frame (view, sounds, phases),
+                    // not just the simulation steps.
+                    self.tick_match(dt);
                 }
                 if self.snap.key_pressed(113) || clicked == Some(PortButton::PauseSetup) {
                     // Setup from the pause menu: keys swap at once, the
@@ -915,34 +927,57 @@ impl App {
             Screen::Setup => self.tick_setup(),
             Screen::Join => self.tick_join(),
             Screen::Online => self.tick_online(dt),
-            Screen::About => {
-                if self.snap.key_pressed(113) {
-                    self.open_setup_from_menu();
-                    self.play_music("dlz-i1rm.xm");
-                } else if self.clicked
-                    && hit_rect(
-                        SANDBOX_LOGO.0,
-                        SANDBOX_LOGO.1,
-                        SANDBOX_LOGO.2,
-                        SANDBOX_LOGO.3,
-                        self.mouse_x,
-                        self.mouse_y,
-                    )
-                {
-                    // The SourceForge image opens the ability test level.
-                    self.sound("menuclick.mp3");
-                    self.start_sandbox();
-                } else if self.clicked || self.snap.key_pressed(27) {
-                    self.screen = Screen::MainMenu;
-                    self.sound("menuclick.mp3");
-                    self.play_music("dlz-i1rm.xm");
-                }
-            }
+            Screen::About => self.tick_about(),
             Screen::Match => self.tick_match(dt),
         }
 
         if self.screen == Screen::Match {
-            self.view.update(&self.game, dt);
+            let mut local_mask = 0u16;
+            for slot in self.local_match_slots() {
+                local_mask |= 1 << slot;
+            }
+            let predicted = self
+                .online
+                .pred
+                .confirmed
+                .as_deref()
+                .filter(|_| {
+                    self.online.phase == OnlinePhase::ClientMatch
+                        && !self.online.pred.local_hist.is_empty()
+                })
+                .map(|confirmed| (confirmed, local_mask));
+            self.view
+                .update(&self.game, dt, self.settings.background_effect, predicted);
+        }
+    }
+
+    fn tick_about(&mut self) {
+        let last = crate::about::page_count() - 1;
+        let hit = if self.clicked {
+            crate::about::hit(&self.font, self.mouse_x, self.mouse_y)
+        } else {
+            None
+        };
+        if self.snap.key_pressed(113) {
+            self.open_setup_from_menu();
+            self.play_music("dlz-i1rm.xm");
+        } else if self.snap.key_pressed(39) || matches!(hit, Some(crate::about::Hit::Next)) {
+            if self.about_page < last {
+                self.about_page += 1;
+                self.sound("menuclick.mp3");
+            }
+        } else if self.snap.key_pressed(37) || matches!(hit, Some(crate::about::Hit::Prev)) {
+            if self.about_page > 0 {
+                self.about_page -= 1;
+                self.sound("menuclick.mp3");
+            }
+        } else if let Some(crate::about::Hit::Section(section)) = hit {
+            self.about_page = crate::about::first_page_of(section);
+            self.sound("menuclick.mp3");
+        } else if matches!(hit, Some(crate::about::Hit::Back)) || self.snap.key_pressed(27) {
+            self.screen = Screen::MainMenu;
+            self.sound("menuclick.mp3");
+            self.play_music("dlz-i1rm.xm");
         }
     }
 
@@ -1085,6 +1120,7 @@ impl App {
                 .map(|(i, player)| (i, *player))
                 .collect();
             self.game.adopt_players(&changed);
+            self.game.adopt_rules(&self.settings);
             self.screen = Screen::Match;
         } else {
             self.enter_main_menu();
@@ -1115,6 +1151,7 @@ impl App {
         }
         self.online.peers.retain(|peer| peer.connected);
         self.online.host_session = None;
+        self.online.paused = false;
         self.online.incoming_ticks.clear();
         self.online.last_lobby_sent.clear();
         self.online.local_ready = false;
@@ -1132,6 +1169,8 @@ impl App {
     /// Client: the host went back to the lobby.
     fn client_to_lobby(&mut self) {
         self.online.client_session = None;
+        self.online.pred = online::Prediction::default();
+        self.online.paused = false;
         self.online.incoming_ticks.clear();
         self.online.local_ready = false;
         self.online.match_owners = [255; MAX_PLAYERS];
@@ -1451,6 +1490,7 @@ impl App {
         self.online.match_owners = match_owners;
         self.online.local_ready = true;
         self.online.phase = OnlinePhase::HostMatch;
+        self.online.paused = false;
         self.modal = None;
         self.online.incoming_ticks.clear();
         self.online.tick_accumulator = 0.0;
@@ -1482,7 +1522,10 @@ impl App {
         self.online.prev_fire = [false; MAX_PLAYERS];
         self.online.last_sent_input = None;
         self.online.input_seq = 0;
-        self.game = game;
+        self.game = game.clone();
+        self.online.pred = online::Prediction::default();
+        self.online.paused = false;
+        self.online.pred.confirmed = Some(Box::new(game));
         self.screen = Screen::Match;
         self.last_countdown = None;
         self.last_phase = Phase::MainMenu;
@@ -1566,7 +1609,7 @@ impl App {
     /// the simulation and tell every computer at the same point of the tick
     /// stream.
     fn host_apply_roster_change(&mut self) {
-        let settings = online::compose_settings(self.game.settings, &self.online.claims);
+        let settings = online::compose_settings(self.settings, &self.online.claims);
         let mut occupied = 0u16;
         let mut owners = [255u8; MAX_PLAYERS];
         for (slot, claim) in self.online.claims.iter().enumerate() {
@@ -1641,6 +1684,9 @@ impl App {
                                 }
                             }
                         }
+                    }
+                    ClientMessage::Ping { nonce } => {
+                        net_bridge::send(peer, &HostMessage::Pong { nonce }.encode());
                     }
                     ClientMessage::Roster { claims } => {
                         // Always answer, so a refused claim is corrected on the
@@ -1717,6 +1763,16 @@ impl App {
                 Ok(message @ (HostMessage::Tick { .. } | HostMessage::Roster { .. })) => {
                     self.online.incoming_ticks.push(message);
                 }
+                Ok(HostMessage::Pong { nonce }) => {
+                    if let Some((sent_nonce, sent)) = self.online.pred.ping_sent {
+                        if sent_nonce == nonce {
+                            let now = macroquad::prelude::get_time();
+                            self.online.pred.add_rtt((now - sent).max(0.0));
+                            self.online.pred.ping_sent = None;
+                        }
+                    }
+                }
+                Ok(HostMessage::Pause { paused }) => self.online.paused = paused,
                 Ok(HostMessage::ToLobby) => self.client_to_lobby(),
                 _ => {}
             },
@@ -1935,6 +1991,12 @@ impl App {
                 },
                 team: claim.team,
                 job: Job::from_code(claim.job).label().to_string(),
+                cpu: claim.cpu.map(|style| {
+                    (
+                        style.personality.short_label().to_string(),
+                        style.difficulty_label().to_string(),
+                    )
+                }),
             },
         })
     }
@@ -1942,7 +2004,10 @@ impl App {
     /// Rules the lobby shows: the host edits its own, everybody else sees the
     /// host's.
     fn lobby_rules(&self) -> &Settings {
-        if self.online.phase == OnlinePhase::HostLobby {
+        if matches!(
+            self.online.phase,
+            OnlinePhase::HostLobby | OnlinePhase::HostMatch
+        ) {
             &self.settings
         } else {
             &self.online.settings
@@ -1973,10 +2038,13 @@ impl App {
         if changed {
             self.local_roster_changed();
         }
-        if self.online.phase == OnlinePhase::HostLobby
-            && online::compose_settings(self.settings, &self.online.claims) != self.online.settings
-        {
-            self.refresh_host_lobby_settings();
+        if online::compose_settings(self.settings, &self.online.claims) != self.online.settings {
+            if self.online.phase == OnlinePhase::HostLobby {
+                self.refresh_host_lobby_settings();
+            } else if self.online.phase == OnlinePhase::HostMatch {
+                // A rule the host changed during the match.
+                self.host_apply_roster_change();
+            }
         }
     }
 
@@ -2005,7 +2073,11 @@ impl App {
             return;
         }
         let roster = self.lobby_roster();
-        let host = self.online.phase == OnlinePhase::HostLobby;
+        // The host edits the rules in the lobby and during the match.
+        let host = matches!(
+            self.online.phase,
+            OnlinePhase::HostLobby | OnlinePhase::HostMatch
+        );
         let rules = *self.lobby_rules();
         let local = self.settings;
         self.setup.hover_online(
@@ -2018,6 +2090,10 @@ impl App {
             self.mouse_x,
             self.mouse_y,
         );
+        if self.online.in_match() && self.setup.hovered == Some(SetupHit::OnlineMode) {
+            // The match mode stays fixed once the match runs.
+            self.setup.hovered = None;
+        }
     }
 
     /// Give back every local record that was borrowed for this room.
@@ -2275,8 +2351,18 @@ impl App {
             self.restore_borrowed();
         }
         if self.online.in_lobby() || self.roster_editing() {
+            // A click that picks an option inside an open popup is consumed by
+            // the popup; it must not also reach the table underneath, which
+            // would open the next popup under the cursor.
+            let had_modal = self.modal.is_some();
             self.tick_lobby_input();
-            if self.modal.is_some() {
+            if self.modal.is_some() || had_modal {
+                return;
+            }
+            // Escape steps back one level: from the roster editor to the
+            // match. In the lobby it would leave the room, so it does nothing.
+            if self.roster_editing() && self.snap.key_pressed(27) {
+                self.back_to_match();
                 return;
             }
         }
@@ -2408,6 +2494,7 @@ impl App {
             Some(MenuAction::Setup) => self.open_setup_from_menu(),
             Some(MenuAction::About) => {
                 self.sound("menuclick.mp3");
+                self.about_page = 0;
                 self.screen = Screen::About;
             }
             Some(MenuAction::Quit) => {
@@ -2807,11 +2894,42 @@ impl App {
         crate::net::WireInput { held, pressed }
     }
 
+    /// The host's pause menu really pauses the online match for everybody;
+    /// a client's menu does not (the match runs on under it).
+    fn sync_host_pause(&mut self) {
+        let want = self.online.phase == OnlinePhase::HostMatch
+            && self.screen == Screen::Match
+            && self.abort_confirm;
+        if want == self.online.paused {
+            return;
+        }
+        self.online.paused = want;
+        if self.online.phase == OnlinePhase::HostMatch {
+            let bytes = HostMessage::Pause { paused: want }.encode();
+            for peer in self.online.peers.iter().filter(|peer| peer.connected) {
+                net_bridge::send(peer.id, &bytes);
+            }
+        }
+    }
+
     fn tick_host_match(&mut self, dt: f64) {
+        if self.online.paused {
+            return;
+        }
         let local_slots = self.local_match_slots();
-        self.online.tick_accumulator += dt;
+        // Bots-only rounds run faster; clients just receive more ticks.
+        let factor = self.game.fast_forward_factor();
+        self.online.tick_accumulator += dt * factor as f64;
+        let max_steps = 6 * factor;
         let mut steps = 0;
-        while self.online.tick_accumulator >= TICK_SECONDS && steps < 6 {
+        let began = macroquad::prelude::get_time();
+        while self.online.tick_accumulator >= TICK_SECONDS && steps < max_steps {
+            if factor > 1 && steps > 0 && macroquad::prelude::get_time() - began > FAST_FORWARD_BUDGET
+            {
+                // Bots at speed: keep the frame rate, carry the rest over.
+                self.online.tick_accumulator = self.online.tick_accumulator.min(0.25);
+                return;
+            }
             self.online.tick_accumulator -= TICK_SECONDS;
             let local_inputs: Vec<(usize, crate::net::WireInput)> = local_slots
                 .iter()
@@ -2836,16 +2954,19 @@ impl App {
             }
             steps += 1;
         }
-        if steps == 6 {
+        if steps == max_steps {
             self.online.tick_accumulator = 0.0;
         }
     }
 
-    fn tick_client_match(&mut self, _dt: f64) {
+    fn tick_client_match(&mut self, dt: f64) {
         let owned = self.local_match_slots();
         let mut inputs = Vec::with_capacity(owned.len());
         for &slot in &owned {
             let input = self.sample_online_buttons(slot);
+            if input.pressed & BTN_FIRE != 0 {
+                self.online.pred.pending_pressed[slot] = true;
+            }
             inputs.push((slot as u8, input));
         }
         if self.online.last_sent_input != Some(inputs.clone()) {
@@ -2857,25 +2978,60 @@ impl App {
             net_bridge::send(0, &message.encode());
             self.online.last_sent_input = Some(inputs);
         }
+        let now = macroquad::prelude::get_time();
+        if self.online.pred.ping_sent.is_none() && now - self.online.pred.last_ping >= 0.5 {
+            self.online.pred.ping_nonce = self.online.pred.ping_nonce.wrapping_add(1);
+            let nonce = self.online.pred.ping_nonce;
+            self.online.pred.ping_sent = Some((nonce, now));
+            self.online.pred.last_ping = now;
+            net_bridge::send(0, &ClientMessage::Ping { nonce }.encode());
+        }
+
+        // The host's ticks advance the confirmed simulation, nothing else does.
+        let Some(mut confirmed) = self.online.pred.confirmed.take() else {
+            return;
+        };
         let ticks = std::mem::take(&mut self.online.incoming_ticks);
         for message in ticks {
             let Some(session) = self.online.client_session.as_mut() else {
                 return;
             };
-            if let Err(err) = session.receive_tick(&mut self.game, &message) {
+            if let Err(err) = session.receive_tick(&mut confirmed, &message) {
                 self.online.error = Some(format!("online tick error: {err:?}"));
                 self.fail_online("Lost sync with the host");
                 return;
             }
-            if let HostMessage::Roster { settings, owners } = &message {
-                if let Ok(settings) = Settings::decode(settings) {
-                    self.online.claims = Self::claims_from_wire(&settings, owners);
-                    self.online.settings = settings;
+            match &message {
+                HostMessage::Tick { inputs, .. } => {
+                    self.online.pred.on_confirmed_tick(inputs);
+                    if confirmed.fast_forward_factor() > 1 {
+                        confirmed.pending_sounds.clear();
+                    }
                 }
-                self.online.match_owners = *owners;
-                self.online.prev_fire = [false; MAX_PLAYERS];
+                HostMessage::Roster { settings, owners } => {
+                    if let Ok(settings) = Settings::decode(settings) {
+                        self.online.claims = Self::claims_from_wire(&settings, owners);
+                        self.online.settings = settings;
+                    }
+                    self.online.match_owners = *owners;
+                    self.online.prev_fire = [false; MAX_PLAYERS];
+                    self.online.pred.forget_ahead();
+                }
+                _ => {}
             }
         }
+
+        // Play this computer's own controls ahead of the confirmed state.
+        let local: Vec<(usize, net::WireInput)> = self
+            .online
+            .last_sent_input
+            .iter()
+            .flatten()
+            .map(|&(slot, input)| (slot as usize, input))
+            .collect();
+        self.online.pred.frozen = self.online.paused;
+        self.game = self.online.pred.play_ahead(&mut confirmed, dt, &local);
+        self.online.pred.confirmed = Some(confirmed);
     }
 
     fn tick_match(&mut self, dt: f64) {
@@ -2898,7 +3054,21 @@ impl App {
             OnlinePhase::ClientMatch => self.tick_client_match(dt),
             _ => {
                 self.sandbox_keys();
-                self.game.update(dt, &self.snap);
+                let steps = self.game.fast_forward_factor();
+                let began = macroquad::prelude::get_time();
+                for step in 0..steps {
+                    self.game.update(dt, &self.snap);
+                    if steps > 1 {
+                        // Bots playing at speed: no sound burst, and the
+                        // frame keeps its time budget however slow they are.
+                        if step + 1 < steps {
+                            self.game.pending_sounds.clear();
+                        }
+                        if macroquad::prelude::get_time() - began > FAST_FORWARD_BUDGET {
+                            break;
+                        }
+                    }
+                }
             }
         }
         self.update_fire(dt as f32);
@@ -2912,7 +3082,10 @@ impl App {
             match self.game.phase {
                 // State 0 calls `play_game_music` at every round start, which
                 // fades out whatever plays (`Unit1.pas` 3947).
-                Phase::GetReady => self.start_match_music(),
+                Phase::GetReady => {
+                    self.view.reroll_background();
+                    self.start_match_music();
+                }
                 Phase::RoundOver => self.play_music("antipa38.mod"),
                 Phase::MatchOver => {
                     // `ProcessGamestate, Unit1.pas 4174-4292`: fade the music to 0 over 1 s.
@@ -3119,7 +3292,13 @@ impl App {
             Screen::About => {
                 self.menu
                     .draw(&self.font, &self.sizes, &self.assets, &self.marquee, None);
-                ui::about(&self.font, &self.sizes);
+                let gfx = |name: &str| self.gfx(name).map(|s| s.texture.clone());
+                crate::about::draw(
+                    &self.font,
+                    self.about_page,
+                    (self.mouse_x, self.mouse_y),
+                    &gfx,
+                );
             }
             Screen::Match => {
                 self.view.draw(&self.game);
@@ -3967,7 +4146,7 @@ impl App {
     }
 
     fn draw_abort_confirm(&self) {
-        if !self.abort_confirm {
+        if !self.abort_confirm && !self.online.paused {
             return;
         }
         let frame = Rect::new(
@@ -3983,12 +4162,16 @@ impl App {
             frame.h,
             Color::new(0.0, 0.0, 0.0, 0.65),
         );
-        let line1 = "PAUSED";
+        // Say PAUSED only when the match really stands still.
+        let really_paused = !self.online.in_match() || self.online.paused;
+        let line1 = if really_paused { "PAUSED" } else { "MENU" };
         let scale = 0.75;
         let w1 = self.font.measure_text_dyn(line1, scale);
         self.font
             .draw_text_dyn(line1, (frame.w - w1) * 0.5, 222.0, scale, ui::YELLOW);
-        self.draw_port_buttons();
+        if self.abort_confirm {
+            self.draw_port_buttons();
+        }
     }
 
     fn draw_hud(&self) {

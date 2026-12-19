@@ -302,6 +302,19 @@ pub struct PlanBrains {
     diag: bool,
 }
 
+/// A copy keeps what the brains remember; the scratch space is rebuilt, it
+/// holds no state between plans.
+impl Clone for PlanBrains {
+    fn clone(&self) -> Self {
+        Self {
+            brains: self.brains.clone(),
+            s: Scratch::default(),
+            extra: Vec::new(),
+            diag: self.diag,
+        }
+    }
+}
+
 impl Default for PlanBrains {
     fn default() -> Self {
         Self {

@@ -510,9 +510,9 @@ mod tests {
 
     #[test]
     fn job_numbers_follow_the_setup_order() {
-        assert_eq!(Job::Killer.menu_position(), Some(1));
-        assert_eq!(Job::Shooter.menu_position(), Some(2));
-        assert_eq!(Job::Erector.menu_position(), Some(20));
+        for (i, job) in Job::MENU_ORDER[..20].iter().enumerate() {
+            assert_eq!(job.menu_position(), Some(i + 1), "{job:?}");
+        }
         assert_eq!(Job::Random.menu_position(), None);
     }
 

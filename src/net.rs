@@ -8,7 +8,7 @@
 use crate::sim::settings::{PlayerKind, Settings, CFG_SIZE, MAX_PLAYERS};
 use crate::sim::{Game, InputSnapshot, MatchMode};
 
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 /// Online matches run the simulation at a fixed 60 Hz on every peer.
 pub const TICK_SECONDS: f64 = 1.0 / 60.0;
 const MAGIC: [u8; 2] = *b"WM";
@@ -61,6 +61,10 @@ pub enum ClientMessage {
     Roster {
         claims: Vec<SlotClaim>,
     },
+    /// Round-trip probe during a match; the host answers with `Pong`.
+    Ping {
+        nonce: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +100,13 @@ pub enum HostMessage {
     },
     /// The host ended the match: everybody goes back to the lobby.
     ToLobby,
+    Pong {
+        nonce: u32,
+    },
+    /// The host paused or resumed the match; no ticks come while paused.
+    Pause {
+        paused: bool,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +250,11 @@ impl ClientMessage {
                 }
                 w.finish()
             }
+            ClientMessage::Ping { nonce } => {
+                let mut w = Writer::header(6);
+                w.u32(*nonce);
+                w.finish()
+            }
         }
     }
 
@@ -283,6 +299,7 @@ impl ClientMessage {
                 }
                 ClientMessage::Roster { claims }
             }
+            6 => ClientMessage::Ping { nonce: r.u32()? },
             other => return Err(NetError::BadTag(other)),
         };
         r.finish()?;
@@ -333,6 +350,16 @@ impl HostMessage {
                 w.finish()
             }
             HostMessage::ToLobby => Writer::header(6).finish(),
+            HostMessage::Pause { paused } => {
+                let mut w = Writer::header(8);
+                w.u8(u8::from(*paused));
+                w.finish()
+            }
+            HostMessage::Pong { nonce } => {
+                let mut w = Writer::header(7);
+                w.u32(*nonce);
+                w.finish()
+            }
             HostMessage::Roster { settings, owners } => {
                 let mut w = Writer::header(5);
                 w.bytes(settings);
@@ -392,6 +419,10 @@ impl HostMessage {
                 HostMessage::Roster { settings, owners }
             }
             6 => HostMessage::ToLobby,
+            7 => HostMessage::Pong { nonce: r.u32()? },
+            8 => HostMessage::Pause {
+                paused: r.u8()? != 0,
+            },
             other => return Err(NetError::BadTag(other)),
         };
         r.finish()?;
@@ -413,6 +444,7 @@ pub fn apply_roster(game: &mut Game, new: &Settings) {
         .map(|i| (i, new.players[i]))
         .collect();
     game.adopt_players(&changed);
+    game.adopt_rules(new);
 }
 
 /// Convert abstract per-slot buttons into the key/gamepad snapshot the
@@ -829,6 +861,18 @@ mod tests {
     }
 
     #[test]
+    fn pause_and_ping_messages_round_trip() {
+        for paused in [true, false] {
+            let bytes = HostMessage::Pause { paused }.encode();
+            assert_eq!(HostMessage::decode(&bytes), Ok(HostMessage::Pause { paused }));
+        }
+        let bytes = HostMessage::Pong { nonce: 77 }.encode();
+        assert_eq!(HostMessage::decode(&bytes), Ok(HostMessage::Pong { nonce: 77 }));
+        let bytes = ClientMessage::Ping { nonce: 9 }.encode();
+        assert_eq!(ClientMessage::decode(&bytes), Ok(ClientMessage::Ping { nonce: 9 }));
+    }
+
+    #[test]
     fn back_to_lobby_message_round_trips() {
         let bytes = HostMessage::ToLobby.encode();
         assert!(matches!(
@@ -960,5 +1004,151 @@ mod tests {
             assert_eq!(host_game.state_digest(), game_a.state_digest());
             assert_eq!(host_game.state_digest(), game_b.state_digest());
         }
+    }
+
+    /// A clone of a running game plays on exactly like the original; client
+    /// prediction relies on this.
+    #[test]
+    fn a_cloned_game_plays_on_identically() {
+        use crate::sim::settings::{CpuStyle, Personality, PlayerKind, PlayerSetup};
+        let mut settings = two_player_settings();
+        for slot in 2..8 {
+            let mut cpu = PlayerSetup::new(PlayerKind::Cpu, 6, 0, 0, 0, slot as u8 + 1);
+            cpu.set_cpu_style(CpuStyle::new(Personality::Balanced, 5));
+            settings.players[slot] = cpu;
+        }
+        let mut original = Game::with_seed(settings, 7);
+        original.start_match(MatchMode::Deathmatch);
+        let input = |tick: u32| {
+            let mut inputs = [WireInput::default(); MAX_PLAYERS];
+            inputs[0].held = if tick % 90 < 30 { BTN_LEFT } else { BTN_RIGHT };
+            inputs[1].held = BTN_RIGHT | if tick % 50 == 0 { BTN_FIRE } else { 0 };
+            inputs[1].pressed = if tick % 50 == 0 { BTN_FIRE } else { 0 };
+            inputs
+        };
+        let mut start = std::time::Instant::now();
+        for tick in 0..500 {
+            let snap = input_snapshot(&original.settings, &input(tick));
+            original.update(TICK_SECONDS, &snap);
+        }
+        eprintln!("sim: {:?} per tick", start.elapsed() / 500);
+        let mut copy = original.clone();
+        start = std::time::Instant::now();
+        for tick in 500..2500 {
+            let snap = input_snapshot(&original.settings, &input(tick));
+            original.update(TICK_SECONDS, &snap);
+            copy.update(TICK_SECONDS, &snap);
+            assert_eq!(original.state_digest(), copy.state_digest(), "tick {tick}");
+        }
+        assert_eq!(original.grid.cells(), copy.grid.cells());
+        eprintln!("2 sims: {:?} per tick", start.elapsed() / 2000);
+        let mut ahead = original.clone();
+        ahead.predicting = true;
+        start = std::time::Instant::now();
+        for tick in 0..300 {
+            ahead.update(TICK_SECONDS, &input_snapshot(&ahead.settings, &input(tick)));
+        }
+        eprintln!("predicted tick: {:?}", start.elapsed() / 300);
+        start = std::time::Instant::now();
+        for _ in 0..100 {
+            std::hint::black_box(original.clone());
+        }
+        eprintln!("clone: {:?}", start.elapsed() / 100);
+    }
+
+    /// A client with 100 ms of latency each way never sees its own worm jump
+    /// back: the predicted position moves smoothly and ends up where the host
+    /// puts the worm.
+    #[test]
+    fn client_prediction_keeps_the_local_worm_smooth() {
+        use crate::online::Prediction;
+        use std::collections::VecDeque;
+        let mut settings = two_player_settings();
+        settings.players[2] = crate::sim::settings::PlayerSetup::new(PlayerKind::Human, 6, 0, 1, 2, 3);
+        settings.players[2].kind = PlayerKind::Off;
+        settings.game_count_index = 8;
+        let mut host = HostSession::new(0b11);
+        let start = host.start_match(settings, MatchMode::Deathmatch, 21, [255; MAX_PLAYERS]);
+        let mut host_game = Game::with_seed(settings, 21);
+        host_game.start_match(MatchMode::Deathmatch);
+        let mut client = ClientSession::new(1);
+        let mut confirmed = client.receive_start(&start).unwrap();
+        let mut pred = Prediction::default();
+        let delay = 6usize; // frames each way
+        pred.lead_target = 2 * delay + 1;
+        let mut to_host: VecDeque<(usize, WireInput)> = VecDeque::new();
+        let mut to_client: VecDeque<(usize, HostMessage)> = VecDeque::new();
+        let mut last = None;
+        let mut worst = 0.0_f64;
+        let mut samples = 0;
+        let mut last_alive = 0;
+        let mut sent = WireInput::default();
+        // The wifi hiccups: nothing gets through for 40 frames, then everything at once.
+        let stalled = |at: usize| if (300..340).contains(&(at % 400)) { at - at % 400 + 340 } else { at };
+        for frame in 0..4000usize {
+            // The client steers: new direction every 45 frames, fire now and then.
+            let held = match (frame / 12) % 10 {
+                0 => BTN_LEFT,
+                5 => BTN_RIGHT,
+                _ => 0,
+            };
+            let fire = frame % 97 == 0;
+            let input = WireInput {
+                held: held | if fire { BTN_FIRE } else { 0 },
+                pressed: if fire { BTN_FIRE } else { 0 },
+            };
+            if input != sent {
+                to_host.push_back((stalled(frame + delay), input));
+                sent = input;
+            }
+            if fire {
+                pred.pending_pressed[1] = true;
+            }
+            // Host side.
+            while to_host.front().is_some_and(|(at, _)| *at <= frame) {
+                let (_, input) = to_host.pop_front().unwrap();
+                host.set_input(1, input).unwrap();
+            }
+            let host_fire = frame % 53 == 0;
+            host.set_input(
+                0,
+                WireInput {
+                    held: BTN_RIGHT | if host_fire { BTN_FIRE } else { 0 },
+                    pressed: if host_fire { BTN_FIRE } else { 0 },
+                },
+            )
+            .unwrap();
+            let message = host.next_tick();
+            let HostMessage::Tick { inputs, .. } = &message else { unreachable!() };
+            host_game.update(TICK_SECONDS, &input_snapshot(&host_game.settings, inputs));
+            to_client.push_back((stalled(frame + delay), message));
+            // Client side.
+            while to_client.front().is_some_and(|(at, _)| *at <= frame) {
+                let (_, message) = to_client.pop_front().unwrap();
+                client.receive_tick(&mut confirmed, &message).unwrap();
+                if let HostMessage::Tick { inputs, .. } = &message {
+                    pred.on_confirmed_tick(inputs);
+                }
+            }
+            let shown = pred.play_ahead(&mut confirmed, TICK_SECONDS, &[(1, sent)]);
+            if shown.phase == crate::sim::Phase::Playing && shown.worms[1].alive {
+                let pos = (shown.worms[1].x, shown.worms[1].y);
+                if let Some((lx, ly)) = last {
+                    let jump = ((pos.0 - lx) as f64).hypot(pos.1 - ly);
+                    // The end of a stall may correct the worm a little (the
+                    // host got the controls late); nothing else may.
+                    if !(340..346).contains(&(frame % 400)) {
+                        worst = worst.max(jump);
+                    }
+                }
+                last = Some(pos);
+                samples += 1;
+                last_alive = frame;
+            } else {
+                last = None;
+            }
+        }
+        eprintln!("largest step of the local worm: {worst:.2} px over {samples} frames, alive until {last_alive}");
+        assert!(worst < 3.0, "the local worm jumped {worst} px in one frame");
     }
 }

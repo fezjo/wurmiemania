@@ -1512,7 +1512,12 @@ impl SetupScreen {
                     }
                     continue;
                 }
-                Some(RowOwner::Other { name, team, job }) => {
+                Some(RowOwner::Other {
+                    name,
+                    team,
+                    job,
+                    cpu,
+                }) => {
                     row_c(
                         &team.clamp(&1, &(MAX_TEAMS as u8)).to_string(),
                         84.0,
@@ -1521,6 +1526,10 @@ impl SetupScreen {
                         grey,
                     );
                     row_c(name, 158.0, y, None, grey);
+                    if let Some((personality, difficulty)) = cpu {
+                        row_c(personality, 256.0, y, None, grey);
+                        row_c(difficulty, 329.0, y, None, grey);
+                    }
                     row_c(job, 476.0, y, None, grey);
                     continue;
                 }
@@ -1799,7 +1808,13 @@ impl SetupScreen {
 pub enum RowOwner {
     Free,
     Mine,
-    Other { name: String, team: u8, job: String },
+    Other {
+        name: String,
+        team: u8,
+        job: String,
+        /// Personality and difficulty labels of a computer opponent.
+        cpu: Option<(String, String)>,
+    },
 }
 
 impl SetupHit {
@@ -2939,10 +2954,9 @@ mod tests {
                 Job::RocketLauncher,
                 Job::AtomicBomber,
                 Job::Repeller,
-                Job::Reverser,
-                Job::Warper,
-                Job::Traveller,
                 Job::Teleporter,
+                Job::Traveller,
+                Job::Warper,
                 Job::Speeder,
                 Job::Stopper,
                 Job::Pauser,
@@ -2950,8 +2964,9 @@ mod tests {
                 Job::VirusController,
                 Job::Multiplier,
                 Job::Reproducer,
-                Job::Thicker,
+                Job::Reverser,
                 Job::Erector,
+                Job::Thicker,
                 Job::Random,
             ]
         );
@@ -3141,6 +3156,7 @@ mod tests {
             name: "host".into(),
             team: 1,
             job: "killer".into(),
+            cpu: None,
         };
         // Free colour: can be claimed, nothing else.
         assert!(online_hit_allowed(SetupHit::Active(0), &roster, false));
@@ -3256,7 +3272,7 @@ mod tests {
         let mut settings = Settings::default();
         let cpu = |level| ModalChoice::PlayerKind(ModalTarget::Player(2), level);
         assert!(cpu(PlayerKind::Cpu).apply(&mut settings));
-        assert_eq!(settings.players[2].cpu_style().difficulty, 3, "default");
+        assert_eq!(settings.players[2].cpu_style().difficulty, 5, "default");
 
         // The list: a click on each row picks that level.
         let list = Modal::difficulty_at(2, 330.0, 140.0);
@@ -3288,7 +3304,7 @@ mod tests {
         // A slot that was never a cpu starts from balanced / normal, and
         // another slot is not affected.
         assert!(!ModalChoice::Difficulty(0, 2).apply(&mut settings), "human");
-        assert_eq!(settings.players[3].cpu_memory.difficulty, 3);
+        assert_eq!(settings.players[3].cpu_memory.difficulty, 5);
     }
 
     #[test]
